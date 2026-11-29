@@ -163,3 +163,83 @@ code (add one if missing, in the new tables).
   cost. (Whether they also create formal POs: builder proposes; owner wants the simplest path.)
 - Invoices stay on the existing MINV booklet flow; a job's MINV can be linked to the job for profit per job.
 - The existing MINV booklet is unchanged.
+
+## 12. WHATSAPP FLOW AND OWNER DECISIONS (owner, 2026-11-25/29) — supersedes 11 where they differ
+Walkthrough shown to the owner: 13 steps, one example job (JOB-260118). People: customer, maintenance manager, workers
+(up to 4 per visit), accountant, office. There is no storekeeper.
+
+### 12.1 The flow
+1. Request: the customer writes to the company WhatsApp number (text, voice note, photo or video; messages within 15
+   minutes = one request). Known number → job order opens, auto reply with the job number. All media saved on the order.
+2. Assign: the manager gets the request plus the customer's voice notes/videos, with buttons: send a worker / not a
+   request / cancel. Picks 1–4 workers (list shows each worker's jobs today) and the day. No assignment within 1 hour →
+   reminder to the manager.
+3. Accept: each assigned worker gets the job, map pin, problem text and the customer's voice notes/videos (only assigned
+   workers get media). «تمام» accepts; «مش هقدر» returns that worker to the manager with a reason (never costs points).
+4. Visit: the worker fills the job slip (A5 booklet, 12.4) and the customer signs. One slip per visit, sent as a photo
+   by any one worker on the visit. All workers named on the slip get the visit hours and travel points.
+5. Read check: the system reads the slip; the manager gets the slip PHOTO together with the reading and taps صح, or غلط
+   to correct. Unsure fields are yellow on the website. Nothing counts for cost or points until confirmed.
+6. Pricing: for each needed part the system shows stock (qty, stock cost). Parts not in stock: the worker or manager
+   sends the price. The manager chooses the margin each time (buttons: 25% default, 15%, other number — 25% default not
+   yet confirmed by the owner) and types the labour (مصنعية) each time. The worker only writes transport.
+7. Quotation: a draft quotation is made in the existing quotation module; the office checks and confirms it; the manager
+   receives the quotation PDF + slip image and forwards them to the customer, then taps the answer: approved / refused /
+   other price. No answer in 3 days → reminder. On approval, stock parts are RESERVED for the job.
+8. Advance (إذن صرف, 12.5): the accountant gives the worker cash.
+9. Parts: the worker is told what to take from stock and what to buy. Stock: «خدته» or «مش موجود» (→ buy instead and flag
+   the stock count). Bought parts: purchase slip photo with the shop receipt.
+10. Manager confirms: «تمام» on each stock take — only then stock goes down, at stock cost, as a cost on the job
+    (reuse the deduct logic of app/api/maintenance/reports/approve/route.ts). Purchase slip: real prices vs quotation;
+    if higher, the manager sees the lower profit and approves or changes the customer's price. Transport approved here.
+    Unused stock part: «رجعت» + manager confirm puts it back.
+11. Fixed: a slip with «تم الإصلاح» (+ short video if the manager asked). A job may have several visits.
+12. Invoice: the manager writes the MINV booklet as today and uploads the photo on his existing upload link, ticking
+    the job(s). The office review fills the lines from the quotation. One invoice may cover several jobs and one job may
+    have several invoices (lines tagged per job). Status "Partly invoiced" until the job's invoices reach the approved
+    quotation total, or the office taps "invoicing complete". Reminder every 3 days until fully invoiced.
+13. Closed: order page shows the whole history, all edits logged with who made them. Morning summary to the manager.
+
+### 12.2 Money rules
+- Customer sees parts (with margin) and labour only. Transport is NEVER shown to the customer; it is an internal cost.
+- The manager sees cost and net profit (after transport). Workers never see prices or profit.
+- Job cost = stock parts at stock cost + bought parts + approved transport. Profit = invoiced − cost.
+- Cancel after buying: parts go into stock, or back to the supplier through the normal supplier return.
+- Worker cash is per order and settled before the job closes.
+
+### 12.3 Not needed
+Maintenance contracts and periodic maintenance.
+
+### 12.4 Booklets (A5, everything on one page, small labels)
+- Job slip: company logo and «شركة مصر للمحركات» on every page; printed number (MH-0123); job no., date, customer,
+  branch, machine, workers, zone tick boxes, arrival/finish; large lined «العطل الذي وجد» and «الأعمال التي تمت»;
+  parts table 10 rows in two side-by-side halves (م / قطعة الغيار / الكمية / رُكِّبت / مطلوبة); ticks: تم الإصلاح /
+  يحتاج قطع غيار / زيارة أخرى; customer and worker signatures. No prices.
+- Purchase slip (office only): printed number (MH-P-0041), job no., rows item / qty / shop / price / from stock,
+  payment (إذن صرف number or transfer), transport rows (for buying / to the customer, from, to, amount), total,
+  signature.
+- Test-print one A5 page before ordering. A larger logo file is wanted for printing.
+
+### 12.5 Advance — إذن صرف (ES)
+- Numbered automatically ES-0001, ES-0002, … (format approved).
+- Made by the accountant on WhatsApp (they write «اذن صرف»; «إذن صرف» also accepted) or on the website: worker, one OR
+  MORE jobs (that worker's open jobs), amount, reason (parts / transport / other), review, confirm. Printable A5 with
+  logo for the worker's signature.
+- No approval needed; the accountant decides.
+- The worker gets a WhatsApp message and taps «استلمت» («مستلمتش» alerts the accountant).
+- Purchase slips carry the ES number. Approved purchases and transport are taken off the advance; each purchase slip
+  says which job it is for, so every job gets its own cost. Spent less → worker returns the rest (accountant records it);
+  spent more → the company owes the worker. A job cannot close while an advance on it is open.
+
+### 12.6 Existing system
+- Keep the MINV tools (booklets, upload links, photo drafts, quick invoice) — they are in use.
+- The old maintenance_work_orders / reports screens were never used (0 rows); the new job orders replace those screens.
+
+### 12.7 Build order (because WhatsApp needs Meta approval of the company number first)
+- Phase A (can start now): job orders on the website, slips through the existing photo upload link, read check,
+  pricing, quotation link, stock reserve/take/return, إذن صرف on the website, purchase slips, invoice linking,
+  order page, booklet print files. Visible to CEO/admin only until the owner opens it.
+- Phase B (after Meta approval): the WhatsApp number and all buttons/messages above, replacing the photo link for
+  workers.
+- Separate project, after maintenance: «إرسال» button with E-mail / WhatsApp / Both for quotations, sales orders and
+  invoices (PDF + the same text as the e-mail).
