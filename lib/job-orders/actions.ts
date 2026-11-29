@@ -87,7 +87,9 @@ export async function openJob(
     if (hit) repeatOf = Number(hit.id)
   }
 
-  const made = await insertWithNumber<JobOrder>(
+  let made: Awaited<ReturnType<typeof insertWithNumber<JobOrder>>>
+  try {
+    made = await insertWithNumber<JobOrder>(
     null,
     () => nextJobNumber(db, now.getFullYear()),
     (job_number) =>
@@ -106,7 +108,10 @@ export async function openJob(
         })
         .select("*")
         .single(),
-  )
+    )
+  } catch (e) {
+    made = { ok: false, reason: "error", error: e }
+  }
   if (!made.ok) {
     if (createdSiteId !== null) await db.from("customer_sites").delete().eq("id", createdSiteId) // no orphan site
     return dbFail(made.reason === "error" ? made.error : null)
@@ -150,7 +155,10 @@ export async function assignWorkers(
     if (error.code === "23505") return fail(409, "A worker is already assigned to this job for that date.", "أحد العمال معيّن بالفعل لهذا الأمر في هذا التاريخ.")
     return dbFail(error)
   }
-  if (job.status === "open") await db.from("job_orders").update({ status: "assigned", updated_at: new Date().toISOString() }).eq("id", jobId).eq("status", "open")
+  if (job.status === "open") {
+    const { error: sErr } = await db.from("job_orders").update({ status: "assigned", updated_at: new Date().toISOString() }).eq("id", jobId).eq("status", "open")
+    if (sErr) return dbFail(sErr)
+  }
   await logEvent(db, { jobId, actor, action: "assigned", details: { employee_ids: ids, visit_date: visitDate } })
   return { ok: true, assignments: (rows || []) as Assignment[] }
 }

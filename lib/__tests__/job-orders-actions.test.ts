@@ -111,3 +111,22 @@ test("needs attention lists jobs unassigned for over an hour", async () => {
   assert.equal(r.slipsToCheck, 1)
   assert.deepEqual(r.declined.map((a) => a.id), [1])
 })
+
+test("assign: a failed status update is an error and logs no event", async () => {
+  const db = make({ job_orders: [{ id: 1, job_number: "JOB-2026-0001", customer_id: 1, status: "open" }] })
+  db.failOn["job_orders:update"] = "boom"
+  const r: any = await assignWorkers(db, actor, 1, { employeeIds: [1], visitDate: "2026-12-01" })
+  assert.equal(r.ok, false)
+  assert.equal(r.status, 500)
+  assert.equal((db.tables.job_order_events || []).length, 0)
+})
+
+test("open job: a failed number read answers 500 and leaves no orphan site", async () => {
+  const db = make()
+  db.failOn["job_orders:select"] = "boom"
+  const r: any = await openJob(db, actor, { customerId: 1, site: { name: "Factory" } }, { now: NOW })
+  assert.equal(r.ok, false)
+  assert.equal(r.status, 500)
+  assert.equal(db.tables.customer_sites.length, 0)
+  assert.equal((db.tables.job_order_events || []).length, 0)
+})
