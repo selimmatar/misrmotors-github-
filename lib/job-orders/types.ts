@@ -1,0 +1,115 @@
+// Shared types for maintenance job orders (phase A1). Mirrors scripts/sql/2026-11-29-job-orders-a1.sql.
+
+export const JOB_STATUSES = ["open", "assigned", "visited", "waiting_parts", "fixed", "closed", "cancelled"] as const
+export type JobStatus = (typeof JOB_STATUSES)[number]
+
+export const ZONES = ["near", "medium", "far", "outside_cairo"] as const
+export type Zone = (typeof ZONES)[number]
+
+export const MAX_VISIT_WORKERS = 4
+
+export type AssignmentAnswer = "pending" | "accepted" | "declined"
+export type SlipStatus = "to_check" | "confirmed" | "rejected"
+export type VisitResult = "fixed" | "needs_parts" | "another_visit"
+export type PartState = "needed" | "installed"
+
+export type JobOrder = {
+  id: number
+  created_at: string
+  job_number: string
+  customer_id: number
+  site_id: number | null
+  machine: string | null
+  problem: string | null
+  status: JobStatus
+  sales_order_id: number | null
+  repeat_of: number | null
+  job_type: string | null
+  created_by: string | null
+  updated_at: string | null
+}
+
+export type Assignment = {
+  id: number
+  created_at: string
+  job_id: number
+  employee_id: number
+  visit_date: string | null
+  answer: AssignmentAnswer
+  decline_reason: string | null
+  assigned_by: string | null
+}
+
+// What the photo reading (AI) found on the handwritten slip. Every field may be missing.
+export type SlipRead = {
+  slip_number?: string | null
+  visit_date?: string | null
+  arrived_at?: string | null
+  finished_at?: string | null
+  customer_name?: string | null
+  machine?: string | null
+  found?: string | null
+  work_done?: string | null
+  result?: VisitResult | null
+  customer_signed_name?: string | null
+  worker_names?: string[]
+  parts?: { name: string; quantity: number }[]
+}
+
+export type SlipDraft = {
+  id: number
+  created_at: string
+  link_id: number
+  photo_path: string
+  photo_type: string | null
+  read_status: string | null
+  read_data: SlipRead | null
+  status: SlipStatus
+  job_id: number | null
+  reject_reason: string | null
+}
+
+export type Visit = {
+  id: number
+  created_at: string
+  job_id: number
+  draft_id: number | null
+  slip_number: string | null
+  visit_date: string | null
+  arrived_at: string | null
+  finished_at: string | null
+  zone: Zone | null
+  found: string | null
+  work_done: string | null
+  result: VisitResult | null
+  customer_signed_name: string | null
+  confirmed_by: string | null
+}
+
+export type VisitWorker = {
+  id: number
+  created_at: string
+  visit_id: number
+  employee_id: number
+}
+
+export type JobPart = {
+  id: number
+  created_at: string
+  job_id: number
+  visit_id: number | null
+  name: string
+  quantity: number
+  state: PartState | null
+  product_id: number | null
+}
+
+export type JobEvent = {
+  id: number
+  created_at: string
+  job_id: number
+  actor: string | null
+  actor_name: string | null
+  action: string
+  details: Record<string, unknown> | null
+}
