@@ -46,7 +46,8 @@
 - D4 Workers on a visit must be HR employees (`hr_employees`); an unmatched name blocks confirmation until a person is picked (spec 10.6).
 - D5 The worker upload page gets a choice: «فاتورة» (default, unchanged behaviour) / «ورقة شغل». The slip photo is stored in `job_order_slip_drafts`, never in `maintenance_photo_drafts`, so the MINV flow is untouched.
 - D6 (for A2, recorded now) A job quotation lives in `sales_quotations` and is linked in a new `job_order_quotations` table. Guards needed in A2: job quotations are excluded from `computeQuotationHolds` (the job reservation already holds the stock) and refused by `app/api/sales-quotations/approve` (no sales order / delivery permit, so stock and invoice are not doubled). Money is compared before VAT (prices are before VAT and 14% is added per line, `lib/vat-lines.ts`): job profit = invoiced net − cost; "fully invoiced" = linked invoice net ≥ quotation net.
-- D7 OPEN — owner must decide (blocking for Task 7): who may use the job orders screen. See Task 7.
+- D7 DECIDED by the owner (2026-11-29): the job orders area is for CEO, admin and the `maintenance` role (the maintenance manager's login; nobody has it yet). The accountant does NOT see it in A1 (the accountant's إذن صرف screen comes in A2).
+- D8 Owner instruction: any doubt about business logic while building is asked to the owner, not ruled on. Only technical choices are ruled on.
 
 ## Review Focus
 1. A slip whose read job number belongs to another (or closed) job must not attach silently — Task 4 test `confirm refuses a slip without a chosen job` and `read job number is only a suggestion`.
@@ -233,20 +234,20 @@ test("logEvent never throws", async () => { const db = new FakeDb({}); await log
 - [ ] **Step 2–4:** Add suite; fail; implement; pass.
 - [ ] **Step 5:** Commit.
 
-### Task 7: Permissions, setting, nav and screens — BLOCKED on owner decision D7
+### Task 7: Permissions, setting, nav and screens (D7: CEO, admin, maintenance)
 
-Owner question (plain words): "In Phase A there is no WhatsApp, so the maintenance manager must open jobs, assign workers and check slips on the website. Today the manager's login only shows the quick invoice. When you switch the job orders area on, who should see it? (a) CEO/admin + accountant + the maintenance manager's login, (b) CEO/admin + accountant only (the office does the manager's steps), (c) CEO/admin only." Recommended: (a).
+`JOBS = ["maintenance"]` (CEO/admin always pass). While not live, only CEO/admin get through.
 
 **Files:**
 - Modify: `lib/auth/permissions.ts` — `rule("/api/job-orders", JOBS, JOBS)` where `JOBS` follows the owner's answer; while not live the route handlers themselves return 404 for everyone except CEO/admin (check `job_orders_live` in one helper `jobOrdersAccess(db, roles)` in `lib/job-orders/access.ts`).
-- Modify: `components/layout/nav-config.ts` — module `job-orders` (label `module.job-orders`, icon `ClipboardList`) for `ceo` and `admin`; for the roles chosen in D7 it is shown only when live.
+- Modify: `components/layout/nav-config.ts` — module `job-orders` (label `module.job-orders`, icon `ClipboardList`) for `ceo` and `admin`; for `maintenance` it is added next to the quick invoice and shown only when live.
 - Modify: `components/dashboard/dashboard.tsx` (union + switch), `lib/__tests__/a11y-scan.ts` (module list), `lib/i18n-context.tsx` (EN + AR keys).
 - Create: `components/modules/job-orders-module.tsx` — tabs: «أوامر الشغل» (list + New job form: customer search, site pick/new with zone, machine, problem), «أوراق للمراجعة» (slip photo left, reading right as an editable form with unsure fields highlighted yellow, job picker defaulting to the suggested job, worker pickers from HR, Confirm / Reject with reason), «يحتاج متابعة» (needsAttention).
 - Create: `components/job-orders/order-page.tsx` — header (number, customer, site, zone, machine, status chip), timeline, assign box (1–4 workers + date), assignments with accepted/declined, visits (slip photo, times, found/done, parts, workers), history (events, newest first).
 - Modify: `components/modules/e-invoice-settings-module.tsx` is the pattern; add a small "Job orders live" switch for CEO/admin that writes `company_settings.job_orders_live` through the existing `app/api/settings/route.ts`.
 - Test: `lib/__tests__/job-orders-access.test.ts`
 
-- [ ] **Step 1: Failing tests:** not live → accountant 404, CEO 200; live → roles from D7 200, `sales-rep` 403; nav shows `job-orders` for CEO always and for D7 roles only when live; `i18n-coverage`, `a11y-scan`, `sidebar-groups` suites still pass.
+- [ ] **Step 1: Failing tests:** not live → maintenance 404, CEO 200; live → `maintenance` 200, `accountant` and `sales-rep` 403; a maintenance-only user still reaches the quick invoice; nav shows `job-orders` for CEO/admin always and for `maintenance` only when live; `i18n-coverage`, `a11y-scan`, `sidebar-groups` suites still pass.
 - [ ] **Step 2–4:** Add suite; fail; implement; run the full `lib/__tests__/run-tests.sh` — Expected exit 0.
 - [ ] **Step 5:** Commit.
 
