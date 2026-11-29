@@ -9,6 +9,9 @@ import { useAppContext } from "@/lib/app-context"
 import { PermitStatusBadge } from "./permit-status-badge"
 import { SignedUploadWidget } from "./signed-upload-widget"
 import { ApproveRejectControls } from "./approve-reject-controls"
+import { SendBackToShippingButton } from "./send-back-button"
+import { sentSignedFiles } from "@/lib/dp-signed-choice"
+import { NotReceivedDialog, recordNotReceived, type ConfirmedLine } from "./not-received-dialog"
 import type { DeliveryPermit, UserRole } from "@/lib/types"
 import { Printer, Truck, Upload, FileText, ExternalLink, Package, CheckCircle } from "lucide-react"
 
@@ -23,9 +26,13 @@ export function DeliveryPermitCard({ permit, userRole, onCreatePermit, onRefresh
   const { t, formatDate, language } = useI18n()
   const { user } = useAppContext()
   const [isLoading, setIsLoading] = useState(false)
+  // the signed upload waiting for the "not received" confirmation (lib/dp-not-received.ts)
+  const [checkFiles, setCheckFiles] = useState<File[] | null>(null)
+  // the uploads the shipping user ticked to send (lib/dp-signed-choice.ts)
+  const [sentFileIds, setSentFileIds] = useState<string[] | null>(null)
 
-  const updatePermitStatus = async (action: string, additionalData?: any) => {
-    if (!permit) return
+  const updatePermitStatus = async (action: string, additionalData?: any): Promise<boolean> => {
+    if (!permit) return false
     setIsLoading(true)
     try {
       const response = await fetch("/api/delivery-permits", {
@@ -45,14 +52,16 @@ export function DeliveryPermitCard({ permit, userRole, onCreatePermit, onRefresh
         // Always show the server's reason (not enough stock, already approved, not allowed in this status, ...)
         if (language === "ar" && errorData.errorAr) errorData.error = errorData.errorAr
         alert(errorData.error || t("message.error"))
-        return
+        return false
       }
 
       const result = await response.json()
       onRefresh?.()
+      return true
     } catch (error) {
       console.error("DeliveryPermitCard - Error updating permit:", error)
       alert(t("message.error"))
+      return false
     } finally {
       setIsLoading(false)
     }
@@ -70,9 +79,26 @@ export function DeliveryPermitCard({ permit, userRole, onCreatePermit, onRefresh
 
   const handleMarkReadyForPickup = () => updatePermitStatus("MARK_READY_FOR_PICKUP")
   const handleMarkOutForDelivery = () => updatePermitStatus("MARK_OUT_FOR_DELIVERY")
-  const handleMarkSubmittedSigned = () => updatePermitStatus("MARK_SUBMITTED_SIGNED")
+  const handleMarkSubmittedSigned = (ids?: string[] | null) =>
+    updatePermitStatus("MARK_SUBMITTED_SIGNED", ids && ids.length ? { signedFileIds: ids } : undefined)
   const handleApprove = () => updatePermitStatus("APPROVE")
   const handleReject = (reason: string) => updatePermitStatus("REJECT", { rejectionReason: reason })
+  const handleSendBack = async (reason: string) => {
+    await updatePermitStatus("SEND_BACK_TO_SHIPPING", { reason })
+  }
+  // The signed upload is complete once the "not received" lines are confirmed: mark it signed, then record the
+  // confirmed lines as a return (the same return flow as "Return items").
+  const handleConfirmSigned = async (lines: ConfirmedLine[]) => {
+    if (!permit) return
+    const signed = await handleMarkSubmittedSigned(sentFileIds)
+    setCheckFiles(null)
+    setSentFileIds(null)
+    if (!signed) return
+    const recorded = await recordNotReceived(permit.id, lines, user?.name)
+    if (!recorded.ok) alert(fill(t("dp-nr.returns-failed"), { error: recorded.error || "" }))
+    else if (recorded.count > 0) alert(fill(t("dp-nr.returns-done"), { count: recorded.count }))
+    onRefresh?.()
+  }
 
   // the next steps the server allows (lib/dp-transitions.ts); an older response without them keeps the old buttons
   const allows = (action: string) =>
@@ -246,16 +272,36 @@ export function DeliveryPermitCard({ permit, userRole, onCreatePermit, onRefresh
             </Button>
           )}
 
-          {/* Upload Signed - After out for delivery */}
+          {/* Sent back by the approver: the reason, so shipping uploads the right signed permit */}
+          {permit.status === "OUT_FOR_DELIVERY" && permit.needsReupload && (
+            <div className="rounded-md bg-amber-500/15 text-amber-800 dark:text-amber-300 px-3 py-2 text-sm">
+              <p className="font-semibold">{t("permit.reupload-needed")}</p>
+              {permit.reuploadReason && <p>{fill(t("permit.reupload-reason"), { reason: permit.reuploadReason })}</p>}
+            </div>
+          )}
+
+          {/* Upload Signed - After out for delivery; completed after the "not received" check */}
           {canUploadSigned && permit.status === "OUT_FOR_DELIVERY" && (
             <SignedUploadWidget
               permitId={permit.id}
-              onUploadComplete={() => {
-                handleMarkSubmittedSigned()
+              onUploadComplete={(_url, files, ids) => {
+                setSentFileIds(ids || null)
+                if (files && files.length > 0) setCheckFiles(files)
+                else handleMarkSubmittedSigned(ids)
               }}
               existingFiles={permit.files}
             />
           )}
+          <NotReceivedDialog
+            open={!!checkFiles}
+            permitId={permit.id}
+            files={checkFiles || []}
+            onCancel={() => {
+              setCheckFiles(null)
+              setSentFileIds(null)
+            }}
+            onConfirm={handleConfirmSigned}
+          />
 
           {/* Approve/Reject - After signed uploaded */}
           {canApproveReject && permit.status === "SUBMITTED_SIGNED" && (
@@ -263,15 +309,21 @@ export function DeliveryPermitCard({ permit, userRole, onCreatePermit, onRefresh
               permitId={permit.id}
               onApprove={handleApprove}
               onReject={handleReject}
+              onSendBack={handleSendBack}
               disabled={isLoading}
             />
           )}
 
+          {/* A permit rejected for a wrong / unclear upload, not invoiced: back to shipping (accountant, CEO, admin) */}
+          {canApproveReject && permit.status === "REJECTED" && (!permit.nextActions || permit.nextActions.includes("SEND_BACK_TO_SHIPPING")) && (
+            <SendBackToShippingButton onSendBack={handleSendBack} disabled={isLoading} initialReason={permit.rejectionReason} />
+          )}
+
           {/* View Signed Files - If any exist */}
-          {permit.files && permit.files.length > 0 && permit.status !== "OUT_FOR_DELIVERY" && (
+          {sentSignedFiles(permit.files).length > 0 && permit.status !== "OUT_FOR_DELIVERY" && (
             <div className="space-y-2">
               <p className="text-sm font-medium">{t("permit.signed-documents")}:</p>
-              {permit.files.map((file) => (
+              {sentSignedFiles(permit.files).map((file) => (
                 <a
                   key={file.id}
                   href={file.fileUrl}

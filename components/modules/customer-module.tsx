@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useAppContext } from "@/lib/app-context"
+import { matchesSearch } from "@/lib/search-match"
 import { itemDeliveryChip, permitChip } from "@/lib/customer-dp-chip"
 import { orderDisplayStatus, orderPayment } from "@/lib/customer-order-status"
 import { useI18n } from "@/lib/i18n-context"
@@ -42,6 +43,8 @@ export function CustomerModule({ userRole }: CustomerModuleProps) {
   const [formData, setFormData] = useState({
     name: "",
     email: "",
+    accountantEmail: "",
+    salespersonEmail: "",
     countryCode: "+20",
     phone: "",
     address: "",
@@ -52,11 +55,10 @@ export function CustomerModule({ userRole }: CustomerModuleProps) {
   const [orderInvoices, setOrderInvoices] = useState<Record<string, any[]>>({})
   const [searchQuery, setSearchQuery] = useState("")
 
-  const filteredCustomers = customers.filter(
-    (customer) =>
-      customer.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      customer.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      customer.phone.includes(searchQuery),
+  // Search (owner report 2026-11-25: typing crashed on a customer with no e-mail or phone saved): name, e-mail,
+  // phone, company, tax number or city; empty fields are skipped.
+  const filteredCustomers = customers.filter((customer: any) =>
+    matchesSearch(searchQuery, [customer.name, customer.email, customer.phone, customer.company, customer.taxNumber, customer.taxId, customer.city, customer.salespersonEmail]),
   )
 
   useEffect(() => {
@@ -140,6 +142,8 @@ export function CustomerModule({ userRole }: CustomerModuleProps) {
       id: Date.now().toString(),
       name: formData.name,
       email: formData.email,
+      accountantEmail: formData.accountantEmail.trim(),
+      salespersonEmail: formData.salespersonEmail.trim(),
       countryCode: formData.countryCode,
       phone: formData.phone,
       address: formData.address,
@@ -158,6 +162,8 @@ export function CustomerModule({ userRole }: CustomerModuleProps) {
     setFormData({
       name: "",
       email: "",
+      accountantEmail: "",
+      salespersonEmail: "",
       countryCode: "+20",
       phone: "",
       address: "",
@@ -213,6 +219,8 @@ export function CustomerModule({ userRole }: CustomerModuleProps) {
           initial={{
             name: selectedCustomer.name,
             email: selectedCustomer.email,
+            accountantEmail: selectedCustomer.accountantEmail || "",
+            salespersonEmail: selectedCustomer.salespersonEmail || "",
             phone: selectedCustomer.phone,
             country: selectedCustomer.country || "",
             city: selectedCustomer.city || "",
@@ -225,6 +233,9 @@ export function CustomerModule({ userRole }: CustomerModuleProps) {
             street: selectedCustomer.street || "",
             buildingNumber: selectedCustomer.buildingNumber || "",
           }}
+          onCardAddress={(d) =>
+            setSelectedCustomer({ ...selectedCustomer, governorate: d.governorate, region: d.region, street: d.street, buildingNumber: d.buildingNumber })
+          }
           onSave={async (details) => {
             const updated = { ...selectedCustomer, ...details }
             const warnings = await updateCustomer(updated)
@@ -243,6 +254,14 @@ export function CustomerModule({ userRole }: CustomerModuleProps) {
               <div>
                 <p className="text-sm text-muted-foreground">{t("field.email")}</p>
                 <p className="font-semibold">{selectedCustomer.email}</p>
+              </div>
+              <div>
+                <p className="text-sm text-muted-foreground">{t("customer.accountant-email")}</p>
+                <p className="font-semibold break-words">{selectedCustomer.accountantEmail || t("customer.accountant-email-none")}</p>
+              </div>
+              <div>
+                <p className="text-sm text-muted-foreground">{t("customer.salesperson-email")}</p>
+                <p className="font-semibold break-words">{selectedCustomer.salespersonEmail || t("customer.salesperson-email-none")}</p>
               </div>
               <div>
                 <p className="text-sm text-muted-foreground">{t("field.phone")}</p>
@@ -449,6 +468,24 @@ export function CustomerModule({ userRole }: CustomerModuleProps) {
                   />
                 </div>
                 <div>
+                  <Label>{t("customer.accountant-email")}</Label>
+                  <Input
+                    value={formData.accountantEmail}
+                    onChange={(e) => setFormData({ ...formData, accountantEmail: e.target.value })}
+                    placeholder="accounts@example.com, finance@example.com"
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">{t("customer.accountant-email-hint")}</p>
+                </div>
+                <div>
+                  <Label>{t("customer.salesperson-email")}</Label>
+                  <Input
+                    value={formData.salespersonEmail}
+                    onChange={(e) => setFormData({ ...formData, salespersonEmail: e.target.value })}
+                    placeholder="purchasing@example.com"
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">{t("customer.salesperson-email-hint")}</p>
+                </div>
+                <div>
                   <Label>{t("customer.country")} *</Label>
                   <select
                     className="w-full border rounded px-3 py-2"
@@ -506,7 +543,7 @@ export function CustomerModule({ userRole }: CustomerModuleProps) {
                     />
                   </div>
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <Label>{t("customer.address")}</Label>
                   <Input
                     value={formData.address}

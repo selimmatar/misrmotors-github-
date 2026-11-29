@@ -4,7 +4,7 @@
 // green / orange / red state and a confirm / change control (writes the code memory), the portal totals, what is
 // still missing, the "already on the portal" mark, and the send / send again / credit note / cancel / portal PDF /
 // correct-and-reissue actions by the state of the invoice's documents (step 2).
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Loader2, RefreshCw } from "lucide-react"
 import { Textarea } from "@/components/ui/textarea"
 import { Button } from "@/components/ui/button"
@@ -17,11 +17,13 @@ import { Money } from "@/components/erp/money"
 import { useToast } from "@/hooks/use-toast"
 import { useI18n } from "@/lib/i18n-context"
 import { fill } from "@/lib/i18n-format"
-import { formatMoney } from "@/lib/format"
+import { formatDateTime, formatMoney } from "@/lib/format"
 import { ETA_UNITS } from "@/lib/eta/egypt"
 import type { CodeState } from "@/lib/eta/codes"
 import type { EtaPreview, EtaPreviewLine } from "@/lib/eta/preview"
 import type { EtaDocumentView } from "@/lib/eta/after-send"
+import type { InvoiceEmailView } from "@/lib/eta/invoice-email"
+import { usePortalPin } from "@/components/accounting/portal-pin"
 
 /** What GET /api/eta/preview answers: the preview plus the portal documents per environment. */
 export type EtaPreviewResponse = EtaPreview & {
@@ -30,6 +32,10 @@ export type EtaPreviewResponse = EtaPreview & {
   cancelWindowHours: number | null
   /** a real document is live: the company the invoice is issued for can't change */
   identityLocked?: boolean
+  /** a real document is live: the customer's PO number can't change */
+  poLocked?: boolean
+  /** the customer e-mail of the valid e-invoice (lib/eta/invoice-email.ts) */
+  email?: InvoiceEmailView
 }
 
 export interface EtaCodeRow {
@@ -194,6 +200,34 @@ const DAY_MS = 24 * 3600_000
 const last = <T,>(rows: T[]): T | undefined => rows[rows.length - 1]
 const isLive = (d: EtaDocumentView) => ["pending_signature", "submitted", "valid"].includes(d.status)
 
+/**
+ * The customer e-mail of the valid e-invoice (owner request 2026-11-24): "E-mailed to x on date" / "E-mail failed:
+ * reason" / "No customer e-mail" / "E-mail not set up". Sending is in the invoice's ⋯ menu (owner request 2026-11-25).
+ */
+function EtaEmailStatus({ email }: { email: InvoiceEmailView }) {
+  const { t, language } = useI18n()
+  const last = email.last
+  let line: { text: string; tone: string }
+  if (!email.dbReady) line = { text: t("eta.email-db-update-needed"), tone: "text-muted-foreground" }
+  else if (last?.status === "sent") line = { text: fill(t("eta.email-sent"), { to: last.to || "", date: formatDateTime(last.at, language) }), tone: "text-emerald-800 dark:text-emerald-300" }
+  else if (last?.status === "failed") line = { text: fill(t("eta.email-failed"), { reason: last.error || "" }), tone: "text-red-700 dark:text-red-300" }
+  else if (last?.status === "no_email") line = { text: t("eta.email-no-customer-email"), tone: "text-amber-800 dark:text-amber-300" }
+  else if (last?.status === "sending") line = { text: t("eta.email-sending"), tone: "text-muted-foreground" }
+  else if (!email.configured)
+    line = {
+      text: email.missing?.length ? `${t("eta.email-not-set-up")}. ${fill(t("eta.email-check-settings"), { names: email.missing.join(", ") })}` : t("eta.email-not-set-up"),
+      tone: "text-muted-foreground",
+    }
+  else line = { text: t("eta.email-not-sent"), tone: "text-muted-foreground" }
+  return (
+    <div className="space-y-1 text-sm">
+      <p className={`break-words ${line.tone}`} role={last?.status === "failed" ? "alert" : undefined}>
+        {line.text}
+      </p>
+    </div>
+  )
+}
+
 /** The send / credit note / cancel / reissue actions of the invoice, by the state of its documents on the selected portal. */
 function EtaActions({
   preview, invoiceId, invoiceDate, reload, onChanged, onReissue,
@@ -221,10 +255,14 @@ function EtaActions({
   const liveNote = notes.some(isLive)
   const old = invoiceDate ? Date.now() - Date.parse(invoiceDate) > 7 * DAY_MS : false
 
-  const run = async (path: string, body: unknown, done: string) => {
+  const portalPin = usePortalPin()
+  // every action here goes to the tax portal: the password is asked first (owner request 2026-11-25)
+  const run = async (path: string, body: Record<string, unknown>, done: string) => {
+    const pin = await portalPin.ask()
+    if (pin === null) return
     setBusy(true)
     try {
-      const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, pin }) })
       if (!res.ok) throw new Error(await readApiError(res, t("message.error"), language, t))
       const answer = await res.json().catch(() => ({}))
       if (Array.isArray(answer.refused) && answer.refused[0]?.reasons?.[0] === "already_on_portal") {
@@ -326,6 +364,9 @@ function EtaActions({
         </ul>
       )}
 
+      {inv?.status === "valid" && preview.email && <EtaEmailStatus email={preview.email} />}
+            {!(inv?.status === "valid") && preview.handledManually && preview.manualEtaUuid && preview.email && <EtaEmailStatus email={preview.email} />}
+
       {canSend && old && <p className="text-sm text-amber-800 dark:text-amber-300">{t("eta.old-warning")}</p>}
       {docs.length === 0 && preview.missing.length > 0 && <p className="text-sm text-muted-foreground">{t("eta.fix-missing")}</p>}
 
@@ -364,6 +405,7 @@ function EtaActions({
         )}
       </div>
 
+      {portalPin.dialog}
       {cancelDoc !== null && (
         <div className="rounded-lg border p-3 space-y-2">
           {preview.cancelWindowHours != null && <p className="text-sm text-muted-foreground">{fill(t("eta.cancel-window"), { hours: preview.cancelWindowHours })}</p>}
@@ -473,6 +515,47 @@ export function EtaPreviewDialog({
     }
   }
 
+  // the receiver's missing address from an earlier portal document of its tax number (only empty fields are filled);
+  // `auto`: once when the preview opens with the address missing - quiet unless it found one
+  const [addressBusy, setAddressBusy] = useState(false)
+  const [addressNote, setAddressNote] = useState("")
+  const autoAddressTried = useRef(false)
+  const addressFromPortal = useCallback(
+    async (auto: boolean) => {
+      setAddressBusy(true)
+      if (!auto) setAddressNote("")
+      try {
+        const res = await fetch("/api/eta/receiver-address", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ invoiceId: Number(invoiceId), auto }),
+        })
+        const body = await res.json().catch(() => null)
+        const note = body && typeof body.message === "string" ? (language === "ar" && body.messageAr ? body.messageAr : body.message) : ""
+        if (res.ok && body?.status === "filled") {
+          toast({ title: t("eta.address-portal-filled") })
+          setAddressNote(note)
+          await load()
+          return
+        }
+        if (auto) return
+        if (!res.ok) throw new Error(note || (body && typeof body.error === "string" ? body.error : t("message.error")))
+        setAddressNote(body?.status === "not_found" || body?.status === "not_found_cached" ? t("eta.address-portal-not-found") : note)
+      } catch (e) {
+        if (!auto) setAddressNote(fill(t("eta.address-portal-failed"), { error: e instanceof Error ? e.message : String(e) }))
+      } finally {
+        setAddressBusy(false)
+      }
+    },
+    [invoiceId, language, load, t, toast],
+  )
+  useEffect(() => {
+    if (!preview || autoAddressTried.current || !canEditCodes || preview.handledManually) return
+    if (!preview.missing.includes("customer_address")) return
+    autoAddressTried.current = true
+    addressFromPortal(true)
+  }, [preview, canEditCodes, addressFromPortal])
+
   const undoMark = async () => {
     setMarking(true)
     try {
@@ -569,6 +652,10 @@ export function EtaPreviewDialog({
               </div>
             )}
 
+            {(preview.orders?.length ?? 0) > 0 && (
+              <CustomerPoFields invoiceId={Number(invoiceId)} orders={preview.orders!} locked={!!preview.poLocked} onSaved={load} />
+            )}
+
             {preview.handledManually && (
               <div className="rounded-lg border bg-muted/50 p-3 space-y-1">
                 <p className="font-semibold">{t("eta.manual-title")}</p>
@@ -643,9 +730,22 @@ export function EtaPreviewDialog({
               ) : (
                 <ul className="list-disc ps-5 space-y-1 text-sm">
                   {preview.missing.map((m) => (
-                    <li key={m}>{missingText(m)}</li>
+                    <li key={m}>
+                      {missingText(m)}
+                      {m === "customer_address" && canEditCodes && (
+                        <Button type="button" variant="outline" size="sm" className="ms-2 my-1" onClick={() => addressFromPortal(false)} disabled={addressBusy}>
+                          {addressBusy && <Loader2 className="w-4 h-4 me-2 animate-spin" />}
+                          {t("eta.address-from-portal")}
+                        </Button>
+                      )}
+                    </li>
                   ))}
                 </ul>
+              )}
+              {addressNote && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {addressNote}
+                </p>
               )}
             </section>
 
@@ -673,5 +773,79 @@ export function EtaPreviewDialog({
         )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+/**
+ * The customer's PO number of each sales order the invoice bills (optional; owner request 2026-11-25): filled from
+ * the order when typed at approval, editable here until the invoice is on the portal. Sent as the portal's PO field.
+ */
+function CustomerPoFields({
+  invoiceId,
+  orders,
+  locked,
+  onSaved,
+}: {
+  invoiceId: number
+  orders: { soId: number; soNumber: string; customerPo: string }[]
+  locked: boolean
+  onSaved: () => Promise<void> | void
+}) {
+  const { t } = useI18n()
+  const { toast } = useToast()
+  const [values, setValues] = useState<Record<number, string>>({})
+  const [saving, setSaving] = useState<number | null>(null)
+  useEffect(() => setValues(Object.fromEntries(orders.map((o) => [o.soId, o.customerPo]))), [orders])
+
+  const save = async (soId: number) => {
+    setSaving(soId)
+    try {
+      const res = await fetch("/api/eta/customer-po", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invoiceId, soId, customerPo: (values[soId] || "").trim() }),
+      })
+      if (!res.ok) throw new Error(await readError(res, t("message.error")))
+      toast({ title: t("eta.saved") })
+      await onSaved()
+    } catch (e) {
+      toast({ title: t("message.error"), description: fill(t("eta.save-failed"), { error: e instanceof Error ? e.message : String(e) }), variant: "destructive" })
+    } finally {
+      setSaving(null)
+    }
+  }
+
+  return (
+    <div className="space-y-2 max-w-md">
+      {orders.map((o) => {
+        const changed = (values[o.soId] ?? "").trim() !== o.customerPo
+        const id = `eta-customer-po-${o.soId}`
+        return (
+          <div key={o.soId} className="space-y-1">
+            <Label htmlFor={id}>
+              {t("so.customer-po")}
+              {orders.length > 1 && <span className="text-muted-foreground"> · <bdi>{o.soNumber}</bdi></span>}
+            </Label>
+            <div className="flex gap-2">
+              <Input
+                id={id}
+                dir="ltr"
+                maxLength={100}
+                value={values[o.soId] ?? ""}
+                onChange={(e) => setValues((v) => ({ ...v, [o.soId]: e.target.value }))}
+                disabled={locked || saving !== null}
+                placeholder={t("so.customer-po-placeholder")}
+              />
+              {!locked && (
+                <Button type="button" variant="outline" onClick={() => save(o.soId)} disabled={!changed || saving !== null}>
+                  {t("eta.po-save")}
+                </Button>
+              )}
+            </div>
+          </div>
+        )
+      })}
+      <p className="text-xs text-muted-foreground">{locked ? t("eta.po-locked") : t("eta.po-help")}</p>
+    </div>
   )
 }

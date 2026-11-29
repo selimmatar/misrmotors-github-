@@ -30,6 +30,8 @@ export interface DailySyncDeps {
   receive?: ReceiveDeps
   send?: SendDeps
   learn?: LearnDeps
+  /** ms clock (tests) */
+  clock?: () => number
   credentialsSet?: (env: EtaEnv) => boolean
   today?: () => Date
 }
@@ -71,5 +73,6 @@ export async function runDailySync(db: Db, deps: DailySyncDeps = {}): Promise<{
       learned = { error: e?.message || "failed" }
     }
   }
+  // no customer e-mails here: invoice e-mails go out only when a person presses "Send" (owner 2026-11-26)
   return { environment: env, received, followUp: follow, learned }
 }

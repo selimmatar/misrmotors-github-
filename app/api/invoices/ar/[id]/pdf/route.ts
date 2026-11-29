@@ -1,7 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { COMPANY_SETTINGS, getTaxInfo } from "@/lib/company-settings"
-import { escapeHtml } from "@/lib/html-escape"
+import { escapeHtml, ltrText } from "@/lib/html-escape"
 import { moneyCell } from "@/lib/print-html"
 import { PRINT_CSS, printHeader, docTitle, PRINT_ROWS_SCRIPT } from "@/lib/print/print-theme"
 import {
@@ -14,9 +14,15 @@ import {
   round2,
 } from "@/lib/invoicing"
 import { vatPrintTotals } from "@/lib/vat-lines"
+import { mergePrintItems } from "@/lib/merge-lines"
 import { replacedPrint } from "@/lib/eta/replaced-print"
+import { invoiceCustomerPo } from "@/lib/eta/customer-po"
 import { lineKey, loadReturnLines, netLineQuantities, returnedByKey, toMs } from "@/lib/return-lines"
 import { followLineOrder, sortSoLines } from "@/lib/line-order"
+
+// Item name - outsourced_name for outsourced items, product_name for stock items
+const printItemName = (item: any): string =>
+  item.item_type === "outsourced" ? item.outsourced_name || "صنف خارجي" : item.products?.product_name || "-"
 
 export const dynamic = "force-dynamic"
 
@@ -89,6 +95,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const customer = invoice.customers || {}
     const so = invoice.sales_orders || {}
     const qrNumber = so.quotation_request_number || null
+    // the customer's own PO number(s), when given (owner request 2026-11-25)
+    const customerPo = await invoiceCustomerPo(supabase, invoice)
     // A replaced invoice (correct and reissue, spec §6.5a) prints what was sent to the tax portal, with "Replaced by".
     const replaced = await replacedPrint(supabase, invoice)
 
@@ -156,6 +164,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
               const unchanged = net[idx] === originalQty
               const lineTotal = Number(item.total) || (Number(item.unit_price) || 0) * originalQty
               return {
+                product_id: item.product_id ?? null,
                 quantity: unchanged ? item.quantity : net[idx],
                 unit_price: item.unit_price,
                 total: unchanged ? item.total : originalQty > 0 ? (lineTotal * net[idx]) / originalQty : 0,
@@ -233,11 +242,18 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       vatAmount = replaced.totals ? round2(replaced.totals.vat) : round2(totalWithVat - subtotalBeforeVat)
     } else {
       const discountRate = invoice.so_id ? orderDiscountRate(so.sales_order_items || [], soSubtotal, soDiscount) : 0
-      const printed = vatPrintTotals(
-        items.map((item: any) => ({ quantity: Number(item.quantity) || 0, unitPrice: etaUnitPrice(item) })),
-        discountRate,
-        invoice.amount,
-      )
+      const priceOf = (rows: any[]) =>
+        vatPrintTotals(rows.map((item: any) => ({ quantity: Number(item.quantity) || 0, unitPrice: etaUnitPrice(item) })), discountRate, invoice.amount)
+      // One row per item (lib/merge-lines.ts, owner 2026-11-24): the same product (or name) at the same unit price on
+      // several permits prints once with the summed quantity, as the e-invoice sends it. An invoice stored before lines
+      // were merged whose amount matches its unmerged rows exactly keeps printing those rows.
+      const merged = mergePrintItems(items, (item: any) => etaUnitPrice(item), printItemName)
+      let printed = priceOf(merged)
+      if (printed.storedDiffers && merged.length !== items.length) {
+        const unmerged = priceOf(items)
+        if (!unmerged.storedDiffers) printed = unmerged
+        else items = merged
+      } else items = merged
       ;({ totalWithVat, subtotalBeforeVat, vatAmount } = printed)
     }
 
@@ -288,8 +304,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       nameAr: `${COMPANY_SETTINGS.nameAr}`,
       nameEn: `${COMPANY_SETTINGS.nameEn}`,
       detailsHtml: `<div>العنوان: ${COMPANY_SETTINGS.address}</div>
-      <div>تليفون: ${COMPANY_SETTINGS.phone} | فاكس: ${COMPANY_SETTINGS.fax}</div>
-      <div>البريد الإلكتروني: ${COMPANY_SETTINGS.email}</div>`,
+      <div>تليفون: ${ltrText(COMPANY_SETTINGS.phone)} | فاكس: ${ltrText(COMPANY_SETTINGS.fax)}</div>
+      <div>البريد الإلكتروني: ${ltrText(COMPANY_SETTINGS.email)}</div>`,
     },
     taxInfo: `${getTaxInfo()}`,
   })}
@@ -322,6 +338,14 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         : ""
     }
     ${
+      customerPo
+        ? `<div class="pm-field pm-field-wide">
+      <span class="pm-label">رقم أمر الشراء الخاص بالعميل:</span>
+      <span class="pm-value" dir="ltr">${escapeHtml(customerPo)}</span>
+    </div>
+    `
+        : ""
+    }${
       deliveryPermits.length > 0
         ? `<div class="pm-field pm-field-wide">
       <span class="pm-label">أذونات التسليم:</span>
@@ -342,7 +366,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     ${
       so.receiver_name || so.delivery_contact_name
         ? `<div class="pm-field pm-field-wide">
-      <span class="pm-label">اسم المستلم:</span> <span class="pm-value">${escapeHtml(so.receiver_name || so.delivery_contact_name)}${so.delivery_contact_phone ? ` - تليفون: ${escapeHtml(so.delivery_contact_phone)}` : ""}</span>
+      <span class="pm-label">اسم المستلم:</span> <span class="pm-value">${escapeHtml(so.receiver_name || so.delivery_contact_name)}${so.delivery_contact_phone ? ` - تليفون: ${ltrText(so.delivery_contact_phone)}` : ""}</span>
     </div>`
         : ""
     }

@@ -48,6 +48,8 @@ export const RULES: Rule[] = [
   rule("/api/sales-quotations/supplier-quotes/upload", ALL, ALL),
   rule("/api/quotation-drafts", ALL, SALES),
   rule("/api/quotations", ALL, SALES),
+  // "Send to customer" for quotations and sales orders (owner request 2026-11-27): sales send, everyone sees the history
+  rule("/api/document-email", ALL, SALES),
   rule("/api/notes", ALL, ALL),
   rule("/api/sales-orders", ALL, SALES),
   rule("/api/sales-orders/overview/profit", ONLY_TOP, ONLY_TOP),
@@ -63,6 +65,8 @@ export const RULES: Rule[] = [
   rule("/api/delivery-permits/upload", ALL, ALL),
   // "Correct delivery permit" during correct-and-reissue (spec §6.5a): accountant, CEO, admin only
   rule("/api/delivery-permits/correct", ACCOUNTANT, ACCOUNTANT),
+  // the approver cancels one sent signed photo while reviewing (owner request 2026-11-27)
+  rule("/api/delivery-permits/files", ACCOUNTANT, ACCOUNTANT),
   rule("/api/couriers", ALL, ONLY_TOP),
   rule("/api/operations", ALL, ONLY_TOP),
   rule("/api/returns", RETURNS, RETURNS),
@@ -136,8 +140,10 @@ export const PUBLIC_PATHS = [
 /**
  * Reachable without logging in, for every path under these. /api/worker-upload/<secret>: the maintenance worker's
  * photo upload (owner-approved 2026-11-19); the route checks the secret itself and can only add a photo draft.
+ * /api/doc-link/<token>: the view / print links in the customer's e-invoice e-mail (owner request 2026-11-24); the
+ * route checks the HMAC-signed token (DOC_LINK_SECRET, 180 days) and shows only the print of that one document.
  */
-export const PUBLIC_PREFIXES = ["/api/worker-upload/"]
+export const PUBLIC_PREFIXES = ["/api/worker-upload/", "/api/doc-link/"]
 
 export const isPublicPath = (path: string) => PUBLIC_PATHS.includes(path) || PUBLIC_PREFIXES.some((p) => path.startsWith(p))
 

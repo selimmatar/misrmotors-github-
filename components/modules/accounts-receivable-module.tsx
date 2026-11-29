@@ -24,7 +24,7 @@ import { isSinglePayment } from "@/lib/payment-type"
 import { scheduleShare, scaleSchedule } from "@/lib/invoicing"
 import { invoicesForTab, type ArTab } from "@/lib/ar-tabs"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Eye, FileText, Calendar, DollarSign, CheckCircle, Clock, AlertCircle, Plus, Upload, Search, Wallet, Receipt, MoreHorizontal, Pencil, XCircle, Image as ImageIcon } from "lucide-react"
+import { Eye, FileText, Calendar, DollarSign, CheckCircle, Clock, AlertCircle, Plus, Upload, Search, Wallet, Receipt, MoreHorizontal, Pencil, Mail, XCircle, Image as ImageIcon } from "lucide-react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Checkbox } from "@/components/ui/checkbox"
 import { PageHeader } from "@/components/erp/page-header"
@@ -36,6 +36,7 @@ import { ErpTable, NumHead, NumCell, IdCell, ActionsHead, ActionsCell } from "@/
 import { ResponsiveList, ListCard } from "@/components/erp/responsive-list"
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { formatDate, formatMoney } from "@/lib/format"
+import { paymentStatusLabelKey } from "@/lib/ar-status"
 import { CustomerCreditDialog, UseCreditButton } from "@/components/payment/customer-credit-dialog"
 import { arDueSchedule, summarizeDue, todayYmd } from "@/lib/due-schedule"
 import { OrdersToInvoice, useOrdersToInvoice } from "@/components/accounting/orders-to-invoice"
@@ -46,7 +47,7 @@ import { canDecideCodes } from "@/lib/eta/code-roles"
 import { EtaReissueDialog } from "@/components/accounting/eta-reissue-dialog"
 import { RenameInvoiceDialog } from "@/components/accounting/rename-invoice-dialog"
 import { CancelMinvDialog } from "@/components/accounting/cancel-minv-dialog"
-import { EtaBadge, EtaSendAll, ReplacementMarks, useEtaBadges } from "@/components/accounting/eta-ar-bits"
+import { EmailedBadge, EtaBadge, EtaSendAll, ReplacementMarks, useEtaBadges, useSendInvoiceEmail } from "@/components/accounting/eta-ar-bits"
 import { MaintenancePhotoDrafts } from "@/components/accounting/maintenance-photo-drafts"
 import { SharedInvoiceNumbers } from "@/components/accounting/shared-invoice-numbers"
 
@@ -1187,6 +1188,12 @@ export function AccountsReceivableModule({ userRole }: AccountsReceivableModuleP
     return (!state || state === "invalid") && !/^INV-MNT-/i.test(invoice.invoiceNumber)
   }
 
+  // "Send by e-mail" in the ⋯ menu: only for an invoice whose e-invoice is valid (or was typed on the portal by hand);
+  // the server checks this again and answers in plain words.
+  const sendInvoiceEmail = useSendInvoiceEmail(etaBadges.reload)
+  const canEmail = (invoice: CustomerInvoice) =>
+    !isReplaced(invoice) && !isCancelled(invoice) && ["valid", "manual"].includes(String(etaBadges.statuses[invoice.id] || ""))
+
   // The e-invoice badge and the Replaced / Replaces marks of a row.
   const renderEtaMarks = (invoice: CustomerInvoice) => (
     <div className="flex flex-col items-start gap-1">
@@ -1199,6 +1206,7 @@ export function AccountsReceivableModule({ userRole }: AccountsReceivableModuleP
         </span>
       )}
       {mayEta && !isReplaced(invoice) && !isCancelled(invoice) && <EtaBadge state={etaBadges.statuses[invoice.id]} environment={etaBadges.environment} />}
+      {mayEta && etaBadges.emailed.has(String(invoice.id)) && <EmailedBadge />}
       <ReplacementMarks
         invoice={invoice}
         replacedBy={replacedByOf(invoice)}
@@ -1318,6 +1326,12 @@ export function AccountsReceivableModule({ userRole }: AccountsReceivableModuleP
               <DropdownMenuItem onSelect={() => setCreditDialogInvoice(invoice)}>
                 <Wallet className="w-4 h-4 me-2" />
                 {t("ar.credit.use")}
+              </DropdownMenuItem>
+            )}
+            {mayEta && canEmail(invoice) && (
+              <DropdownMenuItem onSelect={() => sendInvoiceEmail(invoice.id)}>
+                <Mail className="w-4 h-4 me-2" />
+                {etaBadges.emailed.has(String(invoice.id)) ? t("eta.email-send-again-menu") : t("eta.email-send")}
               </DropdownMenuItem>
             )}
             {mayEta && canRenameNumber(invoice) && (
@@ -1495,7 +1509,7 @@ export function AccountsReceivableModule({ userRole }: AccountsReceivableModuleP
           {t("ar.all-invoices")} ({formatNumber(tabInvoices.length)})
         </Button>
         <Button variant={listFilter === "pending" ? "default" : "outline"} onClick={() => setListFilter("pending")}>
-          {t("status.pending")} ({formatNumber(tabInvoices.filter((i) => getInvoiceStatus(i) === "pending").length)})
+          {t("ar.not-due-yet")} ({formatNumber(tabInvoices.filter((i) => getInvoiceStatus(i) === "pending").length)})
         </Button>
         <Button
           variant={listFilter === "partially_paid" ? "default" : "outline"}
@@ -1555,7 +1569,7 @@ export function AccountsReceivableModule({ userRole }: AccountsReceivableModuleP
                   party={getCustomerName(invoice.customerId)}
                   status={
                     <div className="flex flex-col items-start gap-1">
-                      <StatusBadge status={status} label={t(`status.${status}`)} />
+                      <StatusBadge status={status} label={t(paymentStatusLabelKey(status))} />
                       {renderEtaMarks(invoice)}
                     </div>
                   }
@@ -1617,7 +1631,7 @@ export function AccountsReceivableModule({ userRole }: AccountsReceivableModuleP
                         </TableCell>
                         <TableCell>
                           <div className="flex flex-col items-start gap-1">
-                            <StatusBadge status={status} label={t(`status.${status}`)} />
+                            <StatusBadge status={status} label={t(paymentStatusLabelKey(status))} />
                             {renderEtaMarks(invoice)}
                           </div>
                         </TableCell>
@@ -1742,7 +1756,7 @@ export function AccountsReceivableModule({ userRole }: AccountsReceivableModuleP
                             <td className="p-3 text-green-700"><Money value={schedule.paidAmount} /></td>
                             <td className="p-3">{schedule.paymentDate ? formatDate(schedule.paymentDate, language) : "—"}</td>
                             <td className="p-3">
-                              <StatusBadge status={effectiveStatus} label={t(`status.${effectiveStatus}`)} />
+                              <StatusBadge status={effectiveStatus} label={t(paymentStatusLabelKey(effectiveStatus))} />
                             </td>
                             <td className="p-3">
                               {schedule.status !== "paid" && (userRole === "accountant" || userRole === "ceo") && (
@@ -1891,7 +1905,7 @@ export function AccountsReceivableModule({ userRole }: AccountsReceivableModuleP
                         <td className="p-2 text-green-700"><Money value={invoice.collectedAmount || 0} /></td>
                         <td className="p-2 text-amber-700"><Money value={balance} /></td>
                         <td className="p-2">
-                          <StatusBadge status={status} label={t(`status.${status}`)} />
+                          <StatusBadge status={status} label={t(paymentStatusLabelKey(status))} />
                         </td>
                         <td className="p-2">
                           <Button

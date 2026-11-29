@@ -13,6 +13,10 @@ import { CustomerTaxIdentities } from "@/components/parties/customer-tax-identit
 export interface PartyDetails {
   name: string
   email: string
+  /** customers: the address(es) our invoice e-mails go to (comma-separated allowed) */
+  accountantEmail?: string
+  /** customers: the purchasing contact our quotations and sales orders are e-mailed to */
+  salespersonEmail?: string
   phone: string
   country?: string
   city?: string
@@ -36,9 +40,11 @@ interface EditPartyDialogProps {
   /** customers: the card's id, for its list of companies on the portal (tax identities) */
   customerId?: string | number
   onSave: (details: PartyDetails) => Promise<string[] | void>
+  /** customers: the card's address was filled from the portal (already saved); the screen keeps its copy in step */
+  onCardAddress?: (details: PartyDetails) => void
 }
 
-export function EditPartyDialog({ open, onOpenChange, kind, initial, customerId, onSave }: EditPartyDialogProps) {
+export function EditPartyDialog({ open, onOpenChange, kind, initial, customerId, onSave, onCardAddress }: EditPartyDialogProps) {
   const { t } = useI18n()
   const [form, setForm] = useState<PartyDetails>(initial)
   const [saving, setSaving] = useState(false)
@@ -63,6 +69,8 @@ export function EditPartyDialog({ open, onOpenChange, kind, initial, customerId,
       if (Array.isArray(warnings) && warnings.length > 0) {
         const fields = warnings.map((w) => {
           const key = w.split(":")[0]
+          if (key === "accountant_email") return t("customer.accountant-email-not-saved")
+          if (key === "salesperson_email") return t("customer.salesperson-email-not-saved")
           return key === "national_id" ? t("eta.national-id-warning") : t("eta.tax-number-warning")
         })
         alert(Array.from(new Set(fields)).join("\n"))
@@ -96,6 +104,18 @@ export function EditPartyDialog({ open, onOpenChange, kind, initial, customerId,
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {field("name", `${t(kind === "customer" ? "customer.name" : "supplier.name")} *`)}
           {field("email", t("field.email"), "email")}
+          {kind === "customer" && (
+            <div className="sm:col-span-2 space-y-1">
+              {field("accountantEmail", t("customer.accountant-email"))}
+              <p className="text-xs text-muted-foreground">{t("customer.accountant-email-hint")}</p>
+            </div>
+          )}
+          {kind === "customer" && (
+            <div className="sm:col-span-2 space-y-1">
+              {field("salespersonEmail", t("customer.salesperson-email"))}
+              <p className="text-xs text-muted-foreground">{t("customer.salesperson-email-hint")}</p>
+            </div>
+          )}
           {field("phone", t("field.phone"), "tel")}
           {field("country", t("customer.country"))}
           {field("city", t("customer.city"))}
@@ -118,7 +138,17 @@ export function EditPartyDialog({ open, onOpenChange, kind, initial, customerId,
           {/* customers: one line per company on the portal (the identities replace the card's single tax fields) */}
           {kind === "customer" ? (
             <div className="sm:col-span-2">
-              <CustomerTaxIdentities customerId={customerId} card={form} />
+              <CustomerTaxIdentities
+                customerId={customerId}
+                card={form}
+                onCardAddress={(a) => {
+                  // the server filled only the card's empty fields; the form does the same so Save keeps them
+                  const merged = { ...form }
+                  for (const k of ["governorate", "region", "street", "buildingNumber"] as const) if (!String(merged[k] ?? "").trim() && a[k]) merged[k] = a[k]
+                  setForm(merged)
+                  onCardAddress?.(merged)
+                }}
+              />
             </div>
           ) : (
             field("taxRegistrationNumber", t("eta.tax-number"))

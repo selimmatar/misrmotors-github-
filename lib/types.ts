@@ -282,6 +282,10 @@ export interface Customer {
   id: string
   name: string // Mapped from customer_name
   email: string
+  /** where our invoice e-mails go (comma-separated allowed); the main e-mail when empty */
+  accountantEmail?: string
+  /** the customer's purchasing contact: quotations and sales orders are e-mailed here (comma-separated allowed) */
+  salespersonEmail?: string
   phone: string
   countryCode?: string // Added countryCode field for phone number formatting
   address: string
@@ -333,6 +337,7 @@ export interface SalesOrder {
   installments?: number
   invoiceFileUrl?: string // Invoice uploaded by accountant
   approvalDocumentUrl?: string | null // Customer approval document uploaded when the quotation was converted
+  customerPo?: string | null // The customer's purchase order number (optional; sent to the tax portal on invoices)
   shippingInvoiceUrl?: string // Shipping invoice uploaded by shipping team
   paymentType?: PaymentType
   paymentDetails?: PaymentDetails
@@ -508,6 +513,9 @@ export interface DeliveryPermit {
   /** the actions the server allows next (lib/dp-transitions.ts allowedDpActions) */
   nextActions?: string[]
   allocatedAt?: string | null
+  /** sent back to shipping for a new signed upload (wrong / unclear upload), with the reason */
+  needsReupload?: boolean
+  reuploadReason?: string | null
 }
 
 export interface DeliveryPermitItem {

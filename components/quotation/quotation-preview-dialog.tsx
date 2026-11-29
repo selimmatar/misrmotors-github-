@@ -9,9 +9,11 @@ import { Label } from "@/components/ui/label"
 import { useI18n } from "@/lib/i18n-context"
 import { Printer } from "lucide-react"
 import { computeTotals } from "@/lib/print-totals"
-import { escapeHtml, moneyCell, renderTotalsBlock, TOTALS_BLOCK_CSS } from "@/lib/print-html"
-import { PRINT_CSS, printHeader, docTitle } from "@/lib/print/print-theme"
+import { escapeHtml, ltrText, moneyCell, renderTotalsBlock, TOTALS_BLOCK_CSS } from "@/lib/print-html"
+import { COMPANY_SETTINGS } from "@/lib/company-settings"
+import { PRINT_CSS, PRINT_HEADER_SCRIPT, printHeader, docTitle } from "@/lib/print/print-theme"
 import { quoteAddressee } from "@/lib/quotations/addressed-to"
+import { cleanPictureUrl, hasPictureColumn, pictureCellHtml, pictureHeadHtml, printWhenPicturesLoaded, QUOTE_PICTURE_CSS } from "@/lib/quotations/line-picture"
 
 interface QuotationItem {
   id: number
@@ -19,6 +21,8 @@ interface QuotationItem {
   quantity: number
   unit_price: number
   total: number
+  /** the line's picture (lib/quotations/line-picture.ts) */
+  image_url?: string | null
 }
 
 interface QuotationData {
@@ -119,13 +123,14 @@ export function QuotationPreviewDialog({ quotation, open, onOpenChange }: Quotat
 
   const items = activeQuotation.items || []
   const totals = quotationTotals(activeQuotation)
+  const showPictures = hasPictureColumn(items)
 
     const itemsHtml = items.map((item, idx) => {
       const unitPrice = item.unit_price || 0
       const itemTotal = item.total || item.quantity * item.unit_price
       return `
         <tr>
-          <td class="center">${idx + 1}</td>
+          <td class="center">${idx + 1}</td>${pictureCellHtml(showPictures, item.image_url)}
           <td>${escapeHtml(item.product_name)}</td>
           <td class="center">${item.quantity}</td>
           ${moneyCell(unitPrice)}
@@ -232,7 +237,7 @@ export function QuotationPreviewDialog({ quotation, open, onOpenChange }: Quotat
   <title>عرض سعر - ${escapeHtml(activeQuotation.quotation_number)}</title>
   <style>
     ${PRINT_CSS}${TOTALS_BLOCK_CSS}
-    .center { text-align: center; }
+    .center { text-align: center; }${showPictures ? QUOTE_PICTURE_CSS : ""}
   </style>
 </head>
 <body>
@@ -240,10 +245,10 @@ export function QuotationPreviewDialog({ quotation, open, onOpenChange }: Quotat
     logoHtml: `<img src="/images/image.png" alt="Misr Motors Logo" class="company-logo" onerror="this.style.display='none'" />`,
     company: {
       nameAr: `شركة مصر للمحركات`,
-      nameEn: `Misr Motors Co.`,
+      nameEn: `Misr Motors Co`,
       detailsHtml: `<div>العنوان: 212 ش السودان - ميدان لبنان - المهندسين - الجيزة</div>
-      <div>تليفون: 02-33039811 | فاكس: 02-33039818</div>
-      <div>البريد الإلكتروني: sales@misrmotors.com</div>`,
+      <div>تليفون: ${ltrText(COMPANY_SETTINGS.phone)} | فاكس: ${ltrText(COMPANY_SETTINGS.fax)}</div>
+      <div>البريد الإلكتروني: ${ltrText(COMPANY_SETTINGS.email)}</div>`,
     },
     taxInfo: `بطاقة ضريبية رقم: 2001 | ملف ضريبة: 10-191-343-5 | رقم التسجيل: 455-050-100`,
   })}
@@ -261,8 +266,8 @@ export function QuotationPreviewDialog({ quotation, open, onOpenChange }: Quotat
       <div class="pm-field"><div class="pm-label">مدة الصلاحية:</div><div class="pm-value">${activeQuotation.validity_days || 30} يوم</div></div>
       <div class="pm-field pm-field-wide"><div class="pm-label">السادة:</div><div class="pm-value">${escapeHtml(quoteAddressee(activeQuotation))}</div></div>
       ${activeQuotation.customer_phone ? `
-      <div class="pm-field"><div class="pm-label">الهاتف:</div><div class="pm-value">${escapeHtml(activeQuotation.customer_phone)}</div></div>
-      <div class="pm-field"><div class="pm-label">البريد الإلكتروني:</div><div class="pm-value">${escapeHtml(activeQuotation.customer_email || "-")}</div></div>` : ""}
+      <div class="pm-field"><div class="pm-label">الهاتف:</div><div class="pm-value">${ltrText(activeQuotation.customer_phone)}</div></div>
+      <div class="pm-field"><div class="pm-label">البريد الإلكتروني:</div><div class="pm-value">${ltrText(activeQuotation.customer_email || "-")}</div></div>` : ""}
       ${activeQuotation.department_name ? `
       <div class="pm-field pm-field-wide"><div class="pm-label">القسم:</div><div class="pm-value">${escapeHtml(activeQuotation.department_name)}</div></div>` : ""}
       ${activeQuotation.receiver_name ? `
@@ -278,7 +283,7 @@ export function QuotationPreviewDialog({ quotation, open, onOpenChange }: Quotat
   <table class="pm-table items-table">
     <thead>
       <tr>
-        <th class="pm-center" style="width: 6%;">م</th>
+        <th class="pm-center" style="width: 6%;">م</th>${pictureHeadHtml(showPictures)}
         <th style="width: 36%;">البيان</th>
         <th class="pm-center" style="width: 8%;">الكمية</th>
         <th class="pm-num" style="width: 25%;">سعر الوحدة (جنيه)</th>
@@ -317,10 +322,12 @@ ${renderTotalsBlock(totals, { total: "إجمالي العرض" })}
       <div class="pm-sign-line"></div>
     </div>
   </div>
+${PRINT_HEADER_SCRIPT}
 </body>
 </html>`)
     printWindow.document.close()
-    printWindow.print()
+    if (showPictures) printWhenPicturesLoaded(printWindow)
+    else printWindow.print()
   }
 
   return (
@@ -367,11 +374,11 @@ ${renderTotalsBlock(totals, { total: "إجمالي العرض" })}
                   />
                 </div>
                 <div className="text-xl font-bold mb-1">شركة مصر للمحركات</div>
-                <div className="text-base font-semibold mb-2">Misr Motors Co.</div>
+                <div className="text-base font-semibold mb-2">Misr Motors Co</div>
                 <div className="text-sm text-gray-700">
                   <div>العنوان: 212 ش السودان - ميدان لبنان - المهندسين - الجيزة</div>
-                  <div>تليفون: 02-33039811 | فاكس: 02-33039818</div>
-                  <div>البريد الإلكتروني: sales@misrmotors.com</div>
+                  <div>تليفون: <bdi dir="ltr">{COMPANY_SETTINGS.phone}</bdi> | فاكس: <bdi dir="ltr">{COMPANY_SETTINGS.fax}</bdi></div>
+                  <div>البريد الإلكتروني: <bdi dir="ltr">{COMPANY_SETTINGS.email}</bdi></div>
                 </div>
                 <div className="text-xs text-gray-500 mt-1 pt-1 border-t">
                   بطاقة ضريبية رقم: 2001 | ملف ضريبة: 10-191-343-5 | رقم التسجيل: 455-050-100
@@ -408,7 +415,7 @@ ${renderTotalsBlock(totals, { total: "إجمالي العرض" })}
                 {activeQuotation.customer_phone && (
                   <div>
                     <span className="text-sm text-gray-500">الهاتف:</span>
-                    <span className="font-semibold mr-2">{activeQuotation.customer_phone}</span>
+                    <span className="font-semibold mr-2"><bdi dir="ltr">{activeQuotation.customer_phone}</bdi></span>
                   </div>
                 )}
                 {activeQuotation.delivery_date && (
@@ -426,6 +433,7 @@ ${renderTotalsBlock(totals, { total: "إجمالي العرض" })}
                   <thead>
                     <tr className="bg-gray-100">
                       <th className="border px-2 py-2 text-sm w-10">م</th>
+                      {hasPictureColumn(activeQuotation.items || []) && <th className="border px-2 py-2 text-sm w-20">صورة</th>}
                       <th className="border px-2 py-2 text-sm">البيان</th>
                       <th className="border px-2 py-2 text-sm text-center w-16">الكمية</th>
                       <th className="border px-2 py-2 text-sm text-center w-24">سعر الوحدة</th>
@@ -436,6 +444,14 @@ ${renderTotalsBlock(totals, { total: "إجمالي العرض" })}
                     {(activeQuotation.items || []).map((item, idx) => (
                       <tr key={item.id || idx}>
                         <td className="border px-2 py-2 text-sm text-center">{idx + 1}</td>
+                        {hasPictureColumn(activeQuotation.items || []) && (
+                          <td className="border px-2 py-2 text-sm">
+                            {cleanPictureUrl(item.image_url) && (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={cleanPictureUrl(item.image_url)!} alt="" className="mx-auto h-16 w-16 rounded-md border object-contain bg-white" />
+                            )}
+                          </td>
+                        )}
                         <td className="border px-2 py-2 text-sm">{item.product_name}</td>
                         <td className="border px-2 py-2 text-sm text-center">{item.quantity}</td>
                         <td className="border px-2 py-2 text-sm text-center">{formatCurrency(item.unit_price)}</td>

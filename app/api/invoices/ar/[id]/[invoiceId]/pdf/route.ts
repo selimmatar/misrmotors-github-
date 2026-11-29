@@ -1,11 +1,13 @@
 import { createAdminClient } from "@/lib/supabase/admin"
 import { NextResponse } from "next/server"
-import { escapeHtml } from "@/lib/html-escape"
-import { PRINT_CSS, printHeader, docTitle } from "@/lib/print/print-theme"
+import { escapeHtml, ltrText } from "@/lib/html-escape"
+import { PRINT_CSS, PRINT_HEADER_SCRIPT, printHeader, docTitle } from "@/lib/print/print-theme"
 import { replacedPrint } from "@/lib/eta/replaced-print"
+import { invoiceCustomerPo } from "@/lib/eta/customer-po"
 import { followLineOrder, sortSoLines } from "@/lib/line-order"
 import { lineKey } from "@/lib/return-lines"
 import { loadStandaloneLines } from "@/lib/invoicing"
+import { mergePrintItems } from "@/lib/merge-lines"
 
 export const dynamic = "force-dynamic"
 
@@ -110,6 +112,16 @@ export async function GET(_req: Request, { params }: { params: Promise<{ invoice
       }))
     }
 
+    // One row per item (lib/merge-lines.ts, owner 2026-11-24): the same product (or name) at the same unit price on
+    // several delivery permits prints once with the summed quantity. Rows of a sent document print as sent.
+    if (!replaced) {
+      items = mergePrintItems(
+        items,
+        (item: any) => Number(item.unit_price) || 0,
+        (item: any) => item.outsourced_name || item.item_name_snapshot || item.products?.product_name || "",
+      )
+    }
+
     // Fetch company settings
     const { data: settings } = await supabase
       .from("company_settings")
@@ -125,6 +137,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ invoice
 
     const customer = invoice.customers
     const so = invoice.sales_orders
+    // the customer's own PO number(s), when given (owner request 2026-11-25)
+    const customerPo = await invoiceCustomerPo(supabase, invoice)
 
     const totalAmount = Number(invoice.amount) || 0
     const collectedAmount = Number(invoice.collected_amount) || 0
@@ -138,7 +152,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ invoice
   <title>AR Invoice ${escapeHtml(invoice.invoice_number)}</title>
   <style>
     ${PRINT_CSS}
-    .logo { max-height: 64px; max-width: 180px; object-fit: contain; }
+    .logo { max-height: 110px; max-width: 280px; object-fit: contain; }
     .badge { text-transform: uppercase; }
     .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-block: 14px 18px; padding-block-start: 10px; border-block-start: 1.5px solid #000; }
     .pm-info h3 { text-transform: uppercase; }
@@ -164,8 +178,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ invoice
       nameEn: `${companyLogo ? `<p>${escapeHtml(companyName)}</p>` : ""}`,
       detailsHtml: `
         ${companyAddress ? `<p>${escapeHtml(companyAddress)}</p>` : ""}
-        ${companyPhone ? `<p>${escapeHtml(companyPhone)}</p>` : ""}
-        ${companyEmail ? `<p>${escapeHtml(companyEmail)}</p>` : ""}
+        ${companyPhone ? `<p>${ltrText(companyPhone)}</p>` : ""}
+        ${companyEmail ? `<p>${ltrText(companyEmail)}</p>` : ""}
       `,
     },
   })}
@@ -184,14 +198,14 @@ export async function GET(_req: Request, { params }: { params: Promise<{ invoice
       <h3>From (Seller)</h3>
       <p style="font-weight:600;font-size:14px;">${escapeHtml(companyName)}</p>
       ${companyAddress ? `<p>${escapeHtml(companyAddress)}</p>` : ""}
-      ${companyPhone ? `<p>${escapeHtml(companyPhone)}</p>` : ""}
-      ${companyEmail ? `<p>${escapeHtml(companyEmail)}</p>` : ""}
+      ${companyPhone ? `<p>${ltrText(companyPhone)}</p>` : ""}
+      ${companyEmail ? `<p>${ltrText(companyEmail)}</p>` : ""}
     </div>
     <div class="pm-info">
       <h3>Billed To (Customer)</h3>
       <p style="font-weight:600;font-size:14px;">${escapeHtml(customer?.customer_name || "—")}</p>
-      ${customer?.email ? `<p><span>Email: </span>${escapeHtml(customer.email)}</p>` : ""}
-      ${customer?.phone ? `<p><span>Phone: </span>${escapeHtml(customer.phone)}</p>` : ""}
+      ${customer?.email ? `<p><span>Email: </span>${ltrText(customer.email)}</p>` : ""}
+      ${customer?.phone ? `<p><span>Phone: </span>${ltrText(customer.phone)}</p>` : ""}
       ${customer?.address ? `<p>${escapeHtml(customer.address)}${customer.city ? ", " + escapeHtml(customer.city) : ""}${customer.country ? ", " + escapeHtml(customer.country) : ""}</p>` : ""}
       ${so?.delivery_address ? `<p><span>Delivery: </span>${escapeHtml(so.delivery_address)}</p>` : ""}
     </div>
@@ -211,7 +225,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ invoice
       <div class="pm-label">SO Number</div>
       <div class="pm-value">${escapeHtml(so?.so_number || "—")}</div>
     </div>
-    <div class="pm-field">
+    ${customerPo ? `<div class="pm-field">
+      <div class="pm-label">Customer PO No.</div>
+      <div class="pm-value" dir="ltr">${escapeHtml(customerPo)}</div>
+    </div>
+    ` : ""}<div class="pm-field">
       <div class="pm-label">Payment Type</div>
       <div class="pm-value">${escapeHtml((invoice.payment_terms || so?.payment_type || "—").replace(/_/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase()))}</div>
     </div>
@@ -295,6 +313,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ invoice
 
 </div>
 <script>window.onload = () => window.print()</script>
+${PRINT_HEADER_SCRIPT}
 </body>
 </html>`
 
