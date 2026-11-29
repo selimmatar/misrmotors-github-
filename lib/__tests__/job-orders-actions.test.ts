@@ -1,0 +1,113 @@
+// Maintenance job orders A1: open, assign, answer, needs attention.
+import test from "node:test"
+import assert from "node:assert/strict"
+import { FakeDb } from "./fake-db"
+import { openJob, assignWorkers, answerAssignment, needsAttention } from "../job-orders/actions"
+
+const actor = { id: "u1", name: "Sara" }
+const NOW = new Date("2026-11-29T12:00:00Z")
+const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString()
+const DAY = 86_400_000
+const make = (seed: Record<string, any[]> = {}) =>
+  new FakeDb({
+    customers: [{ customer_id: 1 }, { customer_id: 2 }],
+    hr_employees: [1, 2, 3, 4, 5].map((employee_id) => ({ employee_id })),
+    ...seed,
+  }) as any
+
+test("open job creates the site and a JOB number", async () => {
+  const db = make()
+  const r: any = await openJob(db, actor, { customerId: 1, site: { name: "Factory", zone: "far" }, machine: "Pump" }, { now: NOW })
+  assert.equal(r.ok, true)
+  assert.equal(r.job.job_number, "JOB-2026-0001")
+  assert.equal(r.job.status, "open")
+  assert.equal(db.tables.customer_sites.length, 1)
+  assert.equal(db.tables.customer_sites[0].zone, "far")
+  assert.equal(r.job.site_id, db.tables.customer_sites[0].id)
+  assert.deepEqual(db.tables.job_order_events.map((e: any) => e.action), ["opened"])
+  const r2: any = await openJob(db, actor, { customerId: 1 }, { now: NOW })
+  assert.equal(r2.job.job_number, "JOB-2026-0002")
+})
+
+test("site must belong to the customer", async () => {
+  const db = make({ customer_sites: [{ id: 9, customer_id: 2, name: "X" }] })
+  const bad: any = await openJob(db, actor, { customerId: 1, siteId: 9 }, { now: NOW })
+  assert.equal(bad.ok, false)
+  assert.equal(bad.status, 400)
+  const good: any = await openJob(db, actor, { customerId: 2, siteId: 9 }, { now: NOW })
+  assert.equal(good.ok, true)
+  assert.equal((await openJob(db, actor, { customerId: 99 }, { now: NOW }) as any).status, 404)
+})
+
+test("repeat within 30 days is flagged", async () => {
+  for (const [daysAgo, expected] of [[10, 7], [40, null]] as const) {
+    const db = make({
+      job_orders: [{ id: 7, job_number: "JOB-2026-0007", customer_id: 1, machine: "compressor #2", status: "closed", created_at: ago(90 * DAY), updated_at: ago(daysAgo * DAY) }],
+    })
+    const r: any = await openJob(db, actor, { customerId: 1, machine: " Compressor  #2" }, { now: NOW })
+    assert.equal(r.job.repeat_of, expected)
+  }
+})
+
+test("repeat window follows the job_repeat_days setting", async () => {
+  const db = make({
+    company_settings: [{ setting_key: "job_repeat_days", setting_value: "60" }],
+    job_orders: [{ id: 7, job_number: "JOB-2026-0007", customer_id: 1, machine: "pump", status: "fixed", updated_at: ago(40 * DAY) }],
+  })
+  assert.equal(((await openJob(db, actor, { customerId: 1, machine: "Pump" }, { now: NOW })) as any).job.repeat_of, 7)
+  db.tables.company_settings[0].setting_value = "abc"
+  assert.equal(((await openJob(db, actor, { customerId: 1, machine: "Pump" }, { now: NOW })) as any).job.repeat_of, null)
+})
+
+test("assign takes 1 to 4 known workers", async () => {
+  const db = make({
+    job_orders: [
+      { id: 1, job_number: "JOB-2026-0001", customer_id: 1, status: "open" },
+      { id: 2, job_number: "JOB-2026-0002", customer_id: 1, status: "cancelled" },
+    ],
+  })
+  const date = "2026-12-01"
+  assert.equal(((await assignWorkers(db, actor, 1, { employeeIds: [1, 2, 3, 4, 5], visitDate: date })) as any).status, 400)
+  assert.equal(((await assignWorkers(db, actor, 1, { employeeIds: [], visitDate: date })) as any).status, 400)
+  assert.equal(((await assignWorkers(db, actor, 1, { employeeIds: [1, 1], visitDate: date })) as any).status, 400)
+  assert.equal(((await assignWorkers(db, actor, 1, { employeeIds: [1, 77], visitDate: date })) as any).status, 400)
+  assert.equal(((await assignWorkers(db, actor, 2, { employeeIds: [1], visitDate: date })) as any).status, 409)
+  assert.equal((db.tables.job_order_assignments || []).length, 0)
+  const ok: any = await assignWorkers(db, actor, 1, { employeeIds: [1, 2], visitDate: date })
+  assert.equal(ok.ok, true)
+  assert.equal(ok.assignments.length, 2)
+  assert.equal(db.tables.job_orders[0].status, "assigned")
+  assert.deepEqual(db.tables.job_order_events.map((e: any) => e.action), ["assigned"])
+})
+
+test("declining needs a reason", async () => {
+  const db = make({
+    job_orders: [{ id: 1, status: "assigned" }],
+    job_order_assignments: [{ id: 5, job_id: 1, employee_id: 1, answer: "pending" }],
+  })
+  assert.equal(((await answerAssignment(db, actor, 5, "declined")) as any).status, 400)
+  assert.equal(((await answerAssignment(db, actor, 5, "declined", "  ")) as any).status, 400)
+  const r: any = await answerAssignment(db, actor, 5, "declined", "sick")
+  assert.equal(r.ok, true)
+  assert.equal(db.tables.job_order_assignments[0].decline_reason, "sick")
+  const a: any = await answerAssignment(db, actor, 5, "accepted")
+  assert.equal(a.assignment.answer, "accepted")
+  assert.equal(a.assignment.decline_reason, null)
+  assert.equal(((await answerAssignment(db, actor, 99, "accepted")) as any).status, 404)
+})
+
+test("needs attention lists jobs unassigned for over an hour", async () => {
+  const db = make({
+    job_orders: [
+      { id: 1, status: "open", created_at: ago(61 * 60_000) },
+      { id: 2, status: "open", created_at: ago(59 * 60_000) },
+      { id: 3, status: "assigned", created_at: ago(5 * 3600_000) },
+    ],
+    job_order_slip_drafts: [{ id: 1, status: "to_check" }, { id: 2, status: "confirmed" }],
+    job_order_assignments: [{ id: 1, answer: "declined" }, { id: 2, answer: "pending" }],
+  })
+  const r = await needsAttention(db, NOW)
+  assert.deepEqual(r.unassigned.map((j) => j.id), [1])
+  assert.equal(r.slipsToCheck, 1)
+  assert.deepEqual(r.declined.map((a) => a.id), [1])
+})

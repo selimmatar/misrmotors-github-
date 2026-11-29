@@ -47,6 +47,10 @@ const PK: Record<string, string> = {
   customer_tax_identities: "identity_id",
   invoice_email_log: "log_id",
   document_email_log: "log_id",
+  job_orders: "id",
+  customer_sites: "id",
+  job_order_assignments: "id",
+  job_order_events: "id",
 }
 // Unique constraints; NULLs are distinct (Postgres semantics).
 const UNIQUE: Record<string, string[][]> = {
@@ -70,12 +74,13 @@ const UNIQUE: Record<string, string[][]> = {
   ap_portal_links: [["received_id", "ap_invoice_id"]],
   ap_line_pair_memory: [["supplier_id", "portal_name", "portal_code", "our_key"]],
   invoice_email_log: [["claim_key"]],
+  job_orders: [["job_number"]],
 }
 // Column defaults applied on insert (as the database does).
 const DEFAULTS: Record<string, Row> = {
   eta_documents: { environment: "real", version: 1 },
 }
-const STAMP_CREATED_AT = new Set(["product_returns", "accounts_receivable", "return_items"])
+const STAMP_CREATED_AT = new Set(["product_returns", "accounts_receivable", "return_items", "job_orders", "job_order_assignments"])
 
 export class FakeDb {
   tables: Record<string, Row[]> = {}
