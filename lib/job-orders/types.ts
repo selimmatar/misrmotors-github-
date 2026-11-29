@@ -53,7 +53,13 @@ export type SlipRead = {
   result?: VisitResult | null
   customer_signed_name?: string | null
   worker_names?: string[]
-  parts?: { name: string; quantity: number }[]
+  parts?: { name: string; quantity: number; state?: PartState | null }[]
+  // Only a suggestion: the manager's chosen job decides (D3).
+  job_number?: string | null
+  branch?: string | null
+  zone?: Zone | null
+  /** Fields the reader says it is not sure of. */
+  unsure?: string[]
 }
 
 export type SlipDraft = {

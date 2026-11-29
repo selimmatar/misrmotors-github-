@@ -2,9 +2,10 @@
 // Every action answers { ok: true, ... } or { ok: false, error, errorAr, status } (the shape readApiError reads).
 import { insertWithNumber } from "../doc-number"
 import { nextJobNumber } from "./numbers"
-import { canAssign } from "./status"
+import { canAssign, statusAfterVisit } from "./status"
+import { MAX_REJECT_REASON } from "../maintenance-photos"
 import { logEvent } from "./events"
-import { MAX_VISIT_WORKERS, ZONES, type Assignment, type JobOrder, type Zone } from "./types"
+import { MAX_VISIT_WORKERS, ZONES, type Assignment, type JobOrder, type PartState, type SlipDraft, type SlipRead, type Visit, type VisitResult, type Zone } from "./types"
 
 export type Actor = { id: string | null; name: string }
 export type Fail = { ok: false; error: string; errorAr: string; status: number }
@@ -198,4 +199,217 @@ export async function needsAttention(
   const { data: slips } = await db.from("job_order_slip_drafts").select("id").eq("status", "to_check")
   const { data: declined } = await db.from("job_order_assignments").select("*").eq("answer", "declined").order("created_at", { ascending: false })
   return { unassigned, slipsToCheck: (slips || []).length, declined: (declined || []) as Assignment[] }
+}
+
+/** The worker's slip photo is stored as a draft to check; the reading happens in the background (readSlipDraft). */
+export async function receiveSlipPhoto(
+  db: any,
+  link: { id: number },
+  photo: { path: string; type: string },
+): Promise<{ ok: true; draftId: number } | Fail> {
+  const { data, error } = await db
+    .from("job_order_slip_drafts")
+    .insert({ link_id: link.id, photo_path: photo.path, photo_type: photo.type, read_status: "pending", status: "to_check" })
+    .select("id")
+    .single()
+  if (error || !data) return dbFail(error)
+  return { ok: true, draftId: Number(data.id) }
+}
+
+export type ConfirmVisitInput = {
+  jobId: number
+  slipNumber: string
+  visitDate: string
+  arrived: string | null
+  finished: string | null
+  zone: Zone | null
+  found: string
+  workDone: string
+  result: VisitResult
+  workerIds: number[]
+  parts: { name: string; quantity: number; state: PartState }[]
+}
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
+const blank = (v: unknown) => String(v ?? "").trim() || null
+const OPEN_FOR_VISIT = ["open", "assigned", "visited", "waiting_parts", "fixed"]
+
+/** Puts a claimed draft back to "to check" and removes whatever a half-finished confirm wrote. */
+async function undoConfirm(db: any, draftId: number, visitId: number | null): Promise<void> {
+  try {
+    if (visitId !== null) {
+      await db.from("job_order_parts").delete().eq("visit_id", visitId)
+      await db.from("job_order_visit_workers").delete().eq("visit_id", visitId)
+      await db.from("job_order_visits").delete().eq("id", visitId)
+    }
+    const { error } = await db.from("job_order_slip_drafts").update({ status: "to_check", job_id: null }).eq("id", draftId).eq("status", "confirmed")
+    if (error) console.error(`job slip draft ${draftId}: could not undo the claim`, error.message)
+  } catch (e) {
+    console.error(`job slip draft ${draftId}: could not undo the claim`, e)
+  }
+}
+
+/** The manager's check: the slip as confirmed becomes a visit. The read job number is only a suggestion (D3). */
+export async function confirmVisit(
+  db: any,
+  actor: Actor,
+  draftId: number,
+  input: ConfirmVisitInput,
+): Promise<{ ok: true; visit: Visit } | Fail> {
+  const jobId = Number(input?.jobId)
+  if (!Number.isInteger(jobId) || jobId <= 0) return fail(400, "Choose the job this slip belongs to.", "اختر أمر الشغل الخاص بهذه الورقة.")
+  const slipNumber = String(input.slipNumber ?? "").replace(/\s+/g, "").toUpperCase()
+  if (!slipNumber || slipNumber.length > 50) return fail(400, "Enter the slip number.", "أدخل رقم الورقة.")
+  const visitDate = String(input.visitDate ?? "")
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(visitDate) || Number.isNaN(Date.parse(visitDate))) return fail(400, "Enter the visit date.", "أدخل تاريخ الزيارة.")
+  const times = [input.arrived ?? null, input.finished ?? null]
+  if (times.some((t) => t !== null && !TIME.test(String(t)))) return fail(400, "Times must look like 09:30.", "الوقت يجب أن يكون بالشكل 09:30.")
+  if (input.zone !== null && input.zone !== undefined && !ZONES.includes(input.zone)) return fail(400, "Choose a valid zone.", "اختر منطقة صحيحة.")
+  if (!["fixed", "needs_parts", "another_visit"].includes(input.result)) return fail(400, "Choose the result of the visit.", "اختر نتيجة الزيارة.")
+  const workerIds = Array.isArray(input.workerIds) ? input.workerIds.map(Number) : []
+  if (workerIds.length < 1 || workerIds.length > MAX_VISIT_WORKERS) {
+    return fail(400, `Choose 1 to ${MAX_VISIT_WORKERS} workers.`, `اختر من 1 إلى ${MAX_VISIT_WORKERS} عمال.`)
+  }
+  if (workerIds.some((n) => !Number.isInteger(n) || n <= 0) || new Set(workerIds).size !== workerIds.length) {
+    return fail(400, "Each worker can be chosen only once.", "لا يمكن اختيار العامل أكثر من مرة.")
+  }
+  const parts: { name: string; quantity: number; state: PartState }[] = []
+  for (const p of Array.isArray(input.parts) ? input.parts : []) {
+    const name = String(p?.name ?? "").trim().slice(0, 200)
+    const quantity = Number(p?.quantity)
+    if (!name || !Number.isFinite(quantity) || quantity <= 0 || (p.state !== "needed" && p.state !== "installed")) {
+      return fail(400, "Each part needs a name, a quantity and a state.", "كل قطعة تحتاج اسمًا وكمية وحالة.")
+    }
+    parts.push({ name, quantity, state: p.state })
+  }
+
+  const { data: draft, error: dErr } = await db.from("job_order_slip_drafts").select("*").eq("id", draftId).maybeSingle()
+  if (dErr) return dbFail(dErr)
+  if (!draft) return fail(404, "Slip not found.", "الورقة غير موجودة.")
+  if (draft.status !== "to_check") return fail(409, "This slip was already checked.", "تمت مراجعة هذه الورقة بالفعل.")
+
+  const { data: job, error: jErr } = await db.from("job_orders").select("id, job_number, status, site_id").eq("id", jobId).maybeSingle()
+  if (jErr) return dbFail(jErr)
+  if (!job) return fail(400, "That job was not found.", "أمر الشغل غير موجود.")
+  if (job.status === "closed" || job.status === "cancelled") return fail(409, "This job is closed.", "هذا الأمر مغلق.")
+
+  const { data: found, error: eErr } = await db.from("hr_employees").select("employee_id").in("employee_id", workerIds)
+  if (eErr) return dbFail(eErr)
+  if ((found || []).length !== workerIds.length) return fail(400, "One of the workers was not found.", "أحد العمال غير موجود.")
+
+  // Claim first: only one request can move the draft from "to check" to "confirmed".
+  const { data: claimed, error: cErr } = await db
+    .from("job_order_slip_drafts")
+    .update({ status: "confirmed", job_id: jobId })
+    .eq("id", draftId)
+    .eq("status", "to_check")
+    .select("id")
+  if (cErr) return dbFail(cErr)
+  if (!claimed || claimed.length === 0) return fail(409, "This slip was already checked.", "تمت مراجعة هذه الورقة بالفعل.")
+
+  const { data: visit, error: vErr } = await db
+    .from("job_order_visits")
+    .insert({
+      job_id: jobId,
+      draft_id: draftId,
+      slip_number: slipNumber,
+      visit_date: visitDate,
+      arrived_at: input.arrived ?? null,
+      finished_at: input.finished ?? null,
+      zone: input.zone ?? null,
+      found: blank(input.found),
+      work_done: blank(input.workDone),
+      result: input.result,
+      customer_signed_name: blank((draft.read_data as SlipRead | null)?.customer_signed_name),
+      confirmed_by: actor.id,
+    })
+    .select("*")
+    .single()
+  if (vErr || !visit) {
+    await undoConfirm(db, draftId, null)
+    if (vErr?.code === "23505") {
+      const { data: other } = await db.from("job_order_visits").select("job_id").eq("slip_number", slipNumber).maybeSingle()
+      let jobNumber = ""
+      if (other) {
+        const { data: oj } = await db.from("job_orders").select("job_number").eq("id", other.job_id).maybeSingle()
+        jobNumber = oj?.job_number ?? ""
+      }
+      return fail(409, `Slip number already on ${jobNumber || "another job"}.`, `رقم الورقة مسجل بالفعل على ${jobNumber || "أمر آخر"}.`)
+    }
+    return dbFail(vErr)
+  }
+  const visitId = Number(visit.id)
+
+  const { error: wErr } = await db.from("job_order_visit_workers").insert(workerIds.map((employee_id) => ({ visit_id: visitId, employee_id })))
+  if (wErr) {
+    await undoConfirm(db, draftId, visitId)
+    return dbFail(wErr)
+  }
+  if (parts.length > 0) {
+    const { error: pErr } = await db.from("job_order_parts").insert(parts.map((p) => ({ job_id: jobId, visit_id: visitId, ...p })))
+    if (pErr) {
+      await undoConfirm(db, draftId, visitId)
+      return dbFail(pErr)
+    }
+  }
+
+  const newStatus = statusAfterVisit(job.status, input.result)
+  const { data: moved, error: sErr } = await db
+    .from("job_orders")
+    .update({ status: newStatus, updated_at: new Date().toISOString() })
+    .eq("id", jobId)
+    .in("status", OPEN_FOR_VISIT)
+    .select("id")
+  if (sErr || !moved || moved.length === 0) {
+    await undoConfirm(db, draftId, visitId)
+    return sErr ? dbFail(sErr) : fail(409, "This job is closed.", "هذا الأمر مغلق.")
+  }
+
+  // The site remembers its zone the first time a slip names one.
+  if (input.zone && job.site_id) {
+    const { error: zErr } = await db.from("customer_sites").update({ zone: input.zone }).eq("id", job.site_id).is("zone", null)
+    if (zErr) console.error(`job ${jobId}: could not remember the site zone`, zErr.message)
+  }
+
+  const read = (draft.read_data ?? null) as SlipRead | null
+  const changed: string[] = []
+  if (read) {
+    const norm = (v: unknown) => String(v ?? "").trim() || null
+    const pairs: [string, unknown, unknown][] = [
+      ["slipNumber", read.slip_number, slipNumber],
+      ["visitDate", read.visit_date, visitDate],
+      ["arrived", read.arrived_at, input.arrived],
+      ["finished", read.finished_at, input.finished],
+      ["zone", read.zone, input.zone],
+      ["found", read.found, input.found],
+      ["workDone", read.work_done, input.workDone],
+      ["result", read.result, input.result],
+    ]
+    for (const [name, was, now] of pairs) if (norm(was) !== norm(now)) changed.push(name)
+  }
+  await logEvent(db, {
+    jobId,
+    actor,
+    action: "visit_confirmed",
+    details: { visit_id: visitId, draft_id: draftId, slip_number: slipNumber, result: input.result, worker_ids: workerIds, read, changed },
+  })
+  return { ok: true, visit: visit as Visit }
+}
+
+/** The manager sends a slip back as unusable; nothing on it counts. */
+export async function rejectSlip(db: any, actor: Actor, draftId: number, reason: string): Promise<{ ok: true; draft: SlipDraft } | Fail> {
+  const why = String(reason ?? "").trim().slice(0, MAX_REJECT_REASON)
+  if (!why) return fail(400, "Say why the slip is rejected.", "اذكر سبب رفض الورقة.")
+  const { data, error } = await db
+    .from("job_order_slip_drafts")
+    .update({ status: "rejected", reject_reason: why })
+    .eq("id", draftId)
+    .eq("status", "to_check")
+    .select("*")
+  if (error) return dbFail(error)
+  if (!data || data.length === 0) {
+    const { data: exists } = await db.from("job_order_slip_drafts").select("id").eq("id", draftId).maybeSingle()
+    return exists ? fail(409, "This slip was already checked.", "تمت مراجعة هذه الورقة بالفعل.") : fail(404, "Slip not found.", "الورقة غير موجودة.")
+  }
+  return { ok: true, draft: data[0] as SlipDraft }
 }

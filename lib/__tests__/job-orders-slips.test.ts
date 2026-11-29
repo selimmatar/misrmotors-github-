@@ -1,0 +1,179 @@
+// Maintenance job orders A1: slip reading and the manager's check.
+import test from "node:test"
+import assert from "node:assert/strict"
+import { FakeDb } from "./fake-db"
+import { normalizeSlipRead, slipReadRequest } from "../job-orders/slip-read"
+import { receiveSlipPhoto, confirmVisit, rejectSlip } from "../job-orders/actions"
+
+const actor = { id: "u1", name: "Sara" }
+const make = (seed: Record<string, any[]> = {}) =>
+  new FakeDb({
+    customers: [{ customer_id: 1 }],
+    hr_employees: [1, 2, 3, 4, 5].map((employee_id) => ({ employee_id })),
+    customer_sites: [{ id: 1, customer_id: 1, name: "Factory", zone: null }],
+    job_orders: [
+      { id: 1, job_number: "JOB-2026-0001", customer_id: 1, site_id: 1, status: "assigned" },
+      { id: 2, job_number: "JOB-2026-0002", customer_id: 1, site_id: null, status: "assigned" },
+      { id: 3, job_number: "JOB-2026-0003", customer_id: 1, site_id: null, status: "cancelled" },
+    ],
+    job_order_slip_drafts: [
+      { id: 1, link_id: 1, photo_path: "a.jpg", status: "to_check", read_data: { slip_number: "MH-0123", job_number: "JOB-2026-0002", arrived_at: "09:10", finished_at: "13:15", visit_date: "2026-11-30", result: "needs_parts" } },
+    ],
+    ...seed,
+  }) as any
+const input = (over: Record<string, any> = {}): any => ({
+  jobId: 1,
+  slipNumber: "MH-0123",
+  visitDate: "2026-11-30",
+  arrived: "09:10",
+  finished: "13:15",
+  zone: null,
+  found: "",
+  workDone: "",
+  result: "needs_parts",
+  workerIds: [1, 2],
+  parts: [{ name: "Belt", quantity: 1, state: "needed" }],
+  ...over,
+})
+
+test("request uses the slip tag and long wait", () => {
+  const r = slipReadRequest("x", "image/jpeg")
+  assert.equal(r.tag, "[job-slip]")
+  assert.equal(r.claudeMs, 100_000)
+})
+
+test("normalize keeps only allowed values", () => {
+  const r = normalizeSlipRead({
+    slipNumber: " mh 0123 ",
+    jobNumber: "job-2026-0118",
+    zone: "بعيد",
+    result: "x",
+    arrived: "9:10",
+    finished: "25:00",
+    workers: ["a", "b", "c", "d", "e", "f", " "],
+    parts: [{ name: "Belt", quantity: "٢" }, { name: "Oil", quantity: "" }, { name: "" }],
+  })
+  assert.equal(r.zone, null)
+  assert.equal(r.result, null)
+  assert.equal(r.arrived_at, "09:10")
+  assert.equal(r.finished_at, null)
+  assert.equal(r.worker_names?.length, 4)
+  assert.equal(r.slip_number, "MH0123")
+  assert.equal(r.job_number, "JOB-2026-0118")
+  assert.deepEqual(r.parts?.map((p) => p.quantity), [2, 1])
+  assert.equal(normalizeSlipRead({ zone: "far", result: "fixed" }).zone, "far")
+  assert.equal(normalizeSlipRead(null).result, null)
+})
+
+test("receiving a photo makes a draft to check", async () => {
+  const db = make()
+  const r: any = await receiveSlipPhoto(db, { id: 5 }, { path: "p.jpg", type: "image/jpeg" })
+  assert.equal(r.ok, true)
+  const row = db.tables.job_order_slip_drafts.find((d: any) => d.id === r.draftId)
+  assert.equal(row.status, "to_check")
+  assert.equal(row.link_id, 5)
+})
+
+test("read job number is only a suggestion", async () => {
+  const db = make() // the draft read says JOB-2026-0002
+  const r: any = await confirmVisit(db, actor, 1, input({ jobId: 1 }))
+  assert.equal(r.ok, true)
+  assert.equal(r.visit.job_id, 1)
+  assert.equal(db.tables.job_order_slip_drafts[0].job_id, 1)
+  assert.equal(db.tables.job_order_parts[0].job_id, 1)
+})
+
+test("confirm refuses a slip without a chosen job", async () => {
+  const db = make()
+  assert.equal(((await confirmVisit(db, actor, 1, input({ jobId: undefined }))) as any).status, 400)
+  assert.equal(((await confirmVisit(db, actor, 1, input({ jobId: 99 }))) as any).status, 400)
+  assert.equal(((await confirmVisit(db, actor, 1, input({ jobId: 3 }))) as any).status, 409)
+  assert.equal(db.tables.job_order_slip_drafts[0].status, "to_check")
+  assert.equal((db.tables.job_order_visits || []).length, 0)
+})
+
+test("double confirm saves once", async () => {
+  const db = make()
+  const [a, b]: any[] = await Promise.all([confirmVisit(db, actor, 1, input()), confirmVisit(db, actor, 1, input())])
+  assert.deepEqual([a.ok, b.ok].sort(), [false, true])
+  assert.equal((a.ok ? b : a).status, 409)
+  assert.equal(db.tables.job_order_visits.length, 1)
+  assert.equal(db.tables.job_order_visit_workers.length, 2)
+})
+
+test("same slip number twice keeps one visit", async () => {
+  const db = make({
+    job_order_slip_drafts: [
+      { id: 1, link_id: 1, photo_path: "a.jpg", status: "to_check", read_data: null },
+      { id: 2, link_id: 1, photo_path: "b.jpg", status: "to_check", read_data: null },
+    ],
+  })
+  assert.equal(((await confirmVisit(db, actor, 1, input())) as any).ok, true)
+  const second: any = await confirmVisit(db, actor, 2, input({ jobId: 2, workerIds: [3] }))
+  assert.equal(second.status, 409)
+  assert.match(second.error, /JOB-2026-0001/)
+  assert.equal(db.tables.job_order_visits.length, 1)
+  assert.equal(db.tables.job_order_slip_drafts[1].status, "to_check")
+  assert.equal(db.tables.job_order_slip_drafts[1].job_id, null)
+  assert.equal(db.tables.job_orders[1].status, "assigned")
+})
+
+test("visit workers come from the confirmed slip", async () => {
+  const db = make({
+    job_order_assignments: [1, 2, 3].map((employee_id) => ({ id: employee_id, job_id: 1, employee_id })),
+  })
+  assert.equal(((await confirmVisit(db, actor, 1, input({ workerIds: [1, 3] }))) as any).ok, true)
+  assert.deepEqual(db.tables.job_order_visit_workers.map((w: any) => w.employee_id), [1, 3])
+})
+
+test("confirm moves the job and remembers the zone", async () => {
+  const db = make()
+  const r: any = await confirmVisit(db, actor, 1, input({ arrived: "09:30", zone: "medium" }))
+  assert.equal(r.ok, true)
+  assert.equal(db.tables.job_orders[0].status, "waiting_parts")
+  assert.equal(db.tables.customer_sites[0].zone, "medium")
+  const ev = db.tables.job_order_events.find((e: any) => e.action === "visit_confirmed")
+  assert.deepEqual([...ev.details.changed].sort(), ["arrived", "zone"])
+  // a site that already has a zone keeps it
+  const db2 = make({ customer_sites: [{ id: 1, customer_id: 1, name: "F", zone: "far" }] })
+  await confirmVisit(db2, actor, 1, input({ zone: "near" }))
+  assert.equal(db2.tables.customer_sites[0].zone, "far")
+})
+
+test("event lists only what the manager changed", async () => {
+  const db = make()
+  await confirmVisit(db, actor, 1, input({ arrived: "09:30" }))
+  const ev = db.tables.job_order_events.find((e: any) => e.action === "visit_confirmed")
+  assert.deepEqual(ev.details.changed, ["arrived"])
+})
+
+test("unknown worker blocks confirm", async () => {
+  const db = make()
+  assert.equal(((await confirmVisit(db, actor, 1, input({ workerIds: [1, 99] }))) as any).status, 400)
+  assert.equal(((await confirmVisit(db, actor, 1, input({ workerIds: [] }))) as any).status, 400)
+  assert.equal(db.tables.job_order_slip_drafts[0].status, "to_check")
+})
+
+test("a failure after the claim undoes everything", async () => {
+  for (const key of ["job_order_visit_workers:insert", "job_order_parts:insert", "job_orders:update"]) {
+    const db = make()
+    db.failOn[key] = "boom"
+    const r: any = await confirmVisit(db, actor, 1, input())
+    assert.equal(r.ok, false, key)
+    assert.equal(db.tables.job_order_slip_drafts[0].status, "to_check", key)
+    assert.equal(db.tables.job_order_visits.length, 0, key)
+    assert.equal(db.tables.job_order_visit_workers.length, 0, key)
+    assert.equal(db.tables.job_order_parts.length, 0, key)
+  }
+})
+
+test("reject needs a reason and works once", async () => {
+  const db = make()
+  assert.equal(((await rejectSlip(db, actor, 1, "  ")) as any).status, 400)
+  const r: any = await rejectSlip(db, actor, 1, "x".repeat(400))
+  assert.equal(r.ok, true)
+  assert.equal(db.tables.job_order_slip_drafts[0].reject_reason.length, 300)
+  assert.equal(((await rejectSlip(db, actor, 1, "again")) as any).status, 409)
+  assert.equal(((await rejectSlip(db, actor, 77, "no")) as any).status, 404)
+  assert.equal(((await confirmVisit(db, actor, 1, input())) as any).status, 409)
+})
