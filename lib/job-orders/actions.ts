@@ -225,6 +225,8 @@ export type ConfirmVisitInput = {
   zone: Zone | null
   found: string
   workDone: string
+  /** Prefilled from the reading by the screen; only what the manager confirms is stored. */
+  customerSignedName: string | null
   result: VisitResult
   workerIds: number[]
   parts: { name: string; quantity: number; state: PartState }[]
@@ -320,7 +322,7 @@ export async function confirmVisit(
       found: blank(input.found),
       work_done: blank(input.workDone),
       result: input.result,
-      customer_signed_name: blank((draft.read_data as SlipRead | null)?.customer_signed_name),
+      customer_signed_name: blank(input.customerSignedName),
       confirmed_by: actor.id,
     })
     .select("*")
@@ -377,12 +379,13 @@ export async function confirmVisit(
     const norm = (v: unknown) => String(v ?? "").trim() || null
     const pairs: [string, unknown, unknown][] = [
       ["slipNumber", read.slip_number, slipNumber],
-      ["visitDate", read.visit_date, visitDate],
+      ["visitDate", /^\d{4}-\d{2}-\d{2}$/.test(String(read.visit_date ?? "")) ? read.visit_date : visitDate, visitDate],
       ["arrived", read.arrived_at, input.arrived],
       ["finished", read.finished_at, input.finished],
       ["zone", read.zone, input.zone],
       ["found", read.found, input.found],
       ["workDone", read.work_done, input.workDone],
+      ["customerSignedName", read.customer_signed_name, input.customerSignedName],
       ["result", read.result, input.result],
     ]
     for (const [name, was, now] of pairs) if (norm(was) !== norm(now)) changed.push(name)

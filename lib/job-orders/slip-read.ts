@@ -19,8 +19,32 @@ export function cleanTime(value: unknown): string | null {
   return h < 24 && min < 60 ? `${String(h).padStart(2, "0")}:${m[2]}` : null
 }
 
-/** The AI answer, made safe. Every field may end up empty or null. */
-export function normalizeSlipRead(raw: unknown): SlipRead {
+const validIso = (y: number, m: number, d: number) => {
+  const t = new Date(Date.UTC(y, m - 1, d))
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d
+}
+
+/**
+ * A date as the worker wrote it ("30/11", "٣٠/١١/٢٠٢٦", "30-11-26", or already ISO) -> "YYYY-MM-DD", else null.
+ * Day first (Egypt). When the slip has no year, `defaultYear` is used: the year the photo was received (the draft's
+ * created_at). A slip written in late December and photographed in January would get the wrong year; the manager sees
+ * the date on the screen and corrects it, which is then listed as a change.
+ */
+export function cleanSlipDate(value: unknown, defaultYear: number): string | null {
+  const t = latin(String(value ?? "").trim())
+  let y: number, m: number, d: number
+  let x = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)
+  if (x) [y, m, d] = [Number(x[1]), Number(x[2]), Number(x[3])]
+  else if ((x = t.match(/^(\d{1,2})[\/\-.](\d{1,2})(?:[\/\-.](\d{2}|\d{4}))?$/))) {
+    d = Number(x[1])
+    m = Number(x[2])
+    y = x[3] ? (x[3].length === 2 ? 2000 + Number(x[3]) : Number(x[3])) : defaultYear
+  } else return null
+  return validIso(y, m, d) ? `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}` : null
+}
+
+/** The AI answer, made safe. Every field may end up empty or null. `defaultYear`: see cleanSlipDate. */
+export function normalizeSlipRead(raw: unknown, defaultYear: number = new Date().getFullYear()): SlipRead {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
   const workers = (Array.isArray(r.workers) ? r.workers : [])
     .map((w) => text(w, 80))
@@ -39,7 +63,7 @@ export function normalizeSlipRead(raw: unknown): SlipRead {
   return {
     slip_number: code(r.slipNumber),
     job_number: code(r.jobNumber),
-    visit_date: text(r.date, 20),
+    visit_date: cleanSlipDate(r.date, defaultYear),
     customer_name: text(r.customerName, 200),
     branch: text(r.branch, 200),
     machine: text(r.machine, 200),
@@ -86,8 +110,11 @@ const hasContent = (d: SlipRead) =>
 export async function readSlipDraft(db: any, draftId: number, base64: string, mediaType: string): Promise<void> {
   let data: SlipRead | null = null
   try {
+    const { data: draft } = await db.from("job_order_slip_drafts").select("created_at").eq("id", draftId).maybeSingle()
+    const received = draft?.created_at ? new Date(draft.created_at) : new Date()
+    const year = Number.isNaN(received.getTime()) ? new Date().getFullYear() : received.getUTCFullYear()
     const answer = await readPhoto<unknown>(slipReadRequest(base64, mediaType))
-    if (answer.ok && answer.data) data = normalizeSlipRead(answer.data)
+    if (answer.ok && answer.data) data = normalizeSlipRead(answer.data, year)
     else if (!answer.ok) console.error(`[job-slip] draft ${draftId}: not read (${answer.kind})`)
   } catch (error) {
     console.error(`[job-slip] draft ${draftId}: reading failed`, error)
@@ -96,5 +123,6 @@ export async function readSlipDraft(db: any, draftId: number, base64: string, me
     .from("job_order_slip_drafts")
     .update({ read_status: data && hasContent(data) ? "done" : "failed", read_data: data })
     .eq("id", draftId)
+    .eq("status", "to_check") // a slow reading never overwrites a slip the manager already confirmed or rejected
   if (error) console.error(`[job-slip] draft ${draftId}: could not save the reading`, error.message)
 }

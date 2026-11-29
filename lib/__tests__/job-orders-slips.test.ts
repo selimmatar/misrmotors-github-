@@ -2,7 +2,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { FakeDb } from "./fake-db"
-import { normalizeSlipRead, slipReadRequest } from "../job-orders/slip-read"
+import { normalizeSlipRead, slipReadRequest, readSlipDraft } from "../job-orders/slip-read"
 import { receiveSlipPhoto, confirmVisit, rejectSlip } from "../job-orders/actions"
 
 const actor = { id: "u1", name: "Sara" }
@@ -30,6 +30,7 @@ const input = (over: Record<string, any> = {}): any => ({
   zone: null,
   found: "",
   workDone: "",
+  customerSignedName: null,
   result: "needs_parts",
   workerIds: [1, 2],
   parts: [{ name: "Belt", quantity: 1, state: "needed" }],
@@ -176,4 +177,52 @@ test("reject needs a reason and works once", async () => {
   assert.equal(((await rejectSlip(db, actor, 1, "again")) as any).status, 409)
   assert.equal(((await rejectSlip(db, actor, 77, "no")) as any).status, 404)
   assert.equal(((await confirmVisit(db, actor, 1, input())) as any).status, 409)
+})
+
+test("a written day/month becomes an ISO date and is not a change", async () => {
+  assert.equal(normalizeSlipRead({ date: "30/11" }, 2026).visit_date, "2026-11-30")
+  assert.equal(normalizeSlipRead({ date: "٣٠/١١/٢٦" }, 2025).visit_date, "2026-11-30")
+  assert.equal(normalizeSlipRead({ date: "31/11" }, 2026).visit_date, null)
+  assert.equal(normalizeSlipRead({ date: "soon" }, 2026).visit_date, null)
+  const db = make()
+  db.tables.job_order_slip_drafts[0].read_data.visit_date = "30/11" // an old unnormalized reading
+  await confirmVisit(db, actor, 1, input())
+  const ev = db.tables.job_order_events.find((e: any) => e.action === "visit_confirmed")
+  assert.deepEqual(ev.details.changed, [])
+  // a valid read date that differs is listed
+  const db2 = make()
+  db2.tables.job_order_slip_drafts[0].read_data.visit_date = "2026-11-29"
+  await confirmVisit(db2, actor, 1, input())
+  assert.deepEqual(db2.tables.job_order_events.find((e: any) => e.action === "visit_confirmed").details.changed, ["visitDate"])
+})
+
+test("the signed name is the confirmed one, not the reading", async () => {
+  const db = make()
+  db.tables.job_order_slip_drafts[0].read_data.customer_signed_name = "Ahmed"
+  const r: any = await confirmVisit(db, actor, 1, input({ customerSignedName: "Ahmed M." }))
+  assert.equal(r.visit.customer_signed_name, "Ahmed M.")
+  assert.deepEqual(db.tables.job_order_events.find((e: any) => e.action === "visit_confirmed").details.changed, ["customerSignedName"])
+  const db2 = make()
+  db2.tables.job_order_slip_drafts[0].read_data.customer_signed_name = "Ahmed"
+  const r2: any = await confirmVisit(db2, actor, 1, input())
+  assert.equal(r2.visit.customer_signed_name, null)
+})
+
+test("a late reading does not overwrite a checked slip", async () => {
+  const db = make({
+    job_order_slip_drafts: [{ id: 1, link_id: 1, photo_path: "a.jpg", status: "confirmed", read_data: { slip_number: "KEEP" }, created_at: "2026-11-30T08:00:00Z" }],
+  })
+  // Never reach a real AI service: with no keys configured the reader fails at once (and the failure is saved as the reading).
+  const KEYS = ["CLAUDE_API_KEY", "ANTHROPIC_API_KEY", "XAI_API_KEY", "GROQ_API_KEY", "grokAPI"]
+  const saved = KEYS.map((k) => [k, process.env[k]] as const)
+  for (const k of KEYS) delete process.env[k]
+  const quiet = console.error
+  console.error = () => {}
+  try {
+    await readSlipDraft(db, 1, "x", "image/heic")
+  } finally {
+    console.error = quiet
+    for (const [k, v] of saved) if (v !== undefined) process.env[k] = v
+  }
+  assert.deepEqual(db.tables.job_order_slip_drafts[0].read_data, { slip_number: "KEEP" })
 })
