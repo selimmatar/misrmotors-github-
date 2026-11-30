@@ -47,3 +47,11 @@ test("keys, uniques and indexes", () => {
   for (const frag of ["es_number varchar(50) unique not null", "pur_number varchar(50) unique not null", "unique (advance_id, job_id)", "product_id integer,", "check (amount > 0)"]) assert.ok(s.includes(frag), frag)
   for (const idx of ["job_order_advance_jobs (job_id)", "job_order_advance_jobs (advance_id)", "job_order_advance_payments (advance_id)", "job_order_purchases (job_id)", "job_order_purchases (advance_id)", "job_order_purchases (state)", "job_order_purchase_lines (purchase_id)", "job_order_stock_moves (job_id)", "job_order_stock_moves (state)"]) assert.ok(s.includes(idx), idx)
 })
+
+test("worker_id is bigint (employees) in advances and purchases", () => {
+  const s = sql()
+  for (const t of ["job_order_advances", "job_order_purchases"]) {
+    const body = s.slice(s.indexOf(`create table if not exists public.${t} (`)).split(");")[0]
+    assert.ok(/worker_id bigint not null/.test(body), `${t}.worker_id bigint`)
+  }
+})
