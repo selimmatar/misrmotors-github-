@@ -89,7 +89,7 @@ export function slipReadRequest(image: string, mediaType: string): PhotoRequest 
       "You copy a handwritten maintenance job slip from an Egyptian workshop into JSON. The writing is mostly Arabic. " +
       "Copy exactly what is written; never invent a name, a number, a time or a part. Leave a field empty when you cannot read it.",
     text:
-      "Return: slipNumber (the number printed on the slip, e.g. MH-0123), jobNumber (the job number if written, e.g. JOB-2026-0118), " +
+      "Return: slipNumber (the number printed on the slip: English letters, a dash and digits, e.g. MH-0123 or AK-0007), jobNumber (the job number if written, e.g. JOB-2026-0118), " +
       "date as written, customerName, branch, machine, workers (the workers' names as written, at most 4), " +
       "zone (near, medium, far or outside_cairo, only if it is marked), arrived and finished (24-hour HH:MM), " +
       "found (what the worker found), workDone (what was done), parts (name, quantity, state needed or installed), " +

@@ -1,11 +1,17 @@
-// The printable A5 job-slip booklet (phase A1): one page per MH number, the layout the owner approved.
+// The printable A5 job-slip booklet (phase A1): one page per slip number (MH or the chosen initials), the layout the owner approved.
 // Formal Arabic, right to left, no prices anywhere. The worker fills the slip by hand; the manager checks it later.
 import { escapeHtml } from "../html-escape"
 
 export const COMPANY_NAME_AR = "شركة مصر للمحركات"
 export const MAX_SLIP_PAGES = 200
 
-export const slipNumber = (n: number) => `MH-${String(n).padStart(4, "0")}`
+export const DEFAULT_SLIP_PREFIX = "MH"
+/** Booklet initials: 1 to 4 English letters, upper-cased; null when not valid. */
+export const parseSlipPrefix = (value: string | null | undefined): string | null => {
+  const v = String(value ?? "").trim().toUpperCase()
+  return /^[A-Z]{1,4}$/.test(v) ? v : null
+}
+export const slipNumber = (n: number, prefix = DEFAULT_SLIP_PREFIX) => `${prefix}-${String(n).padStart(4, "0")}`
 
 const STYLE = `
   @page { size: 148mm 210mm; margin: 0; }
@@ -59,9 +65,9 @@ const PARTS = `<div class="pt">${partsHalf(0)}${partsHalf(5)}</div>`
 
 const cell = (label: string, extra = "") => `<div class="c${extra}"><b>${label}:</b><span class="l"></span></div>`
 
-const page = (n: number, logo: string) => `<section class="a5">
+const page = (n: number, logo: string, prefix: string) => `<section class="a5">
   <div class="perf">· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·  خط القطع  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·</div>
-  <div class="hd"><div class="br">${logo ? `<img class="logo" src="${logo}" alt="${COMPANY_NAME_AR}">` : ""}<div>${COMPANY_NAME_AR}<small>أمر شغل صيانة</small></div></div><div class="sr"><span class="q" aria-hidden="true"></span><span class="sn">${slipNumber(n)}</span></div></div>
+  <div class="hd"><div class="br">${logo ? `<img class="logo" src="${logo}" alt="${COMPANY_NAME_AR}">` : ""}<div>${COMPANY_NAME_AR}<small>أمر شغل صيانة</small></div></div><div class="sr"><span class="q" aria-hidden="true"></span><span class="sn">${slipNumber(n, prefix)}</span></div></div>
   <div class="g3">
     <div class="c"><b>رقم الطلب:</b> <span class="jn" dir="ltr"><i>JOB-</i><span class="l"></span></span></div>
     ${cell("التاريخ")}
@@ -83,12 +89,13 @@ const page = (n: number, logo: string) => `<section class="a5">
 </section>`
 
 /** One A5 page per number from `from` to `to`. The caller has already checked the range. */
-export function jobSlipBookletHtml(input: { from: number; to: number; logoDataUri: string }): string {
+export function jobSlipBookletHtml(input: { from: number; to: number; logoDataUri: string; prefix?: string }): string {
+  const prefix = parseSlipPrefix(input.prefix) ?? DEFAULT_SLIP_PREFIX
   const logo = input.logoDataUri.startsWith("data:image/") ? escapeHtml(input.logoDataUri) : ""
   const pages: string[] = []
-  for (let n = input.from; n <= input.to; n++) pages.push(page(n, logo))
-  const first = slipNumber(input.from)
-  const last = slipNumber(input.to)
+  for (let n = input.from; n <= input.to; n++) pages.push(page(n, logo, prefix))
+  const first = slipNumber(input.from, prefix)
+  const last = slipNumber(input.to, prefix)
   return `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
