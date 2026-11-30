@@ -8,6 +8,15 @@ import { FakeDb } from "./fake-db"
 import { useDb } from "./route-harness"
 import { confirmStockMove, markCountChecked, refuseStockMove, sayStockMove, stockMovesPanel } from "../job-orders/stock-moves"
 import { closeJob, needsAttention } from "../job-orders/actions"
+import { jobSummary } from "../job-orders/summary"
+
+const NOW = new Date("2026-11-30T10:00:00Z")
+const missingConfirmed = async (db: any, reservationId = 2) => {
+  const said = await sayStockMove(db, actor, 5, { reservationId, kind: "missing", quantity: reservationId === 2 ? 2 : 3 })
+  const c = await confirmStockMove(db, actor, (said as any).move.id)
+  assert.equal(c.ok, true, JSON.stringify(c))
+  return (said as any).move.id
+}
 
 const REPO = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
 const read = (f: string) => fs.readFileSync(path.join(REPO, f), "utf8")
@@ -298,6 +307,74 @@ test("panel lists the job's reservations with names and its moves", async () => 
   assert.equal(p.moves.length, 1)
   assert.equal(p.moves[0].name, "Belt")
   assert.equal("unit_cost" in p.moves[0], false, "the panel carries no cost")
+})
+
+test("take confirm: the transaction row cannot be written -> stock put back, reservation reserved, move to check", async () => {
+  const db = make()
+  const said = await sayStockMove(db, actor, 5, { reservationId: 1, kind: "take", quantity: 3 })
+  const id = (said as any).move.id
+  db.failOn["inventory_transactions:insert"] = "boom"
+  const c = await confirmStockMove(db, actor, id)
+  assert.equal(c.ok, false)
+  assert.equal((c as any).status, 500)
+  assert.equal(inv(db, 100), 10)
+  assert.equal(res(db, 1), "reserved")
+  assert.equal(moveRow(db, id).state, "to_check")
+  assert.equal(moveRow(db, id).inventory_id, null)
+  assert.equal(events(db, "stock_take_confirmed").length, 0)
+  delete db.failOn["inventory_transactions:insert"]
+  assert.equal((await confirmStockMove(db, actor, id)).ok, true, "can be confirmed again")
+  assert.equal(inv(db, 100), 7)
+})
+
+test("return confirm: the transaction row cannot be written -> stock taken out again, move to check", async () => {
+  const db = make()
+  await takenThree(db)
+  const said = await sayStockMove(db, actor, 5, { reservationId: 1, kind: "return", quantity: 1 })
+  const id = (said as any).move.id
+  db.failOn["inventory_transactions:insert"] = "boom"
+  const c = await confirmStockMove(db, actor, id)
+  assert.equal(c.ok, false)
+  assert.equal((c as any).status, 500)
+  assert.equal(inv(db, 100), 7)
+  assert.equal(moveRow(db, id).state, "to_check")
+  assert.equal(db.tables.inventory_transactions.length, 1)
+  assert.equal(events(db, "stock_return_confirmed").length, 0)
+})
+
+test("missing confirm: the reservation cannot be released -> error, move to check", async () => {
+  const db = make()
+  const said = await sayStockMove(db, actor, 5, { reservationId: 2, kind: "missing", quantity: 2 })
+  const id = (said as any).move.id
+  db.failOn["job_order_reservations:update"] = "boom"
+  const c = await confirmStockMove(db, actor, id)
+  assert.equal(c.ok, false)
+  assert.equal((c as any).status, 500)
+  assert.equal(moveRow(db, id).state, "to_check")
+  assert.equal(res(db, 2), "reserved")
+  assert.equal(events(db, "stock_missing_confirmed").length, 0)
+})
+
+test("summary late: a count to check adds its job once; a closed job's count does not count", async () => {
+  const db = make()
+  const base = (await jobSummary(db, NOW)).late
+  await missingConfirmed(db)
+  assert.equal((await jobSummary(db, NOW)).late, base + 1)
+  // another late reason on the same job (a declined assignment) does not count it twice
+  db.tables.job_order_assignments.push({ id: 50, job_id: 5, employee_id: 3, visit_date: "2026-11-28", answer: "declined", created_at: "2026-11-28T08:00:00Z" })
+  assert.equal((await jobSummary(db, NOW)).late, base + 1)
+  db.tables.job_order_assignments.pop()
+  // a closed job's count to check does not count
+  db.tables.job_orders.find((j: any) => j.id === 5).status = "closed"
+  assert.equal((await jobSummary(db, NOW)).late, base)
+  assert.equal((await needsAttention(db, NOW)).stockCountToCheck.length, 0)
+})
+
+test("stockCountsToCheck filters count_checked_at in the query", () => {
+  const src = read("lib/job-orders/stock-moves.ts")
+  const fn = src.slice(src.indexOf("export async function stockCountsToCheck"))
+  assert.match(fn.slice(0, 600), /\.is\("count_checked_at", null\)/)
+  assert.doesNotMatch(fn.slice(0, 600), /filter\(\(m\) => !m\.count_checked_at\)/)
 })
 
 const req = (url: string, method: string, roles: string, body?: unknown) =>

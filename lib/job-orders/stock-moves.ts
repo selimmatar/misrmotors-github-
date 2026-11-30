@@ -115,7 +115,20 @@ export async function sayStockMove(
   return { ok: true, move: move as JobStockMove }
 }
 
-const confirmFields = (actor: Actor) => ({ state: "confirmed", confirmed_by: actor.id, confirmed_at: new Date().toISOString() })
+const confirmFields = (actor: Actor, at: string) => ({ state: "confirmed", confirmed_by: actor.id, confirmed_at: at })
+
+/** Put a move this confirm locked back to «to check», guarded on that lock (state, confirmed_at, confirmed_by). */
+async function unlockMove(db: any, moveId: number, actor: Actor, at: string) {
+  let q = db
+    .from("job_order_stock_moves")
+    .update({ state: "to_check", confirmed_by: null, confirmed_at: null, inventory_id: null, unit_cost: null })
+    .eq("id", moveId)
+    .eq("state", "confirmed")
+    .eq("confirmed_at", at)
+  q = actor.id === null ? q.is("confirmed_by", null) : q.eq("confirmed_by", actor.id)
+  const { error } = await q
+  if (error) console.error(`job stock moves: move ${moveId} could not be put back to check`, error.message || error)
+}
 
 /** Confirm a «to check» move. take: stock out of the fullest row; return: back into the take's row; missing: no stock. */
 export async function confirmStockMove(db: any, actor: Actor, moveId: number): Promise<Ok | Fail> {
@@ -157,18 +170,7 @@ async function confirmTake(db: any, actor: Actor, move: JobStockMove, jobNumber:
     .select("*")
   if (cErr) return dbFail(cErr)
   if (!claimed || claimed.length === 0) return notOpen()
-  // Back to «to check», guarded on this confirm's own lock.
-  const unlock = async () => {
-    let q = db
-      .from("job_order_stock_moves")
-      .update({ state: "to_check", confirmed_by: null, confirmed_at: null, inventory_id: null, unit_cost: null })
-      .eq("id", move.id)
-      .eq("state", "confirmed")
-      .eq("confirmed_at", at)
-    q = actor.id === null ? q.is("confirmed_by", null) : q.eq("confirmed_by", actor.id)
-    const { error: uErr } = await q
-    if (uErr) console.error(`job stock moves: move ${move.id} could not be put back to check`, uErr.message || uErr)
-  }
+  const unlock = () => unlockMove(db, move.id, actor, at)
   let taken: Awaited<ReturnType<typeof takeFromRow>>
   try {
     taken = await takeFromRow(db, best.inventory_id, qty)
@@ -216,7 +218,14 @@ async function confirmTake(db: any, actor: Actor, move: JobStockMove, jobNumber:
     reference_number: jobNumber,
     notes: `خدته — ${jobNumber}`,
   })
-  if (tErr) console.error("job stock moves: stock record failed (stock stays taken):", tErr.message)
+  if (tErr) {
+    // no stock moves without its record: undo the take, the reservation and the lock
+    await putBack()
+    const { error: rbErr } = await db.from("job_order_reservations").update({ state: "reserved" }).eq("id", move.reservation_id).eq("state", "taken")
+    if (rbErr) console.error(`job stock moves: reservation ${move.reservation_id} could not be put back to reserved`, rbErr.message || rbErr)
+    await unlock()
+    return dbFail(tErr)
+  }
   await logEvent(db, { jobId: Number(move.job_id), actor, action: "stock_take_confirmed", details: { move_id: move.id, product_id: out.productId, quantity: qty, inventory_id: out.inventoryId } })
   return { ok: true, move: claimed[0] as JobStockMove }
 }
@@ -231,9 +240,11 @@ async function confirmReturn(db: any, actor: Actor, move: JobStockMove, jobNumbe
   if (qty > left) return fail(409, `At most ${Math.max(left, 0)} can be returned.`, `أقصى كمية يمكن إرجاعها ${Math.max(left, 0)}.`)
 
   // claim first: adding stock is never short, and only one confirm gets past here
+  const at = new Date().toISOString()
+  const unlock = () => unlockMove(db, move.id, actor, at)
   const { data: claimed, error: cErr } = await db
     .from("job_order_stock_moves")
-    .update({ ...confirmFields(actor), inventory_id: take.inventory_id, unit_cost: take.unit_cost })
+    .update({ ...confirmFields(actor, at), inventory_id: take.inventory_id, unit_cost: take.unit_cost })
     .eq("id", move.id)
     .eq("state", "to_check")
     .select("*")
@@ -242,7 +253,7 @@ async function confirmReturn(db: any, actor: Actor, move: JobStockMove, jobNumbe
   const back: StockMove = { inventoryId: Number(take.inventory_id), productId: Number(move.product_id), warehouseId: null, quantity: qty, before: 0, after: 0, productName: "" }
   const failed = await undoMoves(db, [back])
   if (failed.length) {
-    await db.from("job_order_stock_moves").update({ state: "to_check", confirmed_by: null, confirmed_at: null, inventory_id: null, unit_cost: null }).eq("id", move.id).eq("state", "confirmed")
+    await unlock()
     return fail(500, "Could not put the stock back. Try again.", "تعذر إرجاع الكمية إلى المخزن. حاول مرة أخرى.")
   }
   // undoMoves does not report the quantities: read after (approximate if the row changed in between)
@@ -259,7 +270,18 @@ async function confirmReturn(db: any, actor: Actor, move: JobStockMove, jobNumbe
     reference_number: jobNumber,
     notes: `رجعت — ${jobNumber}`,
   })
-  if (tErr) console.error("job stock moves: stock record failed (stock stays returned):", tErr.message)
+  if (tErr) {
+    // no stock moves without its record: take the returned quantity out again and leave the move to check
+    let again: Awaited<ReturnType<typeof takeFromRow>> | null = null
+    try {
+      again = await takeFromRow(db, back.inventoryId, qty)
+    } catch (e) {
+      console.error("job stock moves: could not take the returned stock out again", (e as any)?.message ?? e)
+    }
+    if (!again?.ok) console.error(`job stock moves: ${qty} returned to inventory ${back.inventoryId} could not be taken out again (move ${move.id}); check the stock`)
+    await unlock()
+    return dbFail(tErr)
+  }
   await logEvent(db, { jobId: Number(move.job_id), actor, action: "stock_return_confirmed", details: { move_id: move.id, product_id: back.productId, quantity: qty, inventory_id: back.inventoryId } })
   return { ok: true, move: claimed[0] as JobStockMove }
 }
@@ -268,7 +290,8 @@ async function confirmMissing(db: any, actor: Actor, move: JobStockMove): Promis
   const { data: r, error: rErr } = await db.from("job_order_reservations").select("id, state").eq("id", move.reservation_id).maybeSingle()
   if (rErr) return dbFail(rErr)
   if (r?.state === "taken") return fail(409, "This part was already taken from stock.", "هذه القطعة صُرفت من المخزن بالفعل.")
-  const { data: claimed, error: cErr } = await db.from("job_order_stock_moves").update(confirmFields(actor)).eq("id", move.id).eq("state", "to_check").select("*")
+  const at = new Date().toISOString()
+  const { data: claimed, error: cErr } = await db.from("job_order_stock_moves").update(confirmFields(actor, at)).eq("id", move.id).eq("state", "to_check").select("*")
   if (cErr) return dbFail(cErr)
   if (!claimed || claimed.length === 0) return notOpen()
   const { error: hErr } = await db
@@ -276,7 +299,10 @@ async function confirmMissing(db: any, actor: Actor, move: JobStockMove): Promis
     .update({ state: "released", changed_at: new Date().toISOString(), changed_by: actor.id })
     .eq("id", move.reservation_id)
     .eq("state", "reserved")
-  if (hErr) console.error("job stock moves: reservation could not be released", hErr.message || hErr)
+  if (hErr) {
+    await unlockMove(db, move.id, actor, at)
+    return dbFail(hErr)
+  }
   await logEvent(db, { jobId: Number(move.job_id), actor, action: "stock_missing_confirmed", details: { move_id: move.id, product_id: move.product_id, quantity: move.quantity } })
   return { ok: true, move: claimed[0] as JobStockMove }
 }
@@ -319,16 +345,21 @@ export async function markCountChecked(db: any, actor: Actor, moveId: number): P
 
 export type CountToCheck = { moveId: number; jobId: number; jobNumber: string; productId: number; name: string; quantity: number }
 
-/** Confirmed «مش موجود» moves whose stock count is not checked yet. A missing A2b table reads as none. */
+/** Confirmed «مش موجود» moves on open jobs whose stock count is not checked yet. A missing A2b table reads as none. */
 export async function stockCountsToCheck(db: any): Promise<CountToCheck[]> {
   const moves = (
-    await readOptional<JobStockMove>(db.from("job_order_stock_moves").select("*").eq("kind", "missing").eq("state", "confirmed").order("id", { ascending: true }))
-  ).filter((m) => !m.count_checked_at)
+    await readOptional<JobStockMove>(
+      db.from("job_order_stock_moves").select("*").eq("kind", "missing").eq("state", "confirmed").is("count_checked_at", null).order("id", { ascending: true }),
+    )
+  )
   if (moves.length === 0) return []
-  const jobs = must<any>(await db.from("job_orders").select("id, job_number").in("id", [...new Set(moves.map((m) => Number(m.job_id)))]), "jobs")
+  // a closed or cancelled job no longer needs attention
+  const jobs = must<any>(await db.from("job_orders").select("id, job_number, status").in("id", [...new Set(moves.map((m) => Number(m.job_id)))]), "jobs").filter(
+    (j) => j.status !== "closed" && j.status !== "cancelled",
+  )
   const number = new Map<number, string>(jobs.map((j) => [Number(j.id), String(j.job_number ?? "")]))
   const names = await reservationNames(db, moves.map((m) => m.reservation_id).filter((x): x is number => x != null))
-  return moves.map((m) => ({
+  return moves.filter((m) => number.has(Number(m.job_id))).map((m) => ({
     moveId: Number(m.id),
     jobId: Number(m.job_id),
     jobNumber: number.get(Number(m.job_id)) ?? "",
