@@ -20,8 +20,18 @@ const dbWith = (live?: string) =>
     customers: [{ customer_id: 1, customer_name: "Acme" }, { customer_id: 2, customer_name: "Beta Co" }],
     customer_sites: [{ id: 1, customer_id: 1, name: "Factory", zone: "near" }],
     hr_employees: [
-      { employee_id: 1, full_name: "Ali", employment_status: "active", salary: 9999 },
-      { employee_id: 2, full_name: "Omar", employment_status: "terminated", salary: 1 },
+      { employee_id: 1, full_name: "Ali", employment_status: "active", salary: 9999, department_id: 1 },
+      { employee_id: 2, full_name: "Omar", employment_status: "terminated", salary: 1, department_id: 1 },
+      { employee_id: 3, full_name: "Mona", employment_status: "active", salary: 5, department_id: 5 },
+      { employee_id: 4, full_name: "Hany", employment_status: "active", salary: 5, department_id: null },
+      { employee_id: 5, full_name: "Sayed", employment_status: "active", salary: 5, department_id: 6 },
+      { employee_id: 6, full_name: "Tarek", employment_status: "active", salary: 5, department_id: 4 },
+    ],
+    departments: [
+      { department_id: 1, department_name: "operations " },
+      { department_id: 4, department_name: "OPERATIONS" },
+      { department_id: 5, department_name: "Accounting " },
+      { department_id: 6, department_name: "الشحن" },
     ],
     job_orders: [
       { id: 1, created_at: "2026-11-01T08:00:00Z", job_number: "JOB-2026-0001", customer_id: 1, status: "assigned" },
@@ -128,7 +138,8 @@ test("lookups: customers by search, sites of a customer, employees with names on
   const s = await (await GET(reqWith("maintenance", "http://t/api/job-orders/lookups?kind=sites&customerId=1"))).json()
   assert.deepEqual(s.sites.map((x: any) => x.id), [1])
   const e = await (await GET(reqWith("maintenance", "http://t/api/job-orders/lookups?kind=employees"))).json()
-  assert.deepEqual(e.employees, [{ id: 1, name: "Ali" }])
+  // only operations and shipping people (any spelling/case), never accounting or people with no department
+  assert.deepEqual(e.employees, [{ id: 1, name: "Ali" }, { id: 5, name: "Sayed" }, { id: 6, name: "Tarek" }])
   assert.equal(JSON.stringify(e).includes("salary"), false)
   assert.equal((await GET(reqWith("maintenance", "http://t/api/job-orders/lookups?kind=nope"))).status, 400)
 })
