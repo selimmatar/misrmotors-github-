@@ -41,7 +41,9 @@ const STATE_TONE: Record<string, string> = {
   corrected: "bg-muted text-muted-foreground line-through",
 }
 const PAID_KEY: Record<PaidBy, string> = { advance: "purchases.paid.advance", transfer: "purchases.paid.transfer", company: "purchases.paid.company" }
-const IMAGE = /\.(jpe?g|png|gif|webp|heic|heif)$/i
+// HEIC does not show in <img> outside Safari: those fall back to a link.
+const IMAGE = /\.(jpe?g|png|gif|webp)$/i
+const receiptUrl = (p: PurchaseRow) => `/api/job-orders/purchases/${p.id}/receipt?v=${encodeURIComponent(p.receipt_path ?? "")}`
 
 const today = () => new Date().toISOString().slice(0, 10)
 const emptyLine = (kind: LineKind = "part"): LineDraft => ({ kind, name: "", quantity: "1", unitPrice: "", partId: null, productId: null })
@@ -362,12 +364,12 @@ export function PurchasesPanel({ jobId, jobStatus, onChanged }: { jobId: number;
                 <div className="flex flex-wrap items-center gap-2">
                   {p.receipt_path &&
                     (IMAGE.test(p.receipt_path) ? (
-                      <a href={`/api/job-orders/purchases/${p.id}/receipt`} target="_blank" rel="noreferrer" title={t("purchases.receipt")}>
+                      <a href={receiptUrl(p)} target="_blank" rel="noreferrer" title={t("purchases.receipt")}>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={`/api/job-orders/purchases/${p.id}/receipt`} alt={t("purchases.receipt")} className="h-16 w-16 rounded border object-cover" />
+                        <img src={receiptUrl(p)} alt={t("purchases.receipt")} className="h-16 w-16 rounded border object-cover" />
                       </a>
                     ) : (
-                      <a className="text-primary underline" href={`/api/job-orders/purchases/${p.id}/receipt`} target="_blank" rel="noreferrer">
+                      <a className="text-primary underline" href={receiptUrl(p)} target="_blank" rel="noreferrer">
                         {t("purchases.receipt")}
                       </a>
                     ))}
