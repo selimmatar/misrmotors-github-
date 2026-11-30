@@ -39,6 +39,7 @@ function NewAdvance({ onDone }: { onDone: (id: number) => void }) {
   const { t, language } = useI18n()
   const { toast } = useToast()
   const [workers, setWorkers] = useState<Worker[] | null>(null)
+  const [pickFailed, setPickFailed] = useState<{ data: any } | null>(null)
   const [workerId, setWorkerId] = useState("")
   const [jobIds, setJobIds] = useState<number[]>([])
   const [amount, setAmount] = useState("")
@@ -48,7 +49,10 @@ function NewAdvance({ onDone }: { onDone: (id: number) => void }) {
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    api("/api/job-orders/advances?view=pick").then((r) => setWorkers(r.ok ? r.data?.workers ?? [] : []))
+    api("/api/job-orders/advances?view=pick").then((r) => {
+      setPickFailed(r.ok ? null : { data: r.data })
+      setWorkers(r.ok ? r.data?.workers ?? [] : [])
+    })
   }, [])
 
   const worker = workers?.find((w) => String(w.id) === workerId)
@@ -113,7 +117,9 @@ function NewAdvance({ onDone }: { onDone: (id: number) => void }) {
         <CardTitle>{t("advances.new")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {workers.length === 0 ? (
+        {pickFailed ? (
+          <p className="text-sm text-destructive">{errorText(pickFailed.data, language, t("advances.load-failed"))}</p>
+        ) : workers.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("advances.no-workers")}</p>
         ) : (
           <>
@@ -195,7 +201,8 @@ export function AdvancesScreen({ roles }: { roles: readonly string[] }) {
   const mayMake = roles.includes("ceo") || roles.includes("admin") || roles.includes("accountant")
   const [state, setState] = useState<"open" | "settled">("open")
   const [rows, setRows] = useState<Row[] | null>(null)
-  const [failed, setFailed] = useState("")
+  // the raw answer of a failed read; the text is built at render time so a language change needs no reload
+  const [failed, setFailed] = useState<{ data: any } | null>(null)
   const [creating, setCreating] = useState(false)
   const [justMade, setJustMade] = useState<number | null>(null)
 
@@ -203,13 +210,13 @@ export function AdvancesScreen({ roles }: { roles: readonly string[] }) {
     setRows(null)
     const r = await api(`/api/job-orders/advances?state=${state}`)
     if (r.ok) {
-      setFailed("")
+      setFailed(null)
       setRows(r.data?.advances ?? [])
     } else {
-      setFailed(errorText(r.data, language, t("advances.load-failed")))
+      setFailed({ data: r.data })
       setRows([])
     }
-  }, [state, language, t])
+  }, [state])
   useEffect(() => {
     load()
   }, [load])
@@ -267,8 +274,9 @@ export function AdvancesScreen({ roles }: { roles: readonly string[] }) {
         </Button>
       </div>
 
-      {failed && <p className="text-sm text-destructive">{failed}</p>}
-      {rows === null ? (
+      {failed ? (
+        <p className="text-sm text-destructive">{errorText(failed.data, language, t("advances.load-failed"))}</p>
+      ) : rows === null ? (
         <Loader2 className="h-5 w-5 animate-spin" aria-label={t("jobs.loading")} />
       ) : rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("advances.empty")}</p>

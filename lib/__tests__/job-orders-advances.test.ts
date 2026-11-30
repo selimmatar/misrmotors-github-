@@ -8,6 +8,7 @@ import { useDb } from "./route-harness"
 import { esNumber, nextEsNumber } from "../job-orders/numbers"
 import { advanceBalance, listAdvances, makeAdvance } from "../job-orders/advances"
 import { advancePrintHtml } from "../job-orders/advance-print-html"
+import { advancesStatus } from "../job-orders/advance-access"
 import { RULES, allows, ruleFor } from "../auth/permissions"
 import { navItemsWithJobOrders } from "../auth/role-nav"
 import { groupFor } from "../nav-groups"
@@ -133,11 +134,31 @@ test("route POST: accountant 200, maintenance 403, sales-rep 403", async () => {
   assert.equal((await route.POST(post("sales-rep"))).status, 403)
 })
 
-test("route POST while dark: accountant 404, ceo 200", async () => {
+test("route POST while dark: accountant 404, ceo 200; everyone else 404 while dark", async () => {
   useDb(make(false))
   const route = await import("../../app/api/job-orders/advances/route")
   assert.equal((await route.POST(post("accountant"))).status, 404)
+  assert.equal((await route.POST(post("sales-rep"))).status, 404)
+  assert.equal((await route.GET(get("http://t/api/job-orders/advances", "maintenance"))).status, 404)
+  assert.equal((await route.GET(get("http://t/api/job-orders/advances", "accountant"))).status, 404)
   assert.equal((await route.POST(post("ceo"))).status, 200)
+})
+
+test("advancesStatus: no roles at all passes only while logins are off", async () => {
+  const was = process.env.AUTH_MODE
+  try {
+    for (const mode of ["on", "test"]) {
+      process.env.AUTH_MODE = mode
+      assert.equal(await advancesStatus(make(true), [], "write"), 403, mode)
+      assert.equal(await advancesStatus(make(false), [], "read"), 404, mode)
+    }
+    process.env.AUTH_MODE = "off"
+    assert.equal(await advancesStatus(make(true), [], "write"), 200)
+    assert.equal(await advancesStatus(make(false), [], "write"), 404)
+  } finally {
+    if (was === undefined) delete process.env.AUTH_MODE
+    else process.env.AUTH_MODE = was
+  }
 })
 
 test("route GET: the list for accountant and maintenance (read), refused for sales-rep; one advance and its print", async () => {
