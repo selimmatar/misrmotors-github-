@@ -55,6 +55,9 @@ const PK: Record<string, string> = {
   job_order_visits: "id",
   job_order_visit_workers: "id",
   job_order_parts: "id",
+  job_order_quotes: "id",
+  job_order_quote_lines: "id",
+  job_order_reservations: "id",
 }
 // Unique constraints; NULLs are distinct (Postgres semantics).
 const UNIQUE: Record<string, string[][]> = {
@@ -69,6 +72,7 @@ const UNIQUE: Record<string, string[][]> = {
   sales_orders: [["so_number"]],
   purchase_orders: [["po_number"]],
   sales_quotations: [["quotation_number"]],
+  job_order_quotes: [["quotation_id"]],
   po_requests: [["request_number"]],
   eta_item_codes: [["item_code"]],
   eta_code_memory: [["normalized_name"]],

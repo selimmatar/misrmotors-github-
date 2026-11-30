@@ -10,7 +10,7 @@ export function statusAfterVisit(current: JobStatus, result: Visit["result"]): J
   return current
 }
 
-const ASSIGNABLE: JobStatus[] = ["open", "assigned", "visited", "waiting_parts"]
+const ASSIGNABLE: JobStatus[] = ["open", "assigned", "visited", "waiting_parts", "waiting_customer", "getting_parts", "quote_refused"]
 
 export function canAssign(status: JobStatus): boolean {
   return ASSIGNABLE.includes(status)

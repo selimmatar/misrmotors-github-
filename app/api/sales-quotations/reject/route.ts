@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin"
 import { getQuotationLockReason } from "@/lib/sales-quotations/converted"
+import { isJobQuotation, JOB_QUOTE_LOCKED } from "@/lib/job-orders/quote-actions"
 import { type NextRequest, NextResponse } from "next/server"
 
 export async function POST(request: NextRequest) {
@@ -22,6 +23,8 @@ export async function POST(request: NextRequest) {
     if (fetchError || !existingQuotation) {
       return NextResponse.json({ error: "Quotation not found" }, { status: 404 })
     }
+    // A job order's quotation is answered on the job page (job orders A2a).
+    if (await isJobQuotation(supabase, Number(existingQuotation.id))) return NextResponse.json(JOB_QUOTE_LOCKED, { status: 409 })
 
     // Rejected / expired / already-converted quotations can't be rejected.
     const lockReason = await getQuotationLockReason(supabase, existingQuotation)

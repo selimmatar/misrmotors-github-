@@ -266,7 +266,7 @@ export type ConfirmVisitInput = {
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 const blank = (v: unknown) => String(v ?? "").trim() || null
-const OPEN_FOR_VISIT = ["open", "assigned", "visited", "waiting_parts", "fixed"]
+const OPEN_FOR_VISIT = ["open", "assigned", "visited", "waiting_parts", "waiting_customer", "getting_parts", "quote_refused", "fixed"]
 
 /** Puts a claimed draft back to "to check" and removes whatever a half-finished confirm wrote. */
 async function undoConfirm(db: any, draftId: number, visitId: number | null): Promise<void> {

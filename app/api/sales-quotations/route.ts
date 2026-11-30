@@ -7,6 +7,7 @@ import { fromStockField, hasQuotationFromStockColumn } from "@/lib/quotations/fr
 import { anyLineWantsPicture, hasQuotationPictureColumn, pictureField, productPicturesFor } from "@/lib/quotations/line-picture"
 import { type NextRequest, NextResponse } from "next/server"
 import { badNumberResponse, cleanManualNumber, insertWithNumber, numberTakenResponse } from "@/lib/doc-number"
+import { readOptional } from "@/lib/job-orders/a2-read"
 
 export const dynamic = "force-dynamic"
 
@@ -420,8 +421,28 @@ export async function GET(request: NextRequest) {
       console.error("Converted SO lookup error:", lookupError)
     }
 
+    // Additive field: the job order a quotation belongs to (job orders A2a), shown as a «أمر شغل» tag.
+    const jobNumberByQuotation = new Map<number, string>()
+    try {
+      const admin = createAdminClient()
+      const links = await readOptional<{ quotation_id: number; job_id: number }>(admin.from("job_order_quotes").select("quotation_id, job_id"))
+      if (links.length > 0) {
+        const jobs = await readOptional<{ id: number; job_number: string }>(
+          admin.from("job_orders").select("id, job_number").in("id", [...new Set(links.map((l) => l.job_id))]),
+        )
+        const numberById = new Map(jobs.map((j) => [Number(j.id), String(j.job_number ?? "")]))
+        for (const l of links) jobNumberByQuotation.set(Number(l.quotation_id), numberById.get(Number(l.job_id)) || "")
+      }
+    } catch (lookupError) {
+      console.error("Job quotation lookup error:", lookupError)
+    }
+
     return NextResponse.json({
-      quotations: (quotations || []).map((q: any) => ({ ...q, converted_so: convertedByQuotation.get(q.id) || null })),
+      quotations: (quotations || []).map((q: any) => ({
+        ...q,
+        converted_so: convertedByQuotation.get(q.id) || null,
+        job_number: jobNumberByQuotation.get(q.id) ?? null,
+      })),
     })
   } catch (error) {
     console.error("Sales quotation GET error:", error)

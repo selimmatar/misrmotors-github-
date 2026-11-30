@@ -30,7 +30,7 @@ test("A1 SQL has no uuid columns; actors reference users", () => {
 
 test("types list the spec's statuses and zones", () => {
   assert.deepEqual([...ZONES], ["near","medium","far","outside_cairo"])
-  assert.deepEqual([...JOB_STATUSES], ["open","assigned","visited","waiting_parts","fixed","closed","cancelled"])
+  assert.deepEqual([...JOB_STATUSES], ["open","assigned","visited","waiting_parts","waiting_customer","getting_parts","quote_refused","fixed","closed","cancelled"])
   assert.equal(MAX_VISIT_WORKERS, 4)
 })
 

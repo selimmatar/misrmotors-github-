@@ -1,4 +1,5 @@
 import { cleanCustomerPo } from "@/lib/eta/customer-po"
+import { isJobQuotation, JOB_QUOTE_LOCKED } from "@/lib/job-orders/quote-actions"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { getConvertedSo, LOCKED_QUOTATION_STATUSES } from "@/lib/sales-quotations/converted"
 import { buildSalesOrderPaymentFields } from "@/lib/payment-type"
@@ -41,6 +42,8 @@ export async function POST(request: NextRequest) {
       console.error("Fetch quotation error:", quotationError)
       return NextResponse.json({ error: "Quotation not found" }, { status: 404 })
     }
+    // A job order's quotation is answered on the job page; it never becomes a sales order here (job orders A2a).
+    if (await isJobQuotation(supabase, Number(quotation.id))) return NextResponse.json(JOB_QUOTE_LOCKED, { status: 409 })
     const { data: quotationItemRows, error: quotationItemsError } = await supabase
       .from("sales_quotation_items")
       .select("*")

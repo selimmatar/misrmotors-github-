@@ -3,10 +3,20 @@
 import { loadMissingItems } from "@/lib/missing-items"
 import { HOLDING_QUOTATION_STATUSES } from "@/lib/stock-hold"
 import { isMaintenanceLive } from "@/lib/workflow-switch"
+import { readOptional } from "@/lib/job-orders/a2-read"
 import { poPendingKey, priceRequestKey, soNeedsPoKey } from "@/lib/notifications/dismissed"
 import { NEEDS_PO, SO_STATUSES_NEEDING_PO, filterUnappliedQuotedRequests, type QuotedRequest } from "@/lib/notifications/counts"
 
 type Db = any // supabase-js client (or a test double)
+
+/** Sales quotations that belong to a job order: their answer is recorded on the job page, never in these lists. */
+async function jobQuotationIdSet(db: Db): Promise<Set<number>> {
+  try {
+    return new Set((await readOptional<{ quotation_id: number }>(db.from("job_order_quotes").select("quotation_id"))).map((r) => Number(r.quotation_id)))
+  } catch {
+    return new Set()
+  }
+}
 
 async function namesById(db: Db, table: string, idColumn: string, nameColumn: string, ids: unknown[]): Promise<Map<unknown, string>> {
   const unique = [...new Set(ids.filter((id) => id !== null && id !== undefined))]
@@ -87,7 +97,8 @@ export interface WaitingPriceRequest {
 // Price requests waiting for the supplier's price.
 export async function loadPendingPriceRequests(db: Db, dismissed: Set<string> = new Set()): Promise<WaitingPriceRequest[]> {
   const { data } = await db.from("po_requests").select("request_id, request_number, supplier_id, sales_quotation_id").eq("status", "pending")
-  const rows = data || []
+  const jobQuotations = await jobQuotationIdSet(db)
+  const rows = (data || []).filter((r: any) => !jobQuotations.has(Number(r.sales_quotation_id)))
   const suppliers = await namesById(db, "suppliers", "supplier_id", "supplier_name", rows.map((r: any) => r.supplier_id))
   const quotationIds = [...new Set(rows.map((r: any) => r.sales_quotation_id).filter(Boolean))]
   const { data: quotations } = quotationIds.length
@@ -142,7 +153,8 @@ export async function loadUnappliedPrices(db: Db): Promise<UnappliedPrice[]> {
     .select("request_id, request_number, sales_quotation_id, po_request_items(*)")
     .eq("status", "quoted")
     .not("sales_quotation_id", "is", null)
-  const quotationIds = [...new Set((quoted || []).map((r: any) => r.sales_quotation_id as number))]
+  const jobQuotations = await jobQuotationIdSet(db)
+  const quotationIds = [...new Set((quoted || []).map((r: any) => r.sales_quotation_id as number))].filter((id) => !jobQuotations.has(Number(id)))
   if (quotationIds.length === 0) return []
   const [{ data: quotations }, { data: converted }, { data: lines }] = await Promise.all([
     db.from("sales_quotations").select("id, quotation_number, customer_name").in("id", quotationIds).in("status", HOLDING_QUOTATION_STATUSES),

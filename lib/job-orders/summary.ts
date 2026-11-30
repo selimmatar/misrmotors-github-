@@ -2,7 +2,7 @@
 import { needsAttention } from "./actions"
 import { cairoToday } from "../eta/go-live"
 
-const UNFINISHED = ["open", "assigned", "visited", "waiting_parts"]
+const UNFINISHED = ["open", "assigned", "visited", "waiting_parts", "waiting_customer", "getting_parts", "quote_refused"]
 
 /**
  * todayOpen: jobs not yet fixed, closed or cancelled that someone is booked to visit today (Cairo date).

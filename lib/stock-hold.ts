@@ -21,6 +21,7 @@
 // sales order holds instead), so nothing is counted twice.
 
 import { isNewQuotationWorkflow } from "./workflow-switch"
+import { readOptional } from "./job-orders/a2-read"
 
 type Db = any // supabase-js client (or a test double)
 
@@ -232,7 +233,12 @@ export async function loadQuotationHolds(
     "load holding quotations",
   ) as HoldQuotation[]
   if (quotations.length === 0) return empty
-  const ids = quotations.map((q) => q.id)
+  // A job order's quotation holds nothing: the job's reservation holds its stock instead (job orders A2a).
+  const jobQuotations = new Set(
+    (await readOptional<{ quotation_id: number }>(db.from("job_order_quotes").select("quotation_id"))).map((r) => Number(r.quotation_id)),
+  )
+  const ids = quotations.map((q) => q.id).filter((id) => !jobQuotations.has(Number(id)))
+  if (ids.length === 0) return empty
   const converted = await selectInChunks(
     ids,
     (chunk) => db.from("sales_orders").select("parent_quotation_id").in("parent_quotation_id", chunk),

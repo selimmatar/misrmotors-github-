@@ -1,6 +1,6 @@
 // Shared types for maintenance job orders (phase A1). Mirrors scripts/sql/2026-11-29-job-orders-a1.sql.
 
-export const JOB_STATUSES = ["open", "assigned", "visited", "waiting_parts", "fixed", "closed", "cancelled"] as const
+export const JOB_STATUSES = ["open", "assigned", "visited", "waiting_parts", "waiting_customer", "getting_parts", "quote_refused", "fixed", "closed", "cancelled"] as const
 export type JobStatus = (typeof JOB_STATUSES)[number]
 
 export const ZONES = ["near", "medium", "far", "outside_cairo"] as const
