@@ -45,6 +45,38 @@ test("no kind still makes an invoice draft", async () => {
   assert.equal(rows(db, "job_order_slip_drafts").length, 0)
   const invoice = await upload(makeDb(), "invoice")
   assert.equal(invoice.status, 200)
+  // an unknown kind is an invoice, never a slip
+  const odd = makeDb({ live: "true" })
+  const r2 = await upload(odd, "foo")
+  assert.equal(r2.status, 200)
+  assert.equal(rows(odd, "maintenance_photo_drafts").length, 1)
+  assert.equal(rows(odd, "job_order_slip_drafts").length, 0)
+})
+
+// Before the SQL is applied the slip table does not exist: the live invoice upload must not notice.
+function withoutSlipTable(db: FakeDb): FakeDb {
+  const realFrom = db.from.bind(db)
+  const missing = { code: "42P01", message: "relation does not exist" }
+  const failing: any = {
+    select: () => failing,
+    eq: () => failing,
+    gte: () => failing,
+    then: (resolve: any) => resolve({ data: null, count: null, error: missing }),
+  }
+  ;(db as any).from = (table: string) => (table === "job_order_slip_drafts" ? failing : realFrom(table))
+  return db
+}
+
+test("a missing slip table never blocks or changes an invoice upload", async () => {
+  const db = withoutSlipTable(makeDb())
+  const r = await upload(db)
+  assert.equal(r.status, 200)
+  assert.equal(r.body.ok, true)
+  assert.equal(rows(db, "maintenance_photo_drafts").length, 1)
+  const nearLimit = withoutSlipTable(makeDb({ photos: DAILY_PHOTO_LIMIT - 1 }))
+  const last = await upload(nearLimit)
+  assert.equal(last.status, 200, "the 40th invoice of the day is still allowed")
+  assert.equal(rows(nearLimit, "maintenance_photo_drafts").length, DAILY_PHOTO_LIMIT)
 })
 
 test("job-slip kind makes a slip draft when live", async () => {
