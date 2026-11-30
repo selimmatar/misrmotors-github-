@@ -125,3 +125,41 @@ export type JobEvent = {
   action: string
   details: Record<string, unknown> | null
 }
+
+// ---- Phase A2a: pricing, job quotation, reservations ----
+export type QuoteStatus = "draft" | "sent" | "approved" | "refused" | "other_price"
+export type LineKind = "stock" | "buy" | "labour"
+
+export interface JobQuote {
+  id: number
+  job_id: number
+  quotation_id: number
+  margin_pct: number
+  labour: number
+  status: QuoteStatus
+  sent_at: string | null
+  answered_at: string | null
+  answered_by: number | null
+  answer_note: string | null
+}
+
+export interface JobQuoteLine {
+  id: number
+  quote_id: number
+  part_id: number | null
+  kind: LineKind
+  product_id: number | null
+  name: string
+  quantity: number
+  unit_cost: number
+  unit_price: number
+}
+
+export interface Reservation {
+  id: number
+  job_id: number
+  quote_line_id: number | null
+  product_id: number
+  quantity: number
+  state: "reserved" | "taken" | "released"
+}
