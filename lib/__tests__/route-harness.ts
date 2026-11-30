@@ -56,6 +56,8 @@ const blobStub = {
     return { url: `https://blob.test/${name}`, pathname: name }
   },
   del: async () => {},
+  // get(): the stored file as a small stream (the photo / receipt view routes)
+  get: async (name: string) => ({ statusCode: 200, stream: new Blob([`file:${name}`]).stream() }),
 }
 const SERVER_FILE = path.join(OUT_ROOT, "lib", "supabase", "server.js")
 const serverStub = {

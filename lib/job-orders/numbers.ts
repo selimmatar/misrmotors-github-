@@ -37,3 +37,24 @@ export async function nextEsNumber(db: any): Promise<string> {
   }
   return esNumber(max + 1)
 }
+
+// Purchase record numbers (job orders A2b): PUR-<year>-<serial>, the serial restarting each year (at least 4 digits).
+export function purNumber(year: number, serial: number): string {
+  return `PUR-${year}-${String(serial).padStart(4, "0")}`
+}
+
+/**
+ * Highest PUR serial of the year among the newest purchases + 1. Numbers of other shapes or years are ignored. Only the
+ * newest rows are read: a read is capped at 1000 rows, so reading the whole year would go stale after the 1000th.
+ */
+export async function nextPurNumber(db: any, year: number): Promise<string> {
+  const { data, error } = await db
+    .from("job_order_purchases")
+    .select("pur_number")
+    .like("pur_number", `PUR-${year}-%`)
+    .order("id", { ascending: false })
+    .limit(50)
+  if (error) throw new Error(error.message || "Could not read purchase numbers.")
+  const numbers = ((data || []) as { pur_number: string | null }[]).map((r) => r.pur_number)
+  return purNumber(year, highestSerial(numbers, "PUR", year) + 1)
+}
