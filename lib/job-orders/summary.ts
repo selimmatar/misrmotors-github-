@@ -27,6 +27,7 @@ export async function jobSummary(db: any, now: Date): Promise<{ todayOpen: numbe
     ...att.unassigned.map((j) => Number(j.id)),
     ...att.declined.map((d) => Number(d.job_id)),
     ...att.quotesNoAnswer.map((q) => q.jobId),
+    ...att.stockCountToCheck.map((c) => c.jobId),
   ])
   return { todayOpen, slipsToCheck: att.slipsToCheck, late: lateIds.size }
 }

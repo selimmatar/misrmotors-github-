@@ -199,10 +199,32 @@ test("missing: reservation released, no stock change, in needsAttention until th
 
 test("needsAttention without the A2b table reads as nothing to check", async () => {
   const db = make()
+  const said = await sayStockMove(db, actor, 5, { reservationId: 2, kind: "missing", quantity: 2 })
+  assert.equal((await confirmStockMove(db, actor, (said as any).move.id)).ok, true)
+  assert.equal((await needsAttention(db, new Date("2026-11-30T10:00:00Z"))).stockCountToCheck.length, 1)
+  const before = db.calls["job_order_stock_moves:select"] || 0
   db.failOn["job_order_stock_moves:select"] = "relation does not exist"
   db.failCode["job_order_stock_moves:select"] = "42P01"
   const a = await needsAttention(db, new Date("2026-11-30T10:00:00Z"))
+  assert.ok(db.calls["job_order_stock_moves:select"] > before, "the injected failure was hit")
   assert.deepEqual(a.stockCountToCheck, [])
+})
+
+test("take confirm: the reservation update fails after the stock moved -> stock put back, move to check again", async () => {
+  const db = make()
+  const said = await sayStockMove(db, actor, 5, { reservationId: 1, kind: "take", quantity: 3 })
+  const id = (said as any).move.id
+  db.failOn["job_order_reservations:update"] = "boom"
+  const c = await confirmStockMove(db, actor, id)
+  assert.equal(c.ok, false)
+  assert.equal(inv(db, 100), 10)
+  const m = moveRow(db, id)
+  assert.equal(m.state, "to_check")
+  assert.equal(m.inventory_id, null)
+  assert.equal(m.confirmed_by, null)
+  assert.equal(res(db, 1), "reserved")
+  assert.equal(db.tables.inventory_transactions.length, 0)
+  assert.equal(events(db, "stock_take_confirmed").length, 0)
 })
 
 test("refuse: move refused, reservation untouched, reason in the event", async () => {
