@@ -19,9 +19,9 @@
 - **The area is LIVE.** SQL `scripts/sql/2026-11-30-job-orders-a2a.sql` (header `-- WRITTEN, NOT APPLIED.`) is applied with owner approval BEFORE the merge. In addition every A2a read treats a missing table (Postgres `42P01` or PostgREST `PGRST205`) as "no rows", so the order page never breaks if the order is wrong (Task 1 test).
 - Additive SQL only: new tables; no existing non-job table altered. RLS on, no policies.
 - Who: CEO, admin, `maintenance` role (A1 D7). Workers and the public upload link never see prices, costs or profit (§12.2).
-- Money: prices are before VAT; the quotation uses the module's usual VAT. Unit price = round2(unit cost × (1 + margin/100)). Margin buttons 25% (default — OWNER TO CONFIRM), 15%, other (0–500). Labour (مصنعية) typed each time, ≥ 0, one line.
+- Money: prices are before VAT; the quotation uses the module's usual VAT. Unit price = round2(unit cost × (1 + margin/100)). Margin buttons 25%, 15%, other (0–500); NOTHING pre-selected — the manager must choose each time (owner Q1). Labour (مصنعية) typed each time, ≥ 0, one line.
 - Stock cost = `inventory.unit_cost` of the non-returned row with the most stock for that product (same row choice as `app/api/maintenance/reports/approve/route.ts`). Stock line quantities are whole numbers (`inventory.quantity` is integer).
-- Statuses (text): `waiting_parts` (needs pricing) → `waiting_customer` (quotation sent) → `getting_parts` (approved). Refused → OWNER DECISION Q3. A later confirmed visit sets status by its result as in A1.
+- Statuses (text): `waiting_parts` (needs pricing) → `waiting_customer` (quotation sent) → `getting_parts` (approved). Refused → `quote_refused` («العميل رفض العرض»); the job stays open and the manager closes it with a reason (owner Q3 = b). A later confirmed visit sets status by its result as in A1.
 - Every action writes `job_order_events` (who, when, what). Every new `t()` key in EN and AR. New suites in BOTH lists of `run-tests.sh`.
 - D8: business doubts go to the owner; technical choices are ruled on and listed in "Decisions".
 
@@ -43,10 +43,10 @@
 - R7 Close/cancel (`closeJob`) releases the job's reserved rows.
 
 ## Owner questions (D8) — asked with this plan, answers recorded here before execution
-- Q1 Default margin 25%: right?
-- Q2 Bought parts: job expense only (A2b), or also a purchase order in Purchasing?
-- Q3 Customer refuses: job closes automatically as "refused", or stays open for the manager to close?
-- Q4 OK for the accountant to get the إذن صرف screen (role change, A2b) and for the new tables?
+- Q1 (2026-11-30): no default — the manager chooses the margin each time.
+- Q2 (2026-11-30): bought parts must be traceable for audits — answer pending on the proposed audit trail (A2b only; does not block A2a).
+- Q3 (2026-11-30): b — refused quote leaves the job open; the manager closes it with a reason.
+- Q4 (2026-11-30): yes to the new tables (SQL still applied only after the owner's go before merge); yes, the accountant gets an إذن صرف screen (A2b).
 
 ## Review Focus
 1. A job quotation must never become a sales order or delivery permit (stock and invoice doubled) — Task 3 test `approve refuses a job quotation`.
@@ -77,13 +77,13 @@
 **Files:** Create `lib/job-orders/pricing.ts`; Test `lib/__tests__/job-orders-pricing.test.ts`.
 
 **Interfaces — Produces:**
-- `MARGIN_CHOICES = [25, 15] as const`, `DEFAULT_MARGIN = 25`.
+- `MARGIN_CHOICES = [25, 15] as const` (no default; `marginPct` is required).
 - `unitPrice(cost: number, marginPct: number): number` — round2.
 - `buildQuoteLines(input: { marginPct: number; labour: number; parts: { partId: number|null; kind: "stock"|"buy"; productId: number|null; name: string; quantity: number; unitCost: number }[] }): { ok: true; lines: QuoteLineDraft[]; net: number } | Fail` — validates margin 0–500, labour ≥ 0, stock lines need productId and whole quantity, buy lines need unitCost > 0; adds the labour line when labour > 0; `net` = Σ qty × unitPrice + labour.
 - `neededPartsForPricing(db, jobId): Promise<{ partId; name; quantity; productId|null }[]>` — needed parts of the job's latest confirmed visit (A1 ordering: visit_date, arrived_at, id).
 - `stockFor(db, productIds: number[]): Promise<Map<number, { available: number; unitCost: number; inventoryId: number }>>` — `available` from `loadAvailability`, cost from the row with most stock.
 
-- [ ] Tests: `25% on 100 is 125.00`, `rounds to 2 places (33.333 → 41.67 at 25%)`, `labour becomes one مصنعية line`, `stock quantity 1.5 is refused`, `buy line without price is refused`, `margin 600 refused`, `needed parts come from the latest visit only`, `stock cost is the unit_cost of the fullest non-returned row`.
+- [ ] Tests: `missing margin is refused`, `25% on 100 is 125.00`, `rounds to 2 places (33.333 → 41.67 at 25%)`, `labour becomes one مصنعية line`, `stock quantity 1.5 is refused`, `buy line without price is refused`, `margin 600 refused`, `needed parts come from the latest visit only`, `stock cost is the unit_cost of the fullest non-returned row`.
 - [ ] FAIL → implement → PASS → commit.
 
 ### Task 3: Create job quotation + keep it out of the sales path
@@ -117,10 +117,10 @@
 - claim-first `update ... where status = 'sent'`;
 - approved → for each stock line reserve `min(quantity, available)`; the short rest is returned as `toBuy: { name; quantity }[]`; job → `getting_parts`;
 - other_price → quote `other_price`, job → `waiting_parts`;
-- refused → per owner Q3.
+- refused → quote `refused`, job → `quote_refused` (stays open; `closeJob` closes it with a reason).
 - `needsAttention` adds «عرض سعر بلا رد منذ 3 أيام» for quotes `sent` with `sent_at` older than 3 days.
 
-- [ ] Tests: `approve reserves the stock lines and moves the job to getting_parts`, `short stock reserves what is free and lists the rest to buy`, `double approve reserves once`, `other price reopens the quote for editing`, `answer on a draft quote is 409`, `closing the job releases its reservations`, `quote sent 4 days ago appears in needs attention; 2 days ago does not`.
+- [ ] Tests: `approve reserves the stock lines and moves the job to getting_parts`, `short stock reserves what is free and lists the rest to buy`, `double approve reserves once`, `other price reopens the quote for editing`, `answer on a draft quote is 409`, `refused leaves the job open as quote_refused`, `closing the job releases its reservations`, `quote sent 4 days ago appears in needs attention; 2 days ago does not`.
 - [ ] FAIL → implement → PASS → commit.
 
 ### Task 6: Order page panel «قطع الغيار وعرض السعر»
