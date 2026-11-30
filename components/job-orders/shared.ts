@@ -72,6 +72,8 @@ export const EVENT_KEY: Record<string, string> = {
   quote_refused: "jobs.event.quote_refused",
   quote_other_price: "jobs.event.quote_other_price",
   advance_made: "jobs.event.advance_made",
+  advance_payment: "jobs.event.advance_payment",
+  advance_settled: "jobs.event.advance_settled",
   purchase_made: "jobs.event.purchase_made",
   purchase_confirmed: "jobs.event.purchase_confirmed",
   purchase_corrected: "jobs.event.purchase_corrected",

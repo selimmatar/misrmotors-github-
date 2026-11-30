@@ -6,7 +6,8 @@ import path from "node:path"
 import { FakeDb } from "./fake-db"
 import { useDb } from "./route-harness"
 import { esNumber, nextEsNumber } from "../job-orders/numbers"
-import { advanceBalance, listAdvances, makeAdvance } from "../job-orders/advances"
+import { advanceBalance, listAdvances, makeAdvance, recordAdvancePayment, settleAdvance } from "../job-orders/advances"
+import { confirmPurchase, correctPurchase, makePurchase } from "../job-orders/purchases"
 import { advancePrintHtml } from "../job-orders/advance-print-html"
 import { advancesStatus } from "../job-orders/advance-access"
 import { RULES, allows, ruleFor } from "../auth/permissions"
@@ -264,4 +265,228 @@ test("every t() in the advances screen has EN and AR keys; worker pages import n
   }
   const files = ["app/m/[secret]/page.tsx", ...fs.readdirSync(path.join(REPO, "components/worker-upload")).map((f) => `components/worker-upload/${f}`)]
   for (const f of files) assert.doesNotMatch(read(f), /advances|advance-print/, f)
+})
+
+// ---- Task 5: settling the advance (leftover returned, or owed to the worker) ----
+
+const buy = (advanceId: number, price: number, jobId = 5) => ({
+  workerId: 3,
+  advanceId,
+  paidBy: "advance" as const,
+  shop: "Shop",
+  boughtOn: "2026-11-29",
+  lines: [{ kind: "part" as const, name: "belt", quantity: 1, unitPrice: price }],
+})
+/** A purchase made and confirmed through the real path; returns the purchase. */
+const bought = async (db: any, advanceId: number, price: number) => {
+  const p: any = await makePurchase(db, actor, 5, buy(advanceId, price))
+  assert.equal(p.ok, true, JSON.stringify(p))
+  const c: any = await confirmPurchase(db, actor, p.purchase.id)
+  assert.equal(c.ok, true, JSON.stringify(c))
+  return p.purchase
+}
+const advanceOf = async (db: any, amount: number) => {
+  const r: any = await makeAdvance(db, actor, { ...good, amount })
+  assert.equal(r.ok, true, JSON.stringify(r))
+  return r.advance.id as number
+}
+
+test("settle: advance 1000, confirmed purchases 1150 → owed 150; company_paid 150 → owed 0 → settle OK", async () => {
+  const db = make()
+  const id = await advanceOf(db, 1000)
+  await bought(db, id, 700)
+  await bought(db, id, 450)
+  const b = await advanceBalance(db, id)
+  assert.equal(b.spent, 1150)
+  assert.equal(b.left, 0)
+  assert.equal(b.owedToWorker, 150)
+  // the worker cannot return money he does not hold, the company cannot pay more than it owes
+  assert.equal(((await recordAdvancePayment(db, actor, id, { kind: "worker_returned", amount: 1 })) as any).status, 400)
+  assert.equal(((await recordAdvancePayment(db, actor, id, { kind: "company_paid", amount: 150.01 })) as any).status, 400)
+  // not settled yet: the company still owes 150
+  assert.equal(((await settleAdvance(db, actor, id)) as any).status, 409)
+  const paid: any = await recordAdvancePayment(db, actor, id, { kind: "company_paid", amount: 150, note: "cash" })
+  assert.equal(paid.ok, true, JSON.stringify(paid))
+  const row = db.tables.job_order_advance_payments.at(-1)
+  assert.equal(row.kind, "company_paid")
+  assert.equal(Number(row.amount), 150)
+  assert.equal(Number(row.made_by), 9)
+  assert.equal(row.note, "cash")
+  assert.deepEqual(await advanceBalance(db, id), { amount: 1000, spent: 1150, returned: 0, companyPaid: 150, left: 0, owedToWorker: 0 })
+  const s: any = await settleAdvance(db, actor, id)
+  assert.equal(s.ok, true, JSON.stringify(s))
+  const adv = db.tables.job_order_advances.find((a: any) => a.id === id)
+  assert.equal(adv.state, "settled")
+  assert.equal(Number(adv.settled_by), 9)
+  assert.ok(adv.settled_at)
+  // one event per linked job (5 and 6), for the payment and for the settle
+  for (const action of ["advance_payment", "advance_settled"]) {
+    const ev = db.tables.job_order_events.filter((e: any) => e.action === action)
+    assert.deepEqual(ev.map((e: any) => Number(e.job_id)).sort(), [5, 6], action)
+  }
+  // settled: no more payments, no second settle, no purchase paid from it
+  assert.equal(((await recordAdvancePayment(db, actor, id, { kind: "company_paid", amount: 1 })) as any).status, 409)
+  assert.equal(((await settleAdvance(db, actor, id)) as any).status, 409)
+  assert.equal(((await makePurchase(db, actor, 5, buy(id, 10))) as any).status, 409)
+})
+
+test("settle: advance 1000, spent 700 → left 300; worker_returned 400 → 400 «المبلغ أكبر من المتبقي مع الفني»; 300 → settle OK", async () => {
+  const db = make()
+  const id = await advanceOf(db, 1000)
+  await bought(db, id, 700)
+  const b = await advanceBalance(db, id)
+  assert.equal(b.left, 300)
+  assert.equal(b.owedToWorker, 0)
+  const over: any = await recordAdvancePayment(db, actor, id, { kind: "worker_returned", amount: 400 })
+  assert.equal(over.status, 400)
+  assert.equal(over.errorAr, "المبلغ أكبر من المتبقي مع الفني")
+  assert.equal(((await recordAdvancePayment(db, actor, id, { kind: "company_paid", amount: 1 })) as any).status, 400)
+  assert.equal(db.tables.job_order_advance_payments.length, 0)
+  assert.equal(((await settleAdvance(db, actor, id)) as any).status, 409)
+  // in two parts: 100 then 200
+  assert.equal(((await recordAdvancePayment(db, actor, id, { kind: "worker_returned", amount: 100 })) as any).ok, true)
+  assert.equal((await advanceBalance(db, id)).left, 200)
+  assert.equal(((await recordAdvancePayment(db, actor, id, { kind: "worker_returned", amount: 200 })) as any).ok, true)
+  assert.deepEqual(await advanceBalance(db, id), { amount: 1000, spent: 700, returned: 300, companyPaid: 0, left: 0, owedToWorker: 0 })
+  assert.equal(((await settleAdvance(db, actor, id)) as any).ok, true)
+})
+
+test("settle is refused while a purchase on the advance is still to be checked", async () => {
+  const db = make()
+  const id = await advanceOf(db, 500)
+  await bought(db, id, 500)
+  const waiting: any = await makePurchase(db, actor, 5, buy(id, 80))
+  assert.equal(waiting.ok, true)
+  // the unchecked purchase does not count yet: nothing left, nothing owed, but settling must wait for it
+  const b = await advanceBalance(db, id)
+  assert.equal(b.left, 0)
+  assert.equal(b.owedToWorker, 0)
+  const r: any = await settleAdvance(db, actor, id)
+  assert.equal(r.status, 409)
+  assert.ok(r.errorAr)
+  assert.equal(db.tables.job_order_advances.find((a: any) => a.id === id).state, "open")
+  await confirmPurchase(db, actor, waiting.purchase.id)
+  assert.equal((await advanceBalance(db, id)).owedToWorker, 80)
+  assert.equal(((await recordAdvancePayment(db, actor, id, { kind: "company_paid", amount: 80 })) as any).ok, true)
+  assert.equal(((await settleAdvance(db, actor, id)) as any).ok, true)
+})
+
+test("a confirmed 200 purchase corrected to 150: spent drops to 0 until the correction is confirmed, then 150", async () => {
+  const db = make()
+  const id = await advanceOf(db, 1000)
+  const p = await bought(db, id, 200)
+  assert.equal((await advanceBalance(db, id)).spent, 200)
+  const { workerId: _w, ...fix } = buy(id, 150)
+  const c: any = await correctPurchase(db, actor, p.id, fix)
+  assert.equal(c.ok, true, JSON.stringify(c))
+  assert.equal((await advanceBalance(db, id)).spent, 0)
+  assert.equal(((await settleAdvance(db, actor, id)) as any).status, 409)
+  await confirmPurchase(db, actor, c.purchase.id)
+  const b = await advanceBalance(db, id)
+  assert.equal(b.spent, 150)
+  assert.equal(b.left, 850)
+})
+
+test("payments and settle: bad input 400, no advance 404, no signed-in user 403", async () => {
+  const db = make()
+  const id = await advanceOf(db, 1000)
+  for (const bad of [
+    { kind: "refund", amount: 10 },
+    { kind: "worker_returned", amount: 0 },
+    { kind: "worker_returned", amount: -5 },
+    { kind: "worker_returned", amount: Number.NaN },
+    { kind: "worker_returned", amount: 10, note: "x".repeat(501) },
+  ]) {
+    assert.equal(((await recordAdvancePayment(db, actor, id, bad as any)) as any).status, 400, JSON.stringify(bad))
+  }
+  assert.equal(((await recordAdvancePayment(db, actor, 99, { kind: "worker_returned", amount: 10 })) as any).status, 404)
+  assert.equal(((await settleAdvance(db, actor, 99)) as any).status, 404)
+  const nobody = { id: null, name: "" } as any
+  assert.equal(((await recordAdvancePayment(db, nobody, id, { kind: "worker_returned", amount: 10 })) as any).status, 403)
+  assert.equal(db.tables.job_order_advance_payments.length, 0)
+  assert.equal(((await recordAdvancePayment(db, actor, id, { kind: "worker_returned", amount: 1000 })) as any).ok, true)
+  assert.equal(((await settleAdvance(db, nobody, id)) as any).status, 403)
+  assert.equal(db.tables.job_order_advances.find((a: any) => a.id === id).state, "open")
+})
+
+test("settle that finds a payment landed in between puts the advance back to open (409)", async () => {
+  const db = make()
+  const id = await advanceOf(db, 100)
+  await recordAdvancePayment(db, actor, id, { kind: "worker_returned", amount: 100 })
+  // a purchase confirmed right after settle's first check (another request), seen by its re-check
+  const from = db.from.bind(db)
+  let sneaked = false
+  db.from = (table: string) => {
+    const q = from(table)
+    if (table === "job_order_advances" && !sneaked) {
+      const update = q.update.bind(q)
+      q.update = (vals: any) => {
+        if (vals?.state === "settled") {
+          sneaked = true
+          db.tables.job_order_purchases.push({ id: 900, pur_number: "PUR-X", job_id: 5, worker_id: 3, advance_id: id, paid_by: "advance", state: "to_check", made_by: 9 })
+        }
+        return update(vals)
+      }
+    }
+    return q
+  }
+  const r: any = await settleAdvance(db, actor, id)
+  assert.equal(sneaked, true)
+  assert.equal(r.status, 409)
+  assert.equal(db.tables.job_order_advances.find((a: any) => a.id === id).state, "open")
+  assert.equal(db.tables.job_order_events.filter((e: any) => e.action === "advance_settled").length, 0)
+})
+
+const patch = (roles: string, body: unknown) =>
+  new Request("http://t/api/job-orders/advances/1", {
+    method: "PATCH",
+    headers: { "content-type": "application/json", "x-mm-roles": roles, "x-mm-user-id": "9", "x-mm-name": "Mona" },
+    body: JSON.stringify(body),
+  })
+
+test("route PATCH: payment and settle for the accountant; maintenance 403; dark 404; unknown action 400", async () => {
+  const db = make()
+  await makeAdvance(db, actor, { ...good, amount: 300 })
+  useDb(db)
+  const one = await import("../../app/api/job-orders/advances/[id]/route")
+  assert.equal((await one.PATCH(patch("maintenance", { action: "settle" }), ctx("1"))).status, 403)
+  assert.equal((await one.PATCH(patch("accountant", { action: "nope" }), ctx("1"))).status, 400)
+  assert.equal((await one.PATCH(patch("accountant", { action: "settle" }), ctx("1"))).status, 409)
+  const pay = await one.PATCH(patch("accountant", { action: "payment", kind: "worker_returned", amount: 300 }), ctx("1"))
+  assert.equal(pay.status, 200)
+  assert.equal((await pay.json()).advance.balance.left, 0)
+  const set = await one.PATCH(patch("accountant", { action: "settle" }), ctx("1"))
+  assert.equal(set.status, 200)
+  assert.equal((await set.json()).advance.state, "settled")
+  assert.equal((await one.PATCH(patch("accountant", { action: "settle" }), ctx("99"))).status, 404)
+  useDb(make(false))
+  assert.equal((await one.PATCH(patch("accountant", { action: "settle" }), ctx("1"))).status, 404)
+  // the middleware lets the accountant write here (PATCH), not the maintenance manager
+  const rule = ruleFor("/api/job-orders/advances/1")!
+  assert.ok(allows(rule, "PATCH", ["accountant"]))
+  assert.equal(allows(rule, "PATCH", ["maintenance"]), false)
+})
+
+test("the settle screen: labels, buttons and the new events have EN and AR keys, in the brief's words", () => {
+  const screen = read("components/job-orders/advances-screen.tsx")
+  for (const k of ["advances.left-with-worker", "advances.owed-to-worker", "advances.take-back", "advances.pay-worker", "advances.settle"]) {
+    assert.ok(screen.includes(`t("${k}"`), k)
+  }
+  for (const [k, ar] of [
+    ["advances.left-with-worker", "متبقي مع الفني"],
+    ["advances.owed-to-worker", "الشركة مدينة للفني"],
+    ["advances.take-back", "استلام الباقي"],
+    ["advances.pay-worker", "صرف للفني"],
+    ["advances.settle", "تسوية"],
+  ]) {
+    assert.ok(AR_SRC.includes(`"${k}": "${ar}"`), `AR ${k}`)
+    assert.ok(EN_SRC.includes(`"${k}":`), `EN ${k}`)
+  }
+  for (const k of ["jobs.event.advance_payment", "jobs.event.advance_settled"]) {
+    assert.ok(EN_SRC.includes(`"${k}":`), `EN ${k}`)
+    assert.ok(AR_SRC.includes(`"${k}":`), `AR ${k}`)
+  }
+  const shared = read("components/job-orders/shared.ts")
+  assert.match(shared, /advance_payment: "jobs\.event\.advance_payment"/)
+  assert.match(shared, /advance_settled: "jobs\.event\.advance_settled"/)
 })

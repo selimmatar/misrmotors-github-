@@ -17,6 +17,8 @@ import { api, errorText } from "@/components/job-orders/shared"
 // إذن صرف (job orders A2b): the accountant hands a worker cash for their open jobs. Pick the worker, tick their jobs,
 // the amount and the reason, «مراجعة» shows a summary, «تأكيد» saves it under the next ES number, «اطبع» opens the A5
 // form for the worker to sign. CEO / admin / accountant make advances; the maintenance manager only looks.
+// Settling: each open advance shows what is left with the worker («متبقي مع الفني») or what the company owes him
+// («الشركة مدينة للفني»); «استلام الباقي» records money handed back, «صرف للفني» money paid to him, «تسوية» closes it.
 type Worker = { id: number; name: string; jobs: { id: number; jobNumber: string }[] }
 type Row = {
   id: number
@@ -34,6 +36,110 @@ const REASONS = ["parts", "transport", "other"] as const
 const REASON_KEY: Record<string, string> = { parts: "advances.reason.parts", transport: "advances.reason.transport", other: "advances.reason.other" }
 const money = (n: number) => Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const printUrl = (id: number) => `/api/job-orders/advances/${id}/print`
+
+type Kind = "worker_returned" | "company_paid"
+
+/** The balance cell: left with the worker, owed to the worker, or nothing. */
+function BalanceCell({ b }: { b: Row["balance"] }) {
+  const { t } = useI18n()
+  if (b.owedToWorker > 0) {
+    return (
+      <span className="text-destructive">
+        {t("advances.owed-to-worker")}: <span dir="ltr">{money(b.owedToWorker)}</span>
+      </span>
+    )
+  }
+  return (
+    <span>
+      {t("advances.left-with-worker")}: <span dir="ltr">{money(b.left)}</span>
+    </span>
+  )
+}
+
+/** «استلام الباقي» / «صرف للفني» / «تسوية» for one open advance. */
+function SettleActions({ row, onChanged }: { row: Row; onChanged: () => void }) {
+  const { t, language } = useI18n()
+  const { toast } = useToast()
+  const [kind, setKind] = useState<Kind | null>(null)
+  const [amount, setAmount] = useState("")
+  const [busy, setBusy] = useState(false)
+  const b = row.balance
+
+  const send = async (body: Record<string, unknown>, done: string) => {
+    setBusy(true)
+    const r = await api(`/api/job-orders/advances/${row.id}`, { method: "PATCH", body })
+    setBusy(false)
+    if (!r.ok) {
+      toast({ title: errorText(r.data, language, t("advances.action-failed")), variant: "destructive" })
+      return
+    }
+    toast({ title: done })
+    setKind(null)
+    setAmount("")
+    onChanged()
+  }
+  const open = (k: Kind, full: number) => {
+    setKind(k)
+    setAmount(String(full))
+  }
+  const value = Number(amount)
+
+  if (kind) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <Label htmlFor={`adv-pay-${row.id}`} className="sr-only">
+          {t("advances.payment-amount")}
+        </Label>
+        <Input
+          id={`adv-pay-${row.id}`}
+          type="number"
+          inputMode="decimal"
+          min={0}
+          step="0.01"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          className="w-28"
+        />
+        <Button
+          type="button"
+          size="sm"
+          disabled={busy || !(Number.isFinite(value) && value > 0)}
+          onClick={() => send({ action: "payment", kind, amount: value }, t("advances.payment-saved"))}
+        >
+          {busy && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
+          {t("advances.payment-save")}
+        </Button>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setKind(null)}>
+          {t("advances.cancel")}
+        </Button>
+      </div>
+    )
+  }
+  return (
+    <div className="flex flex-wrap gap-2">
+      {b.left > 0 && (
+        <Button type="button" size="sm" variant="outline" onClick={() => open("worker_returned", b.left)}>
+          {t("advances.take-back")}
+        </Button>
+      )}
+      {b.owedToWorker > 0 && (
+        <Button type="button" size="sm" variant="outline" onClick={() => open("company_paid", b.owedToWorker)}>
+          {t("advances.pay-worker")}
+        </Button>
+      )}
+      <Button
+        type="button"
+        size="sm"
+        disabled={busy || b.left !== 0 || b.owedToWorker !== 0}
+        onClick={() => {
+          if (window.confirm(t("advances.settle-confirm"))) send({ action: "settle" }, `${t("advances.settled-ok")} ${row.es_number}`)
+        }}
+      >
+        {t("advances.settle")}
+      </Button>
+    </div>
+  )
+}
 
 function NewAdvance({ onDone }: { onDone: (id: number) => void }) {
   const { t, language } = useI18n()
@@ -292,7 +398,12 @@ export function AdvancesScreen({ roles }: { roles: readonly string[] }) {
                 <th className="p-2 text-start">{t("advances.reason")}</th>
                 <th className="p-2 text-end">{t("advances.amount")}</th>
                 <th className="p-2 text-end">{t("advances.spent")}</th>
-                <th className="p-2 text-end">{t("advances.left")}</th>
+                <th className="p-2 text-start">{t("advances.balance")}</th>
+                {mayMake && state === "open" && (
+                  <th className="p-2">
+                    <span className="sr-only">{t("advances.settle")}</span>
+                  </th>
+                )}
                 <th className="p-2">
                   <span className="sr-only">{t("advances.print")}</span>
                 </th>
@@ -308,7 +419,12 @@ export function AdvancesScreen({ roles }: { roles: readonly string[] }) {
                   <td className="p-2">{t(REASON_KEY[a.reason] ?? "advances.reason.other")}</td>
                   <td className="p-2 text-end" dir="ltr">{money(a.amount)}</td>
                   <td className="p-2 text-end" dir="ltr">{money(a.balance.spent)}</td>
-                  <td className="p-2 text-end" dir="ltr">{money(a.balance.left)}</td>
+                  <td className="p-2">
+                    <BalanceCell b={a.balance} />
+                  </td>
+                  {mayMake && state === "open" && (
+                    <td className="p-2">{a.state === "open" && <SettleActions row={a} onChanged={load} />}</td>
+                  )}
                   <td className="p-2">
                     <Button type="button" variant="outline" size="sm" onClick={() => window.open(printUrl(a.id), "_blank", "noopener")}>
                       <Printer className="me-2 h-4 w-4" />

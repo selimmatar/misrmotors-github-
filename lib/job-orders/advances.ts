@@ -208,3 +208,137 @@ export async function workersWithOpenJobs(db: any): Promise<{ id: number; name: 
     }))
     .sort((a, b) => a.name.localeCompare(b.name))
 }
+
+// ---- Settling (Task 5): the worker gives back what is left, or the company pays what it owes him, then «تسوية». ----
+
+export type AdvancePaymentKind = "worker_returned" | "company_paid"
+export const PAYMENT_KINDS: readonly AdvancePaymentKind[] = ["worker_returned", "company_paid"]
+export type AdvancePaymentInput = { kind: AdvancePaymentKind; amount: number; note?: string }
+
+const settledFail = (es: string) => fail(409, `${es} is settled: nothing more can be recorded on it.`, `إذن الصرف ${es} مُسوّى: لا يمكن تسجيل أي مبلغ عليه.`)
+
+async function linkedJobs(db: any, advanceId: number): Promise<number[]> {
+  const { data, error } = await db.from("job_order_advance_jobs").select("job_id").eq("advance_id", advanceId)
+  if (error) console.error("job advances: could not read the advance's jobs for the event", error?.message ?? error)
+  return [...new Set(((data || []) as any[]).map((l) => Number(l.job_id)))]
+}
+
+/** Purchases on this advance still waiting for the manager's check: settling waits for them. */
+async function toCheckCount(db: any, advanceId: number): Promise<number> {
+  return must<any>(await db.from("job_order_purchases").select("id, state").eq("advance_id", advanceId).eq("state", "to_check"), "purchases to check").filter(
+    (p) => p.state === "to_check",
+  ).length
+}
+
+/**
+ * Money that changes hands on an open advance: «worker_returned» (the worker hands back part or all of what is left)
+ * or «company_paid» (the company pays the worker what he spent above the advance). Never more than is left / owed.
+ */
+export async function recordAdvancePayment(
+  db: any,
+  actor: Actor,
+  advanceId: number,
+  input: AdvancePaymentInput,
+): Promise<{ ok: true; balance: AdvanceBalance } | Fail> {
+  if (!PAYMENT_KINDS.includes(input?.kind)) return fail(400, "Choose: money returned by the worker, or paid to the worker.", "اختر: مبلغ مُسترد من الفني أو مبلغ مصروف للفني.")
+  const amount = Number(input?.amount)
+  if (!Number.isFinite(amount) || !(cents(amount) > 0)) return fail(400, "Enter an amount above zero.", "أدخل مبلغًا أكبر من صفر.")
+  const note = String(input?.note ?? "").trim()
+  if (note.length > MAX_NOTE) return fail(400, `The note can be at most ${MAX_NOTE} characters.`, `الملاحظة لا تتجاوز ${MAX_NOTE} حرفًا.`)
+
+  const { data: adv, error } = await db.from("job_order_advances").select("id, es_number, amount, state").eq("id", advanceId).maybeSingle()
+  if (error) return dbFail(error)
+  if (!adv) return fail(404, "Advance not found.", "إذن الصرف غير موجود.")
+  if (adv.state !== "open") return settledFail(adv.es_number)
+  // made_by is required: a payment always names the person who handed over or took the cash
+  if (actor.id === null) return fail(403, "Sign in to record a payment.", "يجب تسجيل الدخول لتسجيل المبلغ.")
+
+  let balance: AdvanceBalance
+  try {
+    balance = (await advanceBalances(db, [adv]))!.get(Number(adv.id))!
+  } catch (e) {
+    return dbFail(e)
+  }
+  const c = cents(amount)
+  if (input.kind === "worker_returned" && c > cents(balance.left)) {
+    return fail(400, "The amount is more than the worker still holds.", "المبلغ أكبر من المتبقي مع الفني")
+  }
+  if (input.kind === "company_paid" && c > cents(balance.owedToWorker)) {
+    return fail(400, "The amount is more than the company owes the worker.", "المبلغ أكبر من المستحق للفني")
+  }
+  // re-read the state with a guarded no-op update just before writing, so a payment does not land on an advance
+  // that was settled while this one was being checked (settleAdvance re-checks after its own update as well)
+  const { data: still, error: gErr } = await db.from("job_order_advances").update({ state: "open" }).eq("id", adv.id).eq("state", "open").select("id")
+  if (gErr) return dbFail(gErr)
+  if (!still || still.length === 0) return settledFail(adv.es_number)
+
+  const { error: iErr } = await db
+    .from("job_order_advance_payments")
+    .insert({ advance_id: adv.id, kind: input.kind, amount: money(c), note: note || null, made_by: actor.id })
+  if (iErr) return dbFail(iErr)
+  for (const jobId of await linkedJobs(db, Number(adv.id))) {
+    await logEvent(db, { jobId, actor, action: "advance_payment", details: { es_number: adv.es_number, kind: input.kind, amount: money(c) } })
+  }
+  try {
+    return { ok: true, balance: await advanceBalance(db, Number(adv.id)) }
+  } catch (e) {
+    return dbFail(e)
+  }
+}
+
+/**
+ * «تسوية»: open → settled, only when nothing is left with the worker, nothing is owed to him and no purchase paid from
+ * the advance is still waiting to be checked. After the guarded update the balance is checked again; if a payment or
+ * purchase slipped in meanwhile, the advance goes back to open and the answer is 409.
+ */
+export async function settleAdvance(db: any, actor: Actor, advanceId: number): Promise<{ ok: true } | Fail> {
+  const { data: adv, error } = await db.from("job_order_advances").select("id, es_number, amount, state").eq("id", advanceId).maybeSingle()
+  if (error) return dbFail(error)
+  if (!adv) return fail(404, "Advance not found.", "إذن الصرف غير موجود.")
+  if (adv.state !== "open") return fail(409, `${adv.es_number} is already settled.`, `إذن الصرف ${adv.es_number} مُسوّى بالفعل.`)
+  if (actor.id === null) return fail(403, "Sign in to settle an advance.", "يجب تسجيل الدخول لتسوية إذن الصرف.")
+
+  const blocked = async (): Promise<Fail | null> => {
+    const waiting = await toCheckCount(db, Number(adv.id))
+    if (waiting > 0) {
+      return fail(409, `${adv.es_number} has purchases still to be checked: confirm them first.`, `على إذن الصرف ${adv.es_number} مشتريات لم تُراجع بعد: يُرجى مراجعتها أولًا.`)
+    }
+    const b = (await advanceBalances(db, [adv]))!.get(Number(adv.id))!
+    if (cents(b.left) !== 0) return fail(409, `The worker still holds ${b.left.toFixed(2)}: take it back first.`, `متبقي مع الفني ${b.left.toFixed(2)}: يُرجى استلام الباقي أولًا.`)
+    if (cents(b.owedToWorker) !== 0) {
+      return fail(409, `The company owes the worker ${b.owedToWorker.toFixed(2)}: pay it first.`, `الشركة مدينة للفني بمبلغ ${b.owedToWorker.toFixed(2)}: يُرجى صرفه أولًا.`)
+    }
+    return null
+  }
+
+  try {
+    const before = await blocked()
+    if (before) return before
+  } catch (e) {
+    return dbFail(e)
+  }
+  const { data: done, error: uErr } = await db
+    .from("job_order_advances")
+    .update({ state: "settled", settled_by: actor.id, settled_at: new Date().toISOString() })
+    .eq("id", adv.id)
+    .eq("state", "open")
+    .select("id")
+  if (uErr) return dbFail(uErr)
+  if (!done || done.length === 0) return fail(409, `${adv.es_number} is already settled.`, `إذن الصرف ${adv.es_number} مُسوّى بالفعل.`)
+
+  let after: Fail | null
+  try {
+    after = await blocked()
+  } catch (e) {
+    after = dbFail(e)
+  }
+  if (after) {
+    const { error: rErr } = await db.from("job_order_advances").update({ state: "open", settled_by: null, settled_at: null }).eq("id", adv.id).eq("state", "settled")
+    if (rErr) console.error(`job advances: ${adv.es_number} settled but its re-check failed and it could not be reopened`, rErr?.message ?? rErr)
+    return after
+  }
+  for (const jobId of await linkedJobs(db, Number(adv.id))) {
+    await logEvent(db, { jobId, actor, action: "advance_settled", details: { es_number: adv.es_number } })
+  }
+  return { ok: true }
+}
