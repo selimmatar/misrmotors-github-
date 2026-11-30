@@ -171,6 +171,11 @@ export function orFilter(expr: string): (r: Row) => boolean {
         const hit = val.replace(/^\(|\)$/g, "").split(",").includes(String(v))
         return negate ? !hit : hit
       }
+      if (op === "ilike") {
+        const re = new RegExp("^" + val.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*") + "$", "i")
+        const m = re.test(String(v ?? ""))
+        return negate ? !m : m
+      }
       const hit = op === "is" ? (val === "null" ? v === null : String(v) === val) : op === "neq" ? String(v) !== val : String(v) === val
       return negate ? !hit : hit
     }

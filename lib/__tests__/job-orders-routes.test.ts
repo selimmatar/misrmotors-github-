@@ -157,3 +157,40 @@ test("permissions: maintenance reads and writes job orders; accountant and sales
   assert.equal(allows(rule, "POST", ["ceo"]), true)
   assert.equal(allows(rule, "DELETE", ["admin"]), true)
 })
+
+test("q searches all jobs, not just the newest 500", async () => {
+  const db = make()
+  db.tables.job_orders = Array.from({ length: 501 }, (_, i) => ({
+    id: i + 1,
+    created_at: new Date(Date.UTC(2026, 0, 1) + i * 60_000).toISOString(),
+    job_number: `JOB-2026-${String(i + 1).padStart(4, "0")}`,
+    customer_id: 1,
+    machine: "M",
+    problem: "P",
+    status: "open",
+  }))
+  useDb(db)
+  const r = await load()
+  const res = await call(r.list.GET, "GET", undefined, "http://t/api/job-orders?q=JOB-2026-0001")
+  assert.deepEqual(res.body.jobs.map((j: any) => j.id), [1])
+  // characters that would break the filter are harmless
+  const odd = await call(r.list.GET, "GET", undefined, "http://t/api/job-orders?q=" + encodeURIComponent("a,b(c)%"))
+  assert.equal(odd.status, 200)
+})
+
+test("PATCH ids: only numbers or numeric strings; sales order must exist", async () => {
+  const db = make()
+  db.tables.sales_orders = [{ so_id: 7 }]
+  useDb(db)
+  const r = await load()
+  const patch = (body: any) => call(withCtx(r.one.PATCH, "1"), "PATCH", body)
+  assert.equal((await patch({ siteId: true })).status, 400)
+  assert.equal((await patch({ siteId: "1abc" })).status, 400)
+  assert.equal((await patch({ salesOrderId: true })).status, 400)
+  assert.equal((await patch({ salesOrderId: 99 })).status, 400)
+  const ok = await patch({ salesOrderId: "7", siteId: 1 })
+  assert.equal(ok.status, 200)
+  assert.equal(ok.body.job.sales_order_id, 7)
+  const cleared = await patch({ salesOrderId: null })
+  assert.equal(cleared.body.job.sales_order_id, null)
+})

@@ -10,18 +10,18 @@ export const dynamic = "force-dynamic"
 export async function GET(request: Request) {
   const url = new URL(request.url)
   const status = url.searchParams.get("status")
-  const q = (url.searchParams.get("q") ?? "").trim().toLowerCase()
+  // Characters that mean something inside a PostgREST filter are dropped, so a search can never break it.
+  const q = (url.searchParams.get("q") ?? "").replace(/[%_*,()"\\]/g, " ").trim()
   const db = createAdminClient()
   let query = db.from("job_orders").select("*")
   if (status) {
     if (!(JOB_STATUSES as readonly string[]).includes(status)) return NextResponse.json({ error: "Unknown status.", errorAr: "حالة غير معروفة." }, { status: 400 })
     query = query.eq("status", status)
   }
+  if (q) query = query.or(`job_number.ilike.%${q}%,machine.ilike.%${q}%,problem.ilike.%${q}%`)
   const { data, error } = await query.order("created_at", { ascending: false }).limit(500)
   if (error) return serverError()
-  let jobs = (data || []) as any[]
-  if (q) jobs = jobs.filter((j) => [j.job_number, j.machine, j.problem].some((v) => String(v ?? "").toLowerCase().includes(q)))
-  return NextResponse.json({ jobs })
+  return NextResponse.json({ jobs: data || [] })
 }
 
 export async function POST(request: Request) {

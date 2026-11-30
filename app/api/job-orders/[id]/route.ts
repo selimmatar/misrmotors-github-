@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { orderPage } from "@/lib/job-orders/order-page"
 import { logEvent } from "@/lib/job-orders/events"
+import { parsePositiveId } from "@/lib/parse-id"
 import { badRequest, idParam, jobActor, notFound, readBody, serverError } from "@/lib/job-orders/route-helpers"
 
 // One job order: the order page data, and edits to what the manager typed (machine, problem, site, type, sales order).
@@ -24,7 +25,9 @@ export async function GET(_request: Request, { params }: Ctx) {
 }
 
 const text = (v: unknown) => String(v ?? "").trim() || null
-const idOrNull = (v: unknown) => (v === null || v === "" ? null : Number(v))
+/** null clears; a number or numeric string is the id; anything else (true, "1abc", 0) is undefined = invalid. */
+const idOrNull = (v: unknown): number | null | undefined =>
+  v === null ? null : typeof v === "number" || typeof v === "string" ? (parsePositiveId(String(v)) ?? undefined) : undefined
 
 export async function PATCH(request: Request, { params }: Ctx) {
   const p = await idParam(params)
@@ -43,11 +46,16 @@ export async function PATCH(request: Request, { params }: Ctx) {
   if ("salesOrderId" in body) changes.sales_order_id = idOrNull(body.salesOrderId)
   if (Object.keys(changes).length === 0) return badRequest("Nothing to change.", "لا يوجد ما يتغير.")
   for (const key of ["site_id", "sales_order_id"]) {
-    if (key in changes && changes[key] !== null && (!Number.isInteger(changes[key]) || changes[key] <= 0)) return badRequest("Invalid id.", "رقم غير صحيح.")
+    if (key in changes && changes[key] === undefined) return badRequest("Invalid id.", "رقم غير صحيح.")
   }
   if (changes.site_id) {
     const { data: site } = await db.from("customer_sites").select("id, customer_id").eq("id", changes.site_id).maybeSingle()
     if (!site || Number(site.customer_id) !== Number(job.customer_id)) return badRequest("That site does not belong to this customer.", "هذا الموقع لا يخص هذا العميل.")
+  }
+
+  if (changes.sales_order_id) {
+    const { data: so } = await db.from("sales_orders").select("so_id").eq("so_id", changes.sales_order_id).maybeSingle()
+    if (!so) return badRequest("That sales order was not found.", "أمر البيع غير موجود.")
   }
 
   const before: Record<string, any> = {}
