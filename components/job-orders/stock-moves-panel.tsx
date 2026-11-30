@@ -49,6 +49,7 @@ export function StockMovesPanel({ jobId, onChanged }: { jobId: number; onChanged
     onChanged()
   }
 
+  // «خدته» and «مش موجود» are for the whole reserved quantity; what is left over comes back with «رجعت»
   const max = (d: Draft) => (d.kind === "return" ? d.reservation.returnable : d.reservation.quantity)
   const openDraft = (reservation: PanelReservation, kind: Kind) =>
     setDraft({ reservation, kind, quantity: String(kind === "return" ? reservation.returnable : reservation.quantity) })
@@ -132,6 +133,7 @@ export function StockMovesPanel({ jobId, onChanged }: { jobId: number; onChanged
                 className="w-24"
                 dir="ltr"
                 value={draft.quantity}
+                readOnly={draft.kind !== "return"}
                 onChange={(e) => setDraft({ ...draft, quantity: e.target.value })}
               />
             </label>

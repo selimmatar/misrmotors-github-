@@ -2,9 +2,9 @@
 // «خدته», given back «رجعت», or not found on the shelf «مش موجود». Each move starts «to check»; stock changes only when
 // the manager confirms it. No row is ever deleted here. Workers' pages never import this file (it carries unit cost).
 //
-// No database transactions, so safety comes from guarded updates: the move's state 'to_check' is the lock. A take moves
-// stock first (takeFromRow, never below zero), then claims the move; if another confirm claimed it meanwhile, the stock
-// is put back (undoMoves) and 409 returned. A return claims the move first, then adds the stock back.
+// No database transactions, so safety comes from guarded updates: the move's state 'to_check' is the lock. Every
+// confirm claims the move first (to_check -> confirmed); only then does stock move. A take that then finds the stock
+// short puts the move back to «to check» (guarded on its own lock) and returns 409. A return adds the stock back.
 import { readOptional } from "./a2-read"
 import { takeFromRow, undoMoves, type StockMove } from "../dp-stock"
 import { logEvent } from "./events"
@@ -92,7 +92,12 @@ export async function sayStockMove(
     if (quantity > left) return fail(400, `At most ${Math.max(left, 0)} can be returned.`, `أقصى كمية يمكن إرجاعها ${Math.max(left, 0)}.`)
   } else {
     if (reservation.state !== "reserved") return fail(409, "This part is no longer reserved.", "هذه القطعة لم تعد محجوزة.")
-    if (quantity > Number(reservation.quantity)) return fail(400, `At most ${reservation.quantity} are reserved.`, `الكمية المحجوزة ${reservation.quantity} فقط.`)
+    // a reservation is taken or released whole: take all of it and give back the rest with «رجعت»
+    if (quantity !== Number(reservation.quantity)) {
+      return kind === "take"
+        ? fail(400, `Take all ${reservation.quantity} reserved, then use «رجعت» for what is left over.`, `سجّل «خدته» بكامل الكمية المحجوزة (${reservation.quantity})، ثم استخدم «رجعت» لما يتبقى.`)
+        : fail(400, `«مش موجود» is for all ${reservation.quantity} reserved.`, `«مش موجود» يكون بكامل الكمية المحجوزة (${reservation.quantity}).`)
+    }
   }
 
   const { data: open, error: oErr } = await db.from("job_order_stock_moves").select("id").eq("reservation_id", reservationId).eq("state", "to_check")
@@ -104,6 +109,7 @@ export async function sayStockMove(
     .insert({ job_id: jobId, reservation_id: reservationId, product_id: Number(reservation.product_id), quantity, kind, state: "to_check", said_by: actor.id })
     .select("*")
     .single()
+  if (error?.code === "23505") return fail(409, "A move for this part is already waiting to be checked.", "توجد حركة لهذه القطعة في انتظار المراجعة بالفعل.")
   if (error || !move) return dbFail(error)
   await logEvent(db, { jobId, actor, action: "stock_take_said", details: { move_id: move.id, kind, product_id: move.product_id, quantity } })
   return { ok: true, move: move as JobStockMove }
@@ -141,13 +147,39 @@ async function confirmTake(db: any, actor: Actor, move: JobStockMove, jobNumber:
   if (iErr) return dbFail(iErr)
   const best = ((rows || []) as any[]).sort((a, b) => Number(b.quantity) - Number(a.quantity))[0]
   if (!best || Number(best.quantity) < qty) return short()
+  // Lock first: only the confirm that moves the move out of «to check» touches the stock.
+  const at = new Date().toISOString()
+  const { data: claimed, error: cErr } = await db
+    .from("job_order_stock_moves")
+    .update({ state: "confirmed", confirmed_by: actor.id, confirmed_at: at, inventory_id: Number(best.inventory_id), unit_cost: Number(best.unit_cost) || 0 })
+    .eq("id", move.id)
+    .eq("state", "to_check")
+    .select("*")
+  if (cErr) return dbFail(cErr)
+  if (!claimed || claimed.length === 0) return notOpen()
+  // Back to «to check», guarded on this confirm's own lock.
+  const unlock = async () => {
+    let q = db
+      .from("job_order_stock_moves")
+      .update({ state: "to_check", confirmed_by: null, confirmed_at: null, inventory_id: null, unit_cost: null })
+      .eq("id", move.id)
+      .eq("state", "confirmed")
+      .eq("confirmed_at", at)
+    q = actor.id === null ? q.is("confirmed_by", null) : q.eq("confirmed_by", actor.id)
+    const { error: uErr } = await q
+    if (uErr) console.error(`job stock moves: move ${move.id} could not be put back to check`, uErr.message || uErr)
+  }
   let taken: Awaited<ReturnType<typeof takeFromRow>>
   try {
     taken = await takeFromRow(db, best.inventory_id, qty)
   } catch (e) {
+    await unlock()
     return dbFail(e)
   }
-  if (!taken.ok) return short()
+  if (!taken.ok) {
+    await unlock()
+    return short()
+  }
   const out: StockMove = {
     inventoryId: Number(best.inventory_id),
     productId: Number(move.product_id),
@@ -161,17 +193,6 @@ async function confirmTake(db: any, actor: Actor, move: JobStockMove, jobNumber:
     const failed = await undoMoves(db, [out])
     if (failed.length) console.error(`job stock moves: ${qty} of product ${move.product_id} could not be put back into inventory ${out.inventoryId} (move ${move.id})`)
   }
-
-  const { data: claimed, error: cErr } = await db
-    .from("job_order_stock_moves")
-    .update({ ...confirmFields(actor), inventory_id: out.inventoryId, unit_cost: Number(best.unit_cost) || 0 })
-    .eq("id", move.id)
-    .eq("state", "to_check")
-    .select("*")
-  if (cErr || !claimed || claimed.length === 0) {
-    await putBack()
-    return cErr ? dbFail(cErr) : notOpen()
-  }
   const { data: held, error: hErr } = await db
     .from("job_order_reservations")
     .update({ state: "taken", changed_at: new Date().toISOString(), changed_by: actor.id })
@@ -181,7 +202,7 @@ async function confirmTake(db: any, actor: Actor, move: JobStockMove, jobNumber:
   if (hErr || !held || held.length === 0) {
     // the reservation was released meanwhile (the job was closed): undo the take and leave the move to check
     await putBack()
-    await db.from("job_order_stock_moves").update({ state: "to_check", confirmed_by: null, confirmed_at: null, inventory_id: null, unit_cost: null }).eq("id", move.id).eq("state", "confirmed")
+    await unlock()
     return hErr ? dbFail(hErr) : fail(409, "This part is no longer reserved.", "هذه القطعة لم تعد محجوزة.")
   }
   const { error: tErr } = await db.from("inventory_transactions").insert({

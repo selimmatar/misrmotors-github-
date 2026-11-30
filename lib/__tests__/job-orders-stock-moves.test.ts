@@ -64,7 +64,7 @@ test("take 3 of a 3-reserved row, confirm: stock 10 -> 7, one JOB_ORDER transact
   assert.equal(inv(db, 100), 10, "nothing moves before the manager confirms")
   assert.equal(events(db, "stock_take_said").length, 1)
   // one open move per reservation
-  const again = await sayStockMove(db, actor, 5, { reservationId: 1, kind: "missing", quantity: 1 })
+  const again = await sayStockMove(db, actor, 5, { reservationId: 1, kind: "missing", quantity: 3 })
   assert.equal(again.ok, false)
   assert.equal((again as any).status, 409)
 
@@ -98,6 +98,11 @@ test("take 3 of a 3-reserved row, confirm: stock 10 -> 7, one JOB_ORDER transact
 test("say: checks the reservation, the job and the quantity", async () => {
   const db = make()
   assert.equal((await sayStockMove(db, actor, 5, { reservationId: 1, kind: "take", quantity: 4 }) as any).status, 400)
+  // take and missing are for the full reserved quantity; the rest comes back with «رجعت»
+  const part = await sayStockMove(db, actor, 5, { reservationId: 1, kind: "take", quantity: 2 })
+  assert.equal((part as any).status, 400)
+  assert.match((part as any).errorAr, /رجعت/)
+  assert.equal((await sayStockMove(db, actor, 5, { reservationId: 2, kind: "missing", quantity: 1 }) as any).status, 400)
   assert.equal((await sayStockMove(db, actor, 5, { reservationId: 1, kind: "take", quantity: 0 }) as any).status, 400)
   assert.equal((await sayStockMove(db, actor, 5, { reservationId: 1, kind: "eat" as any, quantity: 1 }) as any).status, 400)
   assert.equal((await sayStockMove(db, actor, 5, { reservationId: 3, kind: "take", quantity: 1 }) as any).status, 404, "another job's reservation")
@@ -120,6 +125,8 @@ test("(Review Focus 1) confirm twice in parallel: stock moves once, one transact
     assert.equal(inv(db, 100) + inv(db, 101), 11, "3 taken once in all")
     assert.equal(inv(db, 100), 7)
     assert.equal(db.tables.inventory_transactions.length, 1)
+    assert.equal(db.tables.inventory_transactions[0].quantity_before, 10)
+    assert.equal(db.tables.inventory_transactions[0].quantity_after, 7)
     assert.equal(res(db, 1), "taken")
     assert.equal(events(db, "stock_take_confirmed").length, 1)
   }
@@ -136,6 +143,32 @@ test("(Review Focus 2) not enough stock: 409 and nothing changes", async () => {
   assert.equal((c as any).errorAr, "الكمية في المخزن لا تكفي")
   assert.equal(inv(db, 200), 1)
   assert.equal(moveRow(db, id).state, "to_check")
+  assert.equal(moveRow(db, id).confirmed_by ?? null, null)
+  assert.equal(moveRow(db, id).inventory_id ?? null, null)
+  assert.equal(res(db, 2), "reserved")
+  assert.equal(events(db, "stock_take_confirmed").length, 0)
+  assert.equal(db.tables.inventory_transactions.length, 0)
+})
+
+test("stock taken by someone else after the move is locked: 409, move back to check, nothing else changes", async () => {
+  const db = make()
+  const said = await sayStockMove(db, actor, 5, { reservationId: 2, kind: "take", quantity: 2 })
+  const id = (said as any).move.id
+  const realUpdate = db.from.bind(db)
+  let dropped = false
+  db.from = (t: string) => {
+    if (t === "inventory" && !dropped && db.tables.job_order_stock_moves.some((m: any) => m.id === id && m.state === "confirmed")) {
+      dropped = true
+      db.tables.inventory.find((r: any) => r.inventory_id === 200).quantity = 1
+    }
+    return realUpdate(t)
+  }
+  const c = await confirmStockMove(db, actor, id)
+  assert.ok(dropped, "the stock changed after the lock")
+  assert.equal((c as any).status, 409)
+  assert.equal(inv(db, 200), 1)
+  assert.equal(moveRow(db, id).state, "to_check")
+  assert.equal(moveRow(db, id).inventory_id, null)
   assert.equal(res(db, 2), "reserved")
   assert.equal(db.tables.inventory_transactions.length, 0)
 })
@@ -229,7 +262,7 @@ test("take confirm: the reservation update fails after the stock moved -> stock 
 
 test("refuse: move refused, reservation untouched, reason in the event", async () => {
   const db = make()
-  const said = await sayStockMove(db, actor, 5, { reservationId: 1, kind: "take", quantity: 2 })
+  const said = await sayStockMove(db, actor, 5, { reservationId: 1, kind: "take", quantity: 3 })
   const id = (said as any).move.id
   const r = await refuseStockMove(db, actor, id, "worker did not take it")
   assert.equal(r.ok, true)
@@ -240,7 +273,7 @@ test("refuse: move refused, reservation untouched, reason in the event", async (
   assert.equal(e.length, 1)
   assert.match(JSON.stringify(e[0].details), /worker did not take it/)
   // after a refusal a new move may be said
-  assert.equal((await sayStockMove(db, actor, 5, { reservationId: 1, kind: "take", quantity: 1 })).ok, true)
+  assert.equal((await sayStockMove(db, actor, 5, { reservationId: 1, kind: "take", quantity: 3 })).ok, true)
 })
 
 test("closing the job after a confirmed take leaves the taken reservation taken", async () => {

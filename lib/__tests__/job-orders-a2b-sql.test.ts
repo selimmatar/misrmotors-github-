@@ -46,6 +46,8 @@ test("keys, uniques and indexes", () => {
   const s = sql().replace(/\s+/g, " ")
   for (const frag of ["es_number varchar(50) unique not null", "pur_number varchar(50) unique not null", "unique (advance_id, job_id)", "product_id integer,", "check (amount > 0)"]) assert.ok(s.includes(frag), frag)
   for (const idx of ["job_order_advance_jobs (job_id)", "job_order_advance_jobs (advance_id)", "job_order_advance_payments (advance_id)", "job_order_purchases (job_id)", "job_order_purchases (advance_id)", "job_order_purchases (state)", "job_order_purchase_lines (purchase_id)", "job_order_stock_moves (job_id)", "job_order_stock_moves (state)"]) assert.ok(s.includes(idx), idx)
+  // one open («to check») move per reservation
+  assert.ok(s.includes("create unique index if not exists job_order_stock_moves_one_open_idx on public.job_order_stock_moves (reservation_id) where state = 'to_check';"))
 })
 
 test("worker_id is bigint (employees) in advances and purchases", () => {

@@ -96,6 +96,8 @@ create index if not exists job_order_purchases_state_idx on public.job_order_pur
 create index if not exists job_order_purchase_lines_purchase_id_idx on public.job_order_purchase_lines (purchase_id);
 create index if not exists job_order_stock_moves_job_id_idx on public.job_order_stock_moves (job_id);
 create index if not exists job_order_stock_moves_state_idx on public.job_order_stock_moves (state);
+-- one open («to check») move per reservation at a time (the app checks first; this closes the race)
+create unique index if not exists job_order_stock_moves_one_open_idx on public.job_order_stock_moves (reservation_id) where state = 'to_check';
 
 alter table public.job_order_advances enable row level security;
 alter table public.job_order_advance_jobs enable row level security;
