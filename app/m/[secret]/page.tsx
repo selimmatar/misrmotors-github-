@@ -4,6 +4,7 @@ import { hashSecret, isSecretShape } from "@/lib/maintenance-photos"
 import { nextMinvNumber } from "@/lib/maintenance-booklets"
 import { workerNumberState } from "@/lib/shared-invoice-numbers"
 import { workerSentList } from "@/lib/worker-sent-list"
+import { isJobOrdersLive } from "@/lib/job-orders/access"
 import { WorkerUploadScreen } from "@/components/worker-upload/worker-upload-screen"
 import { WorkerLinkInactive } from "@/components/worker-upload/worker-link-inactive"
 
@@ -66,5 +67,6 @@ export default async function WorkerPage({ params }: Props) {
     console.error("[worker-page] sent list:", error?.message || error)
     return null
   })
-  return <WorkerUploadScreen secret={secret} workerName={worker.name} nextNumber={nextNumber} numbers={numbers} sent={sent} />
+  const jobSlips = await isJobOrdersLive(createAdminClient())
+  return <WorkerUploadScreen secret={secret} workerName={worker.name} nextNumber={nextNumber} numbers={numbers} sent={sent} jobSlips={jobSlips} />
 }

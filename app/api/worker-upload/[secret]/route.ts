@@ -13,6 +13,9 @@ import {
 import { attachPhotoToReservation, loadSharedStart, workerHoldsNumber } from "@/lib/shared-invoice-numbers"
 import { nextMinvNumber } from "@/lib/maintenance-booklets"
 import { cleanMinvNumber, invoiceYear2, parseMinvNumber } from "@/lib/invoice-codes"
+import { isJobOrdersLive } from "@/lib/job-orders/access"
+import { receiveSlipPhoto } from "@/lib/job-orders/actions"
+import { readSlipDraft } from "@/lib/job-orders/slip-read"
 
 // The maintenance worker's photo upload (spec 2026-11-19, Part 2). Public (no login): the secret in the path is the
 // key, and it can only add a photo draft. lib/auth/permissions.ts PUBLIC_PREFIXES lets it through the middleware.
@@ -55,13 +58,41 @@ export async function POST(request: Request, { params }: { params: Promise<{ sec
     .select("id", { count: "exact", head: true })
     .eq("link_id", link.id)
     .gte("created_at", since)
-  if ((count ?? 0) >= DAILY_PHOTO_LIMIT) return refuse(429, "limit")
+  // The daily limit counts invoice photos and job slips together. A failed slip count never blocks an invoice.
+  const { count: slipCount } = await db
+    .from("job_order_slip_drafts")
+    .select("id", { count: "exact", head: true })
+    .eq("link_id", link.id)
+    .gte("created_at", since)
+  if ((count ?? 0) + (slipCount ?? 0) >= DAILY_PHOTO_LIMIT) return refuse(429, "limit")
 
   const form = await request.formData().catch(() => null)
   const photo = form?.get("photo")
   if (!(photo instanceof File) || photo.size === 0) return refuse(400, "no_photo")
   if (!PHOTO_TYPES.includes(photo.type)) return refuse(415, "not_photo")
   if (photo.size > MAX_PHOTO_BYTES) return refuse(413, "too_big")
+
+  // Job slip (phase A1): its own draft table, no invoice number, and only while the owner has switched it on.
+  if (form?.get("kind") === "job-slip") {
+    if (!(await isJobOrdersLive(db))) return refuse(404, "inactive")
+    try {
+      const bytes = Buffer.from(await photo.arrayBuffer())
+      const blob = await put(`job-slips/${link.id}/${Date.now()}.${photoExtension(photo.type)}`, bytes, {
+        access: "public",
+        addRandomSuffix: true,
+        contentType: photo.type,
+      })
+      const saved = await receiveSlipPhoto(db, { id: link.id }, { path: blob.pathname, type: photo.type })
+      if (!saved.ok) throw new Error("slip draft not saved")
+      await db.from("maintenance_upload_links").update({ last_used_at: new Date().toISOString() }).eq("id", link.id)
+      const base64 = bytes.toString("base64")
+      after(() => readSlipDraft(db, saved.draftId, base64, photo.type))
+      return NextResponse.json({ ok: true })
+    } catch (error: any) {
+      console.error("[worker-upload] job slip failed:", error?.message || error)
+      return refuse(500, "failed")
+    }
+  }
 
   // With the shared numbering on, every photo belongs to the number the worker reserved before writing the page.
   const shared = await loadSharedStart(db).catch(() => null)
