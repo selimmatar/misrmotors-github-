@@ -5,7 +5,8 @@ import { useAppContext } from "@/lib/app-context"
 import { Sidebar } from "@/components/layout/sidebar"
 import { Header } from "@/components/layout/header"
 import { MobileTabs } from "@/components/layout/mobile-tabs"
-import { effectiveRoleFor, navItemsForRoles, primaryRole } from "@/lib/auth/role-nav"
+import { effectiveRoleFor, navItemsForRoles, navItemsWithJobOrders, primaryRole } from "@/lib/auth/role-nav"
+import { useJobOrdersLive } from "@/lib/job-orders/use-live"
 import { hideIdleApprovals } from "@/lib/nav-groups"
 import { PurchaseOrderModule } from "@/components/modules/purchase-order-module"
 import { PORequestModule } from "@/components/modules/po-request-module"
@@ -49,6 +50,8 @@ import { MaintenanceInvoicesModule } from "@/components/modules/maintenance-invo
 import { OperationsManagementModule } from "@/components/modules/operations-management-module"
 import { MaintenanceQuickInvoiceModule } from "@/components/modules/maintenance-quick-invoice-module"
 import { MaintenanceWorkersModule } from "@/components/modules/maintenance-workers-module"
+import { JobOrdersModule } from "@/components/modules/job-orders-module"
+import { MaintenanceDashboardModule, type JobTab } from "@/components/modules/maintenance-dashboard-module"
 import type { User } from "@/lib/types"
 
 interface DashboardProps {
@@ -98,6 +101,8 @@ type ModuleType =
   | "e-invoice-settings"
   | "maintenance-quick-invoice"
   | "maintenance-workers"
+  | "job-orders"
+  | "maintenance-dashboard"
 
 export function Dashboard({ user: account, onLogout }: DashboardProps) {
   // A person can hold several roles: the menu shows all their screens, and each screen opens with the role that owns it.
@@ -125,6 +130,23 @@ export function Dashboard({ user: account, onLogout }: DashboardProps) {
   const user: User = { ...account, role: effectiveRoleFor(activeModule, roles) }
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
   const { refreshLists } = useAppContext()
+  // Job orders: CEO and admin always; the maintenance role only while the switch is on.
+  const jobsLive = useJobOrdersLive(roles)
+  const mayJobs = roles.includes("ceo") || roles.includes("admin") || jobsLive
+  const [jobTab, setJobTab] = useState<JobTab>("jobs")
+  const [jobToday, setJobToday] = useState(false)
+  // The "today only" filter belongs to the dashboard tile that set it: any other way of changing screen clears it.
+  const keepToday = useRef(false)
+  useEffect(() => {
+    if (keepToday.current) keepToday.current = false
+    else setJobToday(false)
+  }, [activeModule])
+  const openJobTab = (tab: JobTab, today = false) => {
+    setJobTab(tab)
+    setJobToday(today)
+    keepToday.current = today
+    setActiveModule("job-orders")
+  }
 
   // Opening a screen re-reads the shared lists, so orders other people just made show up without F5.
   // The first render is skipped: the lists are already loading then.
@@ -148,6 +170,8 @@ export function Dashboard({ user: account, onLogout }: DashboardProps) {
   }, [])
 
   const renderModule = () => {
+    if (mayJobs && activeModule === "maintenance-dashboard") return <MaintenanceDashboardModule onOpenTab={openJobTab} />
+    if (mayJobs && activeModule === "job-orders") return <JobOrdersModule key={`${jobTab}-${jobToday}`} roles={roles} initialTab={jobTab} todayOnly={jobToday} />
     if (user.role === "admin") {
       if (activeModule === "system-health") {
         return <SystemHealthModule />
@@ -273,6 +297,7 @@ case "po-requests":
         onModuleChange={setActiveModule}
         userRole={mainRole}
         roles={roles}
+        jobOrdersLive={jobsLive}
         onLogout={onLogout}
         mobileOpen={mobileSidebarOpen}
         onMobileClose={() => setMobileSidebarOpen(false)}
@@ -295,7 +320,7 @@ case "po-requests":
         </main>
       </div>
       <MobileTabs
-        items={hideIdleApprovals(navItemsForRoles(roles), {})}
+        items={hideIdleApprovals(navItemsWithJobOrders(roles, jobsLive), {})}
         activeModule={activeModule}
         onNavigate={(id) => setActiveModule(id as ModuleType)}
         onOpenMenu={() => setMobileSidebarOpen(true)}

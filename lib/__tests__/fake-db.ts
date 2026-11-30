@@ -47,6 +47,14 @@ const PK: Record<string, string> = {
   customer_tax_identities: "identity_id",
   invoice_email_log: "log_id",
   document_email_log: "log_id",
+  job_orders: "id",
+  customer_sites: "id",
+  job_order_assignments: "id",
+  job_order_events: "id",
+  job_order_slip_drafts: "id",
+  job_order_visits: "id",
+  job_order_visit_workers: "id",
+  job_order_parts: "id",
 }
 // Unique constraints; NULLs are distinct (Postgres semantics).
 const UNIQUE: Record<string, string[][]> = {
@@ -70,17 +78,22 @@ const UNIQUE: Record<string, string[][]> = {
   ap_portal_links: [["received_id", "ap_invoice_id"]],
   ap_line_pair_memory: [["supplier_id", "portal_name", "portal_code", "our_key"]],
   invoice_email_log: [["claim_key"]],
+  job_orders: [["job_number"]],
+  job_order_visits: [["slip_number"], ["draft_id"]],
+  job_order_visit_workers: [["visit_id", "employee_id"]],
 }
 // Column defaults applied on insert (as the database does).
 const DEFAULTS: Record<string, Row> = {
   eta_documents: { environment: "real", version: 1 },
 }
-const STAMP_CREATED_AT = new Set(["product_returns", "accounts_receivable", "return_items"])
+const STAMP_CREATED_AT = new Set(["product_returns", "accounts_receivable", "return_items", "job_orders", "job_order_assignments", "job_order_slip_drafts", "job_order_visits"])
 
 export class FakeDb {
   tables: Record<string, Row[]> = {}
   /** "table:op" -> error message; the statement fails (always) */
   failOn: Record<string, string> = {}
+  /** "table:op" -> the error code a failOn failure carries (default XX000), e.g. 42P01 for a missing table */
+  failCode: Record<string, string> = {}
   /** "table:op" -> number of calls that still succeed before the failure in failOn starts */
   failAfter: Record<string, number> = {}
   seq: Record<string, number> = {}
@@ -160,6 +173,11 @@ export function orFilter(expr: string): (r: Row) => boolean {
         const hit = val.replace(/^\(|\)$/g, "").split(",").includes(String(v))
         return negate ? !hit : hit
       }
+      if (op === "ilike") {
+        const re = new RegExp("^" + val.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*") + "$", "i")
+        const m = re.test(String(v ?? ""))
+        return negate ? !m : m
+      }
       const hit = op === "is" ? (val === "null" ? v === null : String(v) === val) : op === "neq" ? String(v) !== val : String(v) === val
       return negate ? !hit : hit
     }
@@ -237,7 +255,7 @@ class Query {
     if (!message) return null
     const allowed = this.db.failAfter[key] || 0
     if (this.db.calls[key] <= allowed) return null
-    return { data: null, error: { message, code: "XX000" } }
+    return { data: null, error: { message, code: this.db.failCode[key] || "XX000" } }
   }
   private shape(rows: Row[]) {
     let out = rows

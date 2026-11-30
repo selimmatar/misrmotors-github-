@@ -7,7 +7,7 @@ import type { UserRole } from "@/lib/types"
 import { useI18n } from "@/lib/i18n-context"
 import { ROLE_DISPLAY_NAMES } from "@/components/layout/nav-config"
 import { groupItems, hideIdleApprovals } from "@/lib/nav-groups"
-import { navItemsForRoles } from "@/lib/auth/role-nav"
+import { navItemsWithJobOrders } from "@/lib/auth/role-nav"
 import { cn } from "@/lib/utils"
 
 interface SidebarProps {
@@ -16,12 +16,14 @@ interface SidebarProps {
   userRole: UserRole
   /** All of the person's roles; the menu joins their screens. Defaults to [userRole]. */
   roles?: UserRole[]
+  /** The job-orders switch is on: the maintenance role then gets the job-order screens. CEO/admin always have them. */
+  jobOrdersLive?: boolean
   onLogout?: () => void
   mobileOpen?: boolean
   onMobileClose?: () => void
 }
 
-export function Sidebar({ activeModule, onModuleChange, userRole, roles, onLogout, mobileOpen, onMobileClose }: SidebarProps) {
+export function Sidebar({ activeModule, onModuleChange, userRole, roles, jobOrdersLive = false, onLogout, mobileOpen, onMobileClose }: SidebarProps) {
   const { t } = useI18n()
   const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({})
 
@@ -60,7 +62,7 @@ export function Sidebar({ activeModule, onModuleChange, userRole, roles, onLogou
     }
   }, [fetchPendingCounts])
 
-  const modules = hideIdleApprovals(navItemsForRoles(roleList), pendingCounts)
+  const modules = hideIdleApprovals(navItemsWithJobOrders(roleList, jobOrdersLive), pendingCounts)
   const groups = groupItems(modules)
 
   const sidebarContent = (

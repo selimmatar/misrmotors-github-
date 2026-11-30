@@ -42,13 +42,18 @@ export function WorkerUploadScreen({
   nextNumber: initialNext,
   numbers: initialNumbers,
   sent: initialSent = null,
+  jobSlips = false,
 }: {
   secret: string
   workerName: string
   nextNumber: string | null
   numbers: WorkerNumberState | null
   sent?: SentItem[] | null
+  /** True once the owner switched job orders on: the worker may then pick «ورقة شغل» as well as «فاتورة». */
+  jobSlips?: boolean
 }) {
+  const [kind, setKind] = useState<"invoice" | "job-slip">("invoice")
+  const slipMode = jobSlips && kind === "job-slip"
   const [sent, setSent] = useState<SentItem[] | null>(initialSent)
   const [sentLoading, setSentLoading] = useState(false)
   const [sentFailed, setSentFailed] = useState(initialSent == null)
@@ -127,6 +132,28 @@ export function WorkerUploadScreen({
     </button>
   )
 
+  const kindChooser = jobSlips ? (
+    <div role="group" aria-label={text.kindTitle} className="flex w-full gap-3">
+      {(["invoice", "job-slip"] as const).map((value) => (
+        <button
+          key={value}
+          type="button"
+          aria-pressed={kind === value}
+          disabled={stage.kind === "sending"}
+          onClick={() => {
+            setKind(value)
+            setStage({ kind: "idle" })
+          }}
+          className={`min-h-16 flex-1 rounded-2xl border-2 px-4 text-2xl font-bold disabled:opacity-60 ${
+            kind === value ? "border-primary bg-primary text-primary-foreground" : "border-border"
+          }`}
+        >
+          {value === "invoice" ? text.kindInvoice : text.kindSlip}
+        </button>
+      ))}
+    </div>
+  ) : null
+
   const send = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     event.target.value = ""
@@ -135,12 +162,14 @@ export function WorkerUploadScreen({
     try {
       const photo = await shrinkPhoto(file)
       const form = new FormData()
-      form.append("photo", photo, photo === file ? file.name : "invoice.jpg")
-      if (!shared && nextNumber) form.append("number", nextNumber)
+      form.append("photo", photo, photo === file ? file.name : slipMode ? "job-slip.jpg" : "invoice.jpg")
+      if (slipMode) form.append("kind", "job-slip")
+      else if (!shared && nextNumber) form.append("number", nextNumber)
       const response = await fetch(`/api/worker-upload/${secret}`, { method: "POST", body: form })
       if (response.ok) {
         const data = await response.json().catch(() => null)
         setStage({ kind: "done" })
+        if (slipMode) return
         void refreshSent()
         if (shared) setNumbers({ ...shared, reserved: null, crossOut: [], undoable: null })
         // The server's next number (a freed number goes first, so it is not always +1); +1 when it has none.
@@ -199,11 +228,11 @@ export function WorkerUploadScreen({
               <h1 className="text-4xl font-extrabold text-balance">{text.received}</h1>
               <p className="text-xl leading-relaxed text-muted-foreground text-pretty">{text.receivedHint}</p>
             </div>
-            {shared ? (
+            {shared && !slipMode ? (
               <WorkerStartCard lang={lang} numbers={shared} busy={busy} next onAction={numberAction} />
             ) : (
               <>
-                {nextNumberCard}
+                {slipMode ? null : nextNumberCard}
                 <button
                   type="button"
                   onClick={openCamera}
@@ -216,8 +245,9 @@ export function WorkerUploadScreen({
               </>
             )}
           </div>
-        ) : shared && !reserved ? (
+        ) : shared && !reserved && !slipMode ? (
           <div className="flex w-full max-w-sm flex-col items-center gap-6">
+            {kindChooser}
             <WorkerStartCard lang={lang} numbers={shared} busy={busy} onAction={numberAction} />
             {stage.kind === "error" ? (
               <div role="alert" className="flex w-full items-start gap-3 rounded-2xl bg-destructive/10 p-4 text-start text-destructive">
@@ -228,7 +258,8 @@ export function WorkerUploadScreen({
           </div>
         ) : (
           <div className="flex w-full max-w-sm flex-col items-center gap-6">
-            {shared && reserved ? (
+            {kindChooser}
+            {slipMode ? null : shared && reserved ? (
               <WorkerReservedCard lang={lang} numbers={{ ...shared, reserved }} busy={busy} onAction={numberAction} />
             ) : (
               nextNumberCard
@@ -244,7 +275,7 @@ export function WorkerUploadScreen({
               ) : (
                 <Camera className="size-28" strokeWidth={1.75} aria-hidden="true" />
               )}
-              <span className="text-4xl font-extrabold">{stage.kind === "sending" ? text.sending : text.take}</span>
+              <span className="text-4xl font-extrabold">{stage.kind === "sending" ? text.sending : slipMode ? text.takeSlip : text.take}</span>
             </button>
             {uploadButton}
 
@@ -257,9 +288,9 @@ export function WorkerUploadScreen({
                 </div>
               </div>
             ) : (
-              <p className="text-xl leading-relaxed text-muted-foreground text-pretty">{text.hint}</p>
+              <p className="text-xl leading-relaxed text-muted-foreground text-pretty">{slipMode ? text.hintSlip : text.hint}</p>
             )}
-            {shared && reserved && stage.kind !== "sending" ? <WorkerCancelNumber lang={lang} busy={busy} onAction={numberAction} /> : null}
+            {shared && reserved && !slipMode && stage.kind !== "sending" ? <WorkerCancelNumber lang={lang} busy={busy} onAction={numberAction} /> : null}
           </div>
         )}
 

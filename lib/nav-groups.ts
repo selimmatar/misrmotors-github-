@@ -43,6 +43,8 @@ export const MODULE_GROUP: Readonly<Record<string, GroupId>> = {
   "courier-management": "operations",
   "warehouse-delivery": "operations",
   "operations-management": "operations",
+  "job-orders": "operations",
+  "maintenance-dashboard": "operations",
   "upcoming-orders": "operations",
   "previous-orders": "operations",
   "user-management": "admin",

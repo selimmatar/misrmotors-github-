@@ -27,9 +27,14 @@ class StubNextResponse extends Response {
     return Response.json(body, init)
   }
 }
+// after(): the background work is recorded, never run (no AI calls in tests).
+export const afterCalls: (() => unknown)[] = []
 const nextServerStub = {
   NextResponse: StubNextResponse,
   NextRequest: Request,
+  after: (fn: () => unknown) => {
+    afterCalls.push(fn)
+  },
 }
 const adminStub = {
   createAdminClient: () => {
@@ -48,7 +53,7 @@ const nextCacheStub = { revalidatePath: () => {}, revalidateTag: () => {} }
 const blobStub = {
   put: async (name: string, body: ArrayBuffer, opts: { contentType?: string } = {}) => {
     blobCalls.push({ name, contentType: opts.contentType, size: body.byteLength })
-    return { url: `https://blob.test/${name}` }
+    return { url: `https://blob.test/${name}`, pathname: name }
   },
   del: async () => {},
 }

@@ -1,0 +1,67 @@
+// Small helpers the job-order screens share: calling the API and showing its error in the person's language.
+import type { JobStatus } from "@/lib/job-orders/types"
+
+export type ApiResult = { ok: boolean; status: number; data: any }
+
+export async function api(url: string, init?: { method?: string; body?: unknown }): Promise<ApiResult> {
+  try {
+    const res = await fetch(url, {
+      method: init?.method ?? "GET",
+      headers: init?.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+    })
+    const data = await res.json().catch(() => null)
+    return { ok: res.ok, status: res.status, data }
+  } catch {
+    return { ok: false, status: 0, data: null }
+  }
+}
+
+export const errorText = (data: any, language: string, fallback: string): string =>
+  (language === "ar" ? data?.errorAr || data?.error : data?.error || data?.errorAr) || fallback
+
+/** Status words for the shared status pill (tone) and the translation key of each job status. */
+export const JOB_STATUS_TONE: Record<JobStatus, string> = {
+  open: "pending",
+  assigned: "approved",
+  visited: "in_progress",
+  waiting_parts: "pending",
+  fixed: "completed",
+  closed: "complete",
+  cancelled: "cancelled",
+}
+export const JOB_STATUS_KEY: Record<JobStatus, string> = {
+  open: "jobs.status.open",
+  assigned: "jobs.status.assigned",
+  visited: "jobs.status.visited",
+  waiting_parts: "jobs.status.waiting_parts",
+  fixed: "jobs.status.fixed",
+  closed: "jobs.status.closed",
+  cancelled: "jobs.status.cancelled",
+}
+export const ZONE_KEY: Record<string, string> = {
+  near: "jobs.zone.near",
+  medium: "jobs.zone.medium",
+  far: "jobs.zone.far",
+  outside_cairo: "jobs.zone.outside_cairo",
+}
+export const RESULT_KEY: Record<string, string> = {
+  fixed: "jobs.result.fixed",
+  needs_parts: "jobs.result.needs_parts",
+  another_visit: "jobs.result.another_visit",
+}
+export const EVENT_KEY: Record<string, string> = {
+  opened: "jobs.event.opened",
+  assigned: "jobs.event.assigned",
+  accepted: "jobs.event.accepted",
+  declined: "jobs.event.declined",
+  edited: "jobs.event.edited",
+  visit_confirmed: "jobs.event.visit_confirmed",
+  closed: "jobs.event.closed",
+  cancelled: "jobs.event.cancelled",
+}
+
+export const clock = (v: unknown): string => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(v ?? ""))
+  return m ? `${m[1].padStart(2, "0")}:${m[2]}` : ""
+}

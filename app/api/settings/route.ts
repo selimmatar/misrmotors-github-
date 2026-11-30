@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin"
 import { NextResponse } from "next/server"
 import { actorOr } from "@/lib/auth/actor"
+import { jobOrdersTables, TABLES_MISSING_MESSAGE } from "@/lib/job-orders/access"
 
 export const dynamic = "force-dynamic"
 
@@ -40,6 +41,14 @@ export async function PUT(request: Request) {
     // the e-invoice go-live date is guarded by /api/eta/settings (future dates only, locked once started)
     if (String(key).trim().toLowerCase() === "eta_go_live_at") {
       return NextResponse.json({ error: "Set the e-invoice go-live date from the e-invoice settings screen" }, { status: 400 })
+    }
+    // job orders cannot be switched on before their tables exist (turning it off is always allowed)
+    if (String(key).trim().toLowerCase() === "job_orders_live" && String(value) === "true") {
+      const tables = await jobOrdersTables(supabase)
+      if (tables === "missing") return NextResponse.json(TABLES_MISSING_MESSAGE, { status: 409 })
+      if (tables === "error") {
+        return NextResponse.json({ error: "Could not check the job orders tables. Try again.", errorAr: "تعذر التحقق من جداول أوامر الشغل. حاول مرة أخرى." }, { status: 500 })
+      }
     }
 
     const { data, error } = await supabase
