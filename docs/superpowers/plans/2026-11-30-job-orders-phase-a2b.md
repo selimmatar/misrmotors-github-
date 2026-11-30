@@ -191,3 +191,21 @@
 - [ ] **Step 1: Write the failing tests:** close with open ES → 409 naming ES; close with `to_check` purchase → 409; settle then close → OK; put-in-stock twice → second 409; put-in-stock on an open job → 409; reservations untouched when close is refused.
 - [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS, then the full suite `bash lib/__tests__/run-tests.sh` → all green; `npx next build` passes (restore `tsconfig.tsbuildinfo` and `next-env.d.ts` after).
 - [ ] **Step 5: Commit** `feat(job-orders): no close while cash or purchases are open; bought parts back to stock on cancel`.
+
+### Task 8: Installed parts on the quotation, and the customer's open job on a slip
+
+Owner decisions (2026-11-30): parts marked «رُكِّبت» on the visit appear on the quotation as stock lines at stock price; the manager may add a margin or remove a part given free; they come out of stock through the manager's confirm. When a slip has no job number written, suggest that customer's open job from the slip's customer name; the manager still confirms.
+
+**Files:**
+- Modify: `lib/job-orders/pricing.ts` (`neededPartsForPricing` → also return installed parts), `lib/job-orders/quote-panel.ts`, `lib/job-orders/quote-actions.ts` (`answerJobQuote`), `components/job-orders/parts-quote-panel.tsx`, `app/api/job-orders/slips/route.ts`, `lib/i18n-context.tsx`
+- Test: `lib/__tests__/job-orders-installed-parts.test.ts`
+
+**Interfaces:**
+- `neededPartsForPricing(db, jobId)` returns each part with `installed: boolean` (state `installed` → true, `needed` → false), both from the latest visit only; the order stays by id. Callers that need only needed parts filter on `installed === false`.
+- An installed part is priced as a `stock` line at the stock cost (from `stockFor`, never typed) with the quote's margin, like any stock line; the panel lets the manager set its margin to 0 or leave it off the quote (free part). An installed part with no product: the manager picks the product in the panel, the same way as a needed stock part; without a product it cannot go on the quote as stock (existing 400 message).
+- `answerJobQuote(... "approved")`: for each stock line that came from an installed part, after its reservation is made, create a `take` stock move in `to_check` through `sayStockMove` (same function the worker route uses; actor = the manager) for the reserved quantity, so the manager's existing confirm in the stock-moves panel takes it out of stock. Never confirm automatically. An installed part left off the quote gets no reservation and no move (the manager handles a free part through the stock-moves panel if it came from stock).
+- Slips route: when `read_data.job_number` is empty and `read_data.customer_name` is set, suggest the open job (status not closed/cancelled) whose customer name matches after trimming and ignoring case and Arabic letter variants (أ/إ/آ→ا, ة→ه, ى→ي). Suggest only when exactly one open job matches; otherwise `suggestedJob: null`. Mark it `suggestedBy: "customer"` (vs `"number"`) so the screen shows «مقترح من اسم العميل».
+
+- [ ] **Step 1: Write the failing tests:** latest visit with needed A and installed B → both returned, B `installed: true`; quote with installed B at margin 15 → stock line at cost×1.15; approve → B reserved and one `to_check` take move for B's quantity, stock unchanged until confirmStockMove, then reduced; installed part removed from the quote → no reservation, no move; worker files import nothing new; slip without job number and customer «شركة الأمل» with one open job for «شركه الامل» → suggested with `suggestedBy "customer"`; two open jobs → null; only a closed job → null; slip with a job number → unchanged behaviour.
+- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS, then the full suite → all green; `npx next build` passes.
+- [ ] **Step 5: Commit** `feat(job-orders): installed parts on the quotation at stock price; suggest the customer's open job on a slip`.
