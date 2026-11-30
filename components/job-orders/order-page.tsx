@@ -1,0 +1,195 @@
+"use client"
+
+import { useCallback, useEffect, useState } from "react"
+import { ArrowLeft, ArrowRight, Loader2 } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { useToast } from "@/hooks/use-toast"
+import { useI18n } from "@/lib/i18n-context"
+import type { OrderPage as OrderPageData } from "@/lib/job-orders/order-page"
+import { EVENT_KEY, JOB_STATUS_KEY, RESULT_KEY, ZONE_KEY, api, clock, errorText } from "@/components/job-orders/shared"
+import { JobStatusChip } from "@/components/job-orders/status-chip"
+import { WorkerPicker, type Person } from "@/components/job-orders/worker-picker"
+
+const ANSWER_KEY: Record<string, string> = { pending: "jobs.answer.pending", accepted: "jobs.answer.accepted", declined: "jobs.answer.declined" }
+
+// One job: header, status line, the assign box, who was assigned (and what they answered), the visits and the history.
+export function OrderPage({ jobId, onBack }: { jobId: number; onBack: () => void }) {
+  const { t, language } = useI18n()
+  const { toast } = useToast()
+  const [page, setPage] = useState<OrderPageData | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [people, setPeople] = useState<Person[]>([])
+  const [picked, setPicked] = useState<number[]>([])
+  const [date, setDate] = useState("")
+  const [saving, setSaving] = useState(false)
+  const BackIcon = language === "ar" ? ArrowRight : ArrowLeft
+
+  const load = useCallback(async () => {
+    const r = await api(`/api/job-orders/${jobId}`)
+    if (!r.ok) return setFailed(true)
+    setFailed(false)
+    setPage(r.data)
+  }, [jobId])
+  useEffect(() => {
+    load()
+    api("/api/job-orders/lookups?kind=employees").then((r) => r.ok && setPeople(r.data?.employees || []))
+  }, [load])
+
+  const name = (id: number) => people.find((p) => p.id === id)?.name ?? `#${id}`
+  const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(language === "ar" ? "ar-EG" : "en-GB") : "")
+
+  const assign = async () => {
+    setSaving(true)
+    const r = await api(`/api/job-orders/${jobId}/assign`, { method: "POST", body: { employeeIds: picked, visitDate: date } })
+    setSaving(false)
+    if (!r.ok) return toast({ title: t("message.error"), description: errorText(r.data, language, t("jobs.save-failed")), variant: "destructive" })
+    toast({ title: t("jobs.assigned") })
+    setPicked([])
+    load()
+  }
+
+  const back = (
+    <Button type="button" variant="outline" size="sm" className="self-start" onClick={onBack}>
+      <BackIcon className="me-2 h-4 w-4" />
+      {t("jobs.back")}
+    </Button>
+  )
+  if (failed) return <div className="flex flex-col gap-3">{back}<p className="text-sm text-muted-foreground">{t("jobs.load-failed")}</p></div>
+  if (!page) return <div className="flex flex-col gap-3">{back}<Loader2 className="h-5 w-5 animate-spin" aria-label={t("jobs.loading")} /></div>
+
+  const { job, site, customer } = page
+  return (
+    <div className="flex flex-col gap-4">
+      {back}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex flex-wrap items-center gap-2">
+            <span dir="ltr">{job.job_number}</span>
+            <JobStatusChip status={job.status} />
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-2 text-sm md:grid-cols-2">
+          <p>
+            <span className="text-muted-foreground">{t("jobs.customer")}: </span>
+            {customer?.customer_name ?? `#${job.customer_id}`}
+          </p>
+          <p>
+            <span className="text-muted-foreground">{t("jobs.site")}: </span>
+            {site ? site.name : t("jobs.no-site")}
+            {site?.zone ? ` (${t(ZONE_KEY[site.zone] ?? "jobs.zone-unknown")})` : ""}
+          </p>
+          <p>
+            <span className="text-muted-foreground">{t("jobs.machine")}: </span>
+            {job.machine || "-"}
+          </p>
+          <p>
+            <span className="text-muted-foreground">{t("jobs.problem")}: </span>
+            {job.problem || "-"}
+          </p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("jobs.timeline")}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ol className="flex flex-col gap-1 text-sm">
+            {page.timeline.map((s, i) => (
+              <li key={i} className="flex flex-wrap gap-2">
+                <span className="font-semibold">{t(JOB_STATUS_KEY[s.status])}</span>
+                <span className="text-muted-foreground">{when(s.at)}</span>
+              </li>
+            ))}
+          </ol>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("jobs.assign")}</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <WorkerPicker people={people} value={picked} onChange={setPicked} idPrefix="assign" />
+          <div className="flex flex-col gap-1 sm:max-w-xs">
+            <Label htmlFor="assign-date">{t("jobs.visit-date")}</Label>
+            <Input id="assign-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </div>
+          <Button type="button" className="self-start" onClick={assign} disabled={saving || picked.length === 0 || !date}>
+            {saving && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
+            {t("jobs.assign-button")}
+          </Button>
+          {page.assignments.length > 0 && (
+            <ul className="flex flex-col gap-1 border-t pt-3 text-sm">
+              {page.assignments.map((a) => (
+                <li key={a.id} className="flex flex-wrap gap-2">
+                  <span className="font-semibold">{name(a.employee_id)}</span>
+                  <span>{a.visit_date}</span>
+                  <span className="text-muted-foreground">{t(ANSWER_KEY[a.answer] ?? "jobs.answer.pending")}</span>
+                  {a.answer === "declined" && a.decline_reason && <span>{a.decline_reason}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("jobs.visits")}</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          {page.visits.length === 0 && <p className="text-sm text-muted-foreground">{t("jobs.no-visits")}</p>}
+          {page.visits.map((v) => (
+            <div key={v.id} className="flex flex-col gap-1 rounded-md border p-3 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold">{v.visit_date}</span>
+                {v.slip_number && <span dir="ltr">{v.slip_number}</span>}
+                {(v.arrived_at || v.finished_at) && (
+                  <span dir="ltr">
+                    {clock(v.arrived_at)} - {clock(v.finished_at)}
+                  </span>
+                )}
+                {v.result && <span className="text-muted-foreground">{t(RESULT_KEY[v.result])}</span>}
+                {v.slip_photo_id && (
+                  <a className="text-primary underline" href={`/api/job-orders/slips/${v.slip_photo_id}/photo`} target="_blank" rel="noreferrer">
+                    {t("jobs.slip-photo")}
+                  </a>
+                )}
+              </div>
+              {v.found && <p><span className="text-muted-foreground">{t("jobs.found")}: </span>{v.found}</p>}
+              {v.work_done && <p><span className="text-muted-foreground">{t("jobs.work-done")}: </span>{v.work_done}</p>}
+              {v.workers.length > 0 && <p><span className="text-muted-foreground">{t("jobs.workers")}: </span>{v.workers.map(name).join("، ")}</p>}
+              {v.parts.length > 0 && (
+                <p>
+                  <span className="text-muted-foreground">{t("jobs.parts")}: </span>
+                  {v.parts.map((p) => `${p.name} x${p.quantity}`).join("، ")}
+                </p>
+              )}
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("jobs.history")}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ul className="flex flex-col gap-1 text-sm">
+            {page.events.map((e) => (
+              <li key={e.id} className="flex flex-wrap gap-2">
+                <span className="font-semibold">{EVENT_KEY[e.action] ? t(EVENT_KEY[e.action]) : e.action}</span>
+                {e.actor_name && <span>{e.actor_name}</span>}
+                <span className="text-muted-foreground">{when(e.created_at)}</span>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}

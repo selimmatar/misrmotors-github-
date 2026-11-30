@@ -1,18 +1,20 @@
 import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { openJob } from "@/lib/job-orders/actions"
-import { failResponse, jobActor, readBody, serverError } from "@/lib/job-orders/route-helpers"
+import { failResponse, gate, jobActor, readBody, serverError } from "@/lib/job-orders/route-helpers"
 import { JOB_STATUSES } from "@/lib/job-orders/types"
 
 // Job orders: the list (filters status and q) and opening a new job. Workers never see prices; none are here.
 export const dynamic = "force-dynamic"
 
 export async function GET(request: Request) {
+  const db = createAdminClient()
+  const denied = await gate(request, db)
+  if (denied) return denied
   const url = new URL(request.url)
   const status = url.searchParams.get("status")
   // Characters that mean something inside a PostgREST filter are dropped, so a search can never break it.
   const q = (url.searchParams.get("q") ?? "").replace(/[%_*,()"\\]/g, " ").trim()
-  const db = createAdminClient()
   let query = db.from("job_orders").select("*")
   if (status) {
     if (!(JOB_STATUSES as readonly string[]).includes(status)) return NextResponse.json({ error: "Unknown status.", errorAr: "حالة غير معروفة." }, { status: 400 })
@@ -25,8 +27,11 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const db = createAdminClient()
+  const denied = await gate(request, db)
+  if (denied) return denied
   const body = await readBody(request)
-  const result = await openJob(createAdminClient(), jobActor(request), {
+  const result = await openJob(db, jobActor(request), {
     customerId: Number(body.customerId),
     siteId: body.siteId,
     site: body.site,

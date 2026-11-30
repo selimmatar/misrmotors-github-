@@ -3,7 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin"
 import { orderPage } from "@/lib/job-orders/order-page"
 import { logEvent } from "@/lib/job-orders/events"
 import { parsePositiveId } from "@/lib/parse-id"
-import { badRequest, idParam, jobActor, notFound, readBody, serverError } from "@/lib/job-orders/route-helpers"
+import { badRequest, gate, idParam, jobActor, notFound, readBody, serverError } from "@/lib/job-orders/route-helpers"
 
 // One job order: the order page data, and edits to what the manager typed (machine, problem, site, type, sales order).
 export const dynamic = "force-dynamic"
@@ -11,11 +11,14 @@ export const dynamic = "force-dynamic"
 type Ctx = { params: Promise<{ id: string }> }
 const NOT_FOUND = ["Job not found.", "أمر الشغل غير موجود."] as const
 
-export async function GET(_request: Request, { params }: Ctx) {
+export async function GET(request: Request, { params }: Ctx) {
+  const db = createAdminClient()
+  const denied = await gate(request, db)
+  if (denied) return denied
   const p = await idParam(params)
   if ("response" in p) return p.response
   try {
-    const page = await orderPage(createAdminClient(), p.id)
+    const page = await orderPage(db, p.id)
     if (!page) return notFound(...NOT_FOUND)
     return NextResponse.json(page)
   } catch (e) {
@@ -30,10 +33,12 @@ const idOrNull = (v: unknown): number | null | undefined =>
   v === null ? null : typeof v === "number" || typeof v === "string" ? (parsePositiveId(String(v)) ?? undefined) : undefined
 
 export async function PATCH(request: Request, { params }: Ctx) {
+  const db = createAdminClient()
+  const denied = await gate(request, db)
+  if (denied) return denied
   const p = await idParam(params)
   if ("response" in p) return p.response
   const body = await readBody(request)
-  const db = createAdminClient()
   const { data: job, error } = await db.from("job_orders").select("*").eq("id", p.id).maybeSingle()
   if (error) return serverError()
   if (!job) return notFound(...NOT_FOUND)

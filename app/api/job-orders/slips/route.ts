@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
-import { serverError } from "@/lib/job-orders/route-helpers"
+import { gate, serverError } from "@/lib/job-orders/route-helpers"
 
 // Slips waiting for the manager's check: photo address, what the reading found, and the job it suggests.
 export const dynamic = "force-dynamic"
 
-export async function GET() {
+export async function GET(request: Request) {
   const db = createAdminClient()
+  const denied = await gate(request, db)
+  if (denied) return denied
   const { data, error } = await db.from("job_order_slip_drafts").select("*").eq("status", "to_check").order("created_at", { ascending: true })
   if (error) return serverError()
   const drafts = (data || []) as any[]

@@ -1,6 +1,6 @@
 // Screens for people with several roles. Kept apart from roles.ts so middleware never loads the menu (icons).
 import type { UserRole } from "@/lib/types"
-import { ROLE_MODULES, type NavItem } from "../../components/layout/nav-config"
+import { ROLE_MODULES, withJobOrderItems, type NavItem } from "../../components/layout/nav-config"
 import { ROLE_PRIORITY } from "./roles"
 
 const byPriority = (roles: UserRole[]) => ROLE_PRIORITY.filter((r) => roles.includes(r))
@@ -24,8 +24,17 @@ export function navItemsForRoles(roles: UserRole[]): NavItem[] {
   return out
 }
 
+/** The same menu plus the job-order screens: CEO/admin always, the maintenance role only when `live`. */
+export function navItemsWithJobOrders(roles: UserRole[], live: boolean): NavItem[] {
+  return withJobOrderItems(navItemsForRoles(roles), roles, live)
+}
+
 /** The role a screen opens with: the highest-priority role of theirs that has it, else their main role. */
 export function effectiveRoleFor(moduleId: string, roles: UserRole[]): UserRole {
   const ordered = byPriority(roles)
+  // the job-order screens belong to maintenance (or, failing that, the top role)
+  if (moduleId === "job-orders" || moduleId === "maintenance-dashboard") {
+    return ordered.find((r) => r === "maintenance") ?? ordered[0]
+  }
   return ordered.find((r) => (ROLE_MODULES[r] || []).some((i) => i.id === moduleId)) ?? ordered[0]
 }

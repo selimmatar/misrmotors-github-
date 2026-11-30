@@ -28,6 +28,8 @@ import {
   Wrench,
   FileSpreadsheet,
   Receipt,
+  ClipboardList,
+  Gauge,
   type LucideIcon,
 } from "lucide-react"
 import type { UserRole } from "@/lib/types"
@@ -138,6 +140,23 @@ export const ROLE_MODULES: Record<UserRole, NavItem[]> = {
   ],
   // Maintenance (owner-approved 2026-11-17): one screen, the quick maintenance invoice.
   maintenance: [{ id: "maintenance-quick-invoice", label: "module.maintenance-quick-invoice", icon: Wrench }],
+}
+
+// Maintenance job orders (phase A1). Kept out of ROLE_MODULES (that list is the pinned, always-on menu): CEO and admin
+// get these two screens always, the maintenance role only while the "job orders live" switch is on.
+export const JOB_ORDER_ITEMS: NavItem[] = [
+  { id: "maintenance-dashboard", label: "module.maintenance-dashboard", icon: Gauge },
+  { id: "job-orders", label: "module.job-orders", icon: ClipboardList },
+]
+
+/** The menu with the job-order screens added for the people who may see them (CEO/admin always, maintenance when live). */
+export function withJobOrderItems(items: NavItem[], roles: readonly string[], live: boolean): NavItem[] {
+  const top = roles.includes("ceo") || roles.includes("admin")
+  if (!top && !(live && roles.includes("maintenance"))) return items
+  const rest = items.filter((i) => !JOB_ORDER_ITEMS.some((j) => j.id === i.id))
+  // Next to the other maintenance screens: before the workers screen or the quick invoice, else at the end.
+  const at = rest.findIndex((i) => i.id === "maintenance-workers" || i.id === "maintenance-quick-invoice")
+  return at < 0 ? [...rest, ...JOB_ORDER_ITEMS] : [...rest.slice(0, at), ...JOB_ORDER_ITEMS, ...rest.slice(at)]
 }
 
 export const ROLE_DISPLAY_NAMES: Record<UserRole, string> = {

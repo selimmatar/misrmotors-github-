@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server"
 import { actorName, actorUserId } from "../auth/actor"
 import { parsePositiveId } from "../parse-id"
+import { jobOrdersAccess, requestRoles } from "./access"
 import type { Actor, Fail } from "./actions"
 
 export function jobActor(request: Request): Actor {
@@ -25,4 +26,12 @@ export async function idParam(params: Promise<{ id: string }>): Promise<{ id: nu
 export async function readBody(request: Request): Promise<Record<string, any>> {
   const body = await request.json().catch(() => null)
   return body && typeof body === "object" ? (body as Record<string, any>) : {}
+}
+
+/** Every job-orders handler starts with this: null to go on, or the 404 / 403 answer to send back. */
+export async function gate(request: Request, db: any): Promise<NextResponse | null> {
+  const status = await jobOrdersAccess(db, requestRoles(request))
+  if (status === 200) return null
+  if (status === 404) return NextResponse.json({ error: "Not found.", errorAr: "غير موجود." }, { status: 404 })
+  return NextResponse.json({ error: "You don't have permission for this.", errorAr: "ليس لديك صلاحية لهذا الإجراء." }, { status: 403 })
 }
