@@ -1,0 +1,104 @@
+// The printable A5 job-slip booklet (phase A1): one page per MH number, the layout the owner approved.
+// Formal Arabic, right to left, no prices anywhere. The worker fills the slip by hand; the manager checks it later.
+import { escapeHtml } from "../html-escape"
+
+export const COMPANY_NAME_AR = "شركة مصر للمحركات"
+export const MAX_SLIP_PAGES = 200
+
+export const slipNumber = (n: number) => `MH-${String(n).padStart(4, "0")}`
+
+const STYLE = `
+  @page { size: 148mm 210mm; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #e5e7eb; }
+  body { font-family: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif; }
+  .toolbar { position: sticky; top: 0; z-index: 2; display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 12px 16px; background: #f3f4f6; border-bottom: 1px solid #d1d5db; font-size: 14px; direction: rtl; }
+  .toolbar button { min-height: 44px; padding: 0 20px; font-size: 16px; border-radius: 8px; border: 0; background: #111; color: #fff; cursor: pointer; }
+  .a5{width:148mm;height:210mm;box-sizing:border-box;padding:3mm 6mm 5mm;background:#fff;color:#111;direction:rtl;font-size:7.5pt;line-height:1.2;display:flex;flex-direction:column;gap:1.6mm;overflow:hidden;margin:12px auto;box-shadow:0 1px 3px rgba(0,0,0,.2);break-after:page;page-break-after:always}
+  .a5 .perf{height:5mm;display:flex;align-items:center;justify-content:center;color:#999;font-size:6pt;white-space:nowrap;overflow:hidden;border-bottom:1px dashed #999;flex:none}
+  .a5 .hd{display:flex;justify-content:space-between;align-items:center;border-bottom:.5mm solid #111;padding-bottom:1.2mm;flex:none}
+  .a5 .br{display:flex;align-items:center;gap:2mm;font-weight:700;font-size:9.5pt}
+  .a5 .logo{width:9mm;height:9mm;object-fit:contain}
+  .a5 .br small{display:block;font-size:7pt;font-weight:600;color:#333}
+  .a5 .sr{display:flex;align-items:center;gap:2mm}
+  .a5 .q{width:8mm;height:8mm;border:.4mm solid #111;background:repeating-linear-gradient(90deg,#111 0 .8mm,transparent .8mm 1.6mm),repeating-linear-gradient(0deg,#111 0 .8mm,transparent .8mm 1.6mm);opacity:.75}
+  .a5 .sn{font:700 13pt Inter,Arial,sans-serif;direction:ltr;color:#0f7a5c;border:.5mm solid #0f7a5c;border-radius:1mm;padding:0 2mm}
+  .a5 .g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 3mm;flex:none}
+  .a5 .c{display:flex;align-items:flex-end;gap:1mm;height:6.5mm;white-space:nowrap}
+  .a5 .c i{font-style:normal;font-family:Inter,Arial,sans-serif;direction:ltr}
+  .a5 .s2{grid-column:span 2}
+  .a5 .l{flex:1;border-bottom:.25mm dotted #111;height:4mm}
+  .a5 .x{display:inline-block;width:3mm;height:3mm;border:.3mm solid #111;margin-inline:.8mm 1.8mm;vertical-align:-.4mm}
+  .a5 .w{border:.3mm solid #111;border-radius:.8mm;padding:1mm 1.5mm 0;background-image:linear-gradient(transparent calc(7mm - .25mm),#aaa calc(7mm - .25mm));background-size:100% 7mm;background-position:0 4mm;min-height:0}
+  .a5 .w1{flex:5}.a5 .w2{flex:8}
+  .a5 table{border-collapse:collapse;width:100%;flex:none;font-size:7pt}
+  .a5 th,.a5 td{border:.25mm solid #111;height:6mm;padding:0 1mm;text-align:center}
+  .a5 th{height:4.5mm;background:#f0f1ee;font-weight:600}
+  .a5 .rs{display:flex;justify-content:space-between;align-items:center;border:.5mm solid #111;border-radius:.8mm;padding:0 2mm;height:7mm;font-weight:700;background:#fdf3d8;flex:none}
+  .a5 .sg{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:2mm;height:14mm;flex:none}
+  .a5 .sg div{border:.3mm solid #111;border-radius:.8mm;padding:1mm 1.5mm}
+  .a5 .ft{display:flex;justify-content:space-between;font-size:6pt;color:#555;flex:none}
+  .a5 .pt{display:grid;grid-template-columns:1fr 1fr;gap:2mm;flex:none}
+  @media print {
+    html, body { background: #fff; }
+    .toolbar { display: none; }
+    .a5 { margin: 0; box-shadow: none; }
+    .a5:last-of-type { break-after: auto; page-break-after: auto; }
+  }
+`
+
+const PARTS_HEAD =
+  '<thead><tr><th style="width:4mm">م</th><th>قطعة الغيار</th><th style="width:8mm">الكمية</th><th style="width:9mm">رُكِّبت</th><th style="width:9mm">مطلوبة</th></tr></thead>'
+const ARABIC_DIGITS = ["١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩", "١٠"]
+const partsHalf = (from: number) =>
+  `<table>${PARTS_HEAD}<tbody>${ARABIC_DIGITS.slice(from, from + 5)
+    .map((d) => `<tr><td>${d}</td><td></td><td></td><td></td><td></td></tr>`)
+    .join("")}</tbody></table>`
+const PARTS = `<div class="pt">${partsHalf(0)}${partsHalf(5)}</div>`
+
+const cell = (label: string, extra = "") => `<div class="c${extra}"><b>${label}:</b><span class="l"></span></div>`
+
+const page = (n: number, logo: string) => `<section class="a5">
+  <div class="perf">· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·  خط القطع  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·</div>
+  <div class="hd"><div class="br">${logo ? `<img class="logo" src="${logo}" alt="${COMPANY_NAME_AR}">` : ""}<div>${COMPANY_NAME_AR}<small>أمر شغل صيانة</small></div></div><div class="sr"><span class="q" aria-hidden="true"></span><span class="sn">${slipNumber(n)}</span></div></div>
+  <div class="g3">
+    <div class="c"><b>رقم الطلب:</b> <i>JOB-</i><span class="l"></span></div>
+    ${cell("التاريخ")}
+    ${cell("أمر البيع")}
+    ${cell("العميل", " s2")}
+    ${cell("الفرع/الموقع")}
+    ${cell("الماكينة")}
+    ${cell("وقت الوصول")}
+    ${cell("وقت الانتهاء")}
+    ${cell("الفنيون")}
+    <div class="c s2"><b>المنطقة:</b> قريب<span class="x"></span> متوسط<span class="x"></span> بعيد<span class="x"></span> خارج القاهرة<span class="x"></span></div>
+  </div>
+  <div class="w w1"><b>العطل الذي وُجد:</b></div>
+  <div class="w w2"><b>الأعمال التي تمت:</b></div>
+  ${PARTS}
+  <div class="rs"><span>النتيجة (مربع واحد):</span><span>تم الإصلاح<span class="x"></span></span><span>يحتاج قطع غيار<span class="x"></span></span><span>يحتاج زيارة أخرى<span class="x"></span></span></div>
+  <div class="sg"><div><b>اسم العميل وتوقيعه</b></div><div><b>ختم العميل</b></div><div><b>توقيع الفني</b></div></div>
+  <div class="ft"><span>الأصل للتصوير · الكربون للعميل</span><span>لا تُكتب أسعار</span></div>
+</section>`
+
+/** One A5 page per number from `from` to `to`. The caller has already checked the range. */
+export function jobSlipBookletHtml(input: { from: number; to: number; logoDataUri: string }): string {
+  const logo = input.logoDataUri.startsWith("data:image/") ? escapeHtml(input.logoDataUri) : ""
+  const pages: string[] = []
+  for (let n = input.from; n <= input.to; n++) pages.push(page(n, logo))
+  const first = slipNumber(input.from)
+  const last = slipNumber(input.to)
+  return `<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${first} – ${last}</title>
+<style>${STYLE}</style>
+</head>
+<body>
+<div class="toolbar"><span>${first} – ${last} · ${pages.length} صفحة</span><button onclick="window.print()">طباعة</button></div>
+${pages.join("\n")}
+</body>
+</html>`
+}

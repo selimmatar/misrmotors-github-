@@ -1,0 +1,89 @@
+// Maintenance job orders A1: the printable A5 job-slip booklet (CEO/admin only, one page per MH number, no prices).
+import test from "node:test"
+import assert from "node:assert/strict"
+import { useDb } from "./route-harness"
+import { FakeDb } from "./fake-db"
+import { jobSlipBookletHtml } from "../job-orders/slip-print-html"
+
+const LOGO = "data:image/png;base64,AAAA"
+const pagesOf = (html: string) => html.split('<section class="a5"').length - 1
+
+test("one page per number, MH-0121 to MH-0123", () => {
+  const html = jobSlipBookletHtml({ from: 121, to: 123, logoDataUri: LOGO })
+  assert.equal(pagesOf(html), 3)
+  for (const n of ["MH-0121", "MH-0122", "MH-0123"]) assert.ok(html.includes(n), n)
+  assert.ok(!html.includes("MH-0120") && !html.includes("MH-0124"))
+})
+
+test("every page has the company name and the logo", () => {
+  const html = jobSlipBookletHtml({ from: 121, to: 123, logoDataUri: LOGO })
+  const pages = html.split('<section class="a5"').slice(1)
+  assert.equal(pages.length, 3)
+  for (const p of pages) {
+    assert.ok(p.includes("شركة مصر للمحركات"))
+    assert.ok(p.includes("<img"))
+  }
+})
+
+test("the slip has the approved rows and no prices", () => {
+  const html = jobSlipBookletHtml({ from: 1, to: 1, logoDataUri: LOGO })
+  for (const w of ["رقم الطلب", "التاريخ", "العميل", "الفرع", "الماكينة", "الفنيون", "قريب", "متوسط", "بعيد", "خارج القاهرة", "العطل الذي وُجد", "الأعمال التي تمت", "تم الإصلاح", "يحتاج قطع غيار", "يحتاج زيارة أخرى"])
+    assert.ok(html.includes(w), w)
+  assert.ok(html.includes("MH-0001"))
+  // the only mention is the printed reminder "no prices are written"; there is no price column or field
+  assert.ok(!/سعر|price|قيمة|إجمالي|ضريبة/i.test(html))
+  assert.equal((html.match(/أسعار/g) || []).length, 1)
+})
+
+const make = () => new FakeDb({ company_settings: [{ setting_key: "job_orders_live", setting_value: "true" }] }) as any
+const get = async (qs: string, roles?: string) => {
+  const { GET } = await import("../../app/api/job-orders/booklets/print/route")
+  return GET(new Request(`http://test.local/api/job-orders/booklets/print${qs}`, { headers: roles !== undefined ? { "x-mm-roles": roles } : {} }))
+}
+
+test("route: CEO gets the pages; logo is embedded", async () => {
+  useDb(make())
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (async () => new Response(new Uint8Array([1, 2, 3]))) as any
+  try {
+    const res = await get("?from=121&to=123", "ceo")
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get("content-type") || "", /text\/html/)
+    const html = await res.text()
+    assert.equal(pagesOf(html), 3)
+    assert.ok(html.includes("data:image/png;base64,"))
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})
+
+test("route: more than 200 pages is 400", async () => {
+  useDb(make())
+  assert.equal((await get("?from=1&to=201", "admin")).status, 400)
+  assert.equal((await get("?from=1&to=200", "admin")).status, 200)
+})
+
+test("route: bad numbers are 400", async () => {
+  useDb(make())
+  for (const qs of ["", "?from=1", "?from=0&to=5", "?from=5&to=3", "?from=a&to=3", "?from=1.5&to=3", "?from=-1&to=3"])
+    assert.equal((await get(qs, "ceo")).status, 400, qs)
+})
+
+test("route: maintenance and others are refused even when live", async () => {
+  useDb(make())
+  assert.equal((await get("?from=1&to=2", "maintenance")).status, 403)
+  assert.equal((await get("?from=1&to=2", "sales")).status, 403)
+  assert.equal((await get("?from=1&to=2")).status, 403)
+})
+
+test("route: refused (404) while the module is dark", async () => {
+  useDb(new FakeDb({ company_settings: [] }) as any)
+  assert.equal((await get("?from=1&to=2", "maintenance")).status, 404)
+})
+
+test("module header: button for CEO/admin only", async () => {
+  const fs = await import("node:fs")
+  const src = fs.readFileSync(`${process.env.REPO_ROOT}/components/modules/job-orders-module.tsx`, "utf8")
+  assert.ok(src.includes("/api/job-orders/booklets/print?from="))
+  assert.ok(/mayFlip && <BookletPrint/.test(src))
+})

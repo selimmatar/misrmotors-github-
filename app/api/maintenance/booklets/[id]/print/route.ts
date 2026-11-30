@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin"
 import { minvNumber } from "@/lib/maintenance-booklets"
+import { loadLogo } from "@/lib/print-logo"
 
 // Printable carbon booklet (spec 2026-11-19, Part 3): one A5 page per MINV number. Prices are written before VAT, and
 // the bottom rows hold subtotal, +14% VAT and total, as the worker writes them today.
@@ -21,17 +22,6 @@ const settingText = (value: unknown) => {
 }
 
 const COMPANY_NAME_AR = "شركة مصر للمحركات"
-
-// Embedded as a data URL so the logo still prints when the page is saved as PDF for the print shop.
-async function loadLogo(origin: string) {
-  try {
-    const res = await fetch(`${origin}/images/image.png`)
-    if (!res.ok) return ""
-    return `data:image/png;base64,${Buffer.from(await res.arrayBuffer()).toString("base64")}`
-  } catch {
-    return ""
-  }
-}
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const id = Number((await context.params).id)
