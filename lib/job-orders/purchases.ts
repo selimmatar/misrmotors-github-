@@ -3,6 +3,7 @@
 // the old one, which is kept and marked «corrected» so it never counts twice). No row is ever deleted here.
 // Workers' pages never import this file (it carries prices).
 import { insertWithNumber } from "../doc-number"
+import { takeFromRow, undoMoves, type StockMove } from "../dp-stock"
 import { logEvent } from "./events"
 import { nextPurNumber } from "./numbers"
 import type { Actor, Fail } from "./actions"
@@ -213,6 +214,12 @@ export async function correctPurchase(db: any, actor: Actor, purchaseId: number,
       return fail(409, `${adv.es_number} is settled: ${old.pur_number} cannot be corrected.`, `إذن الصرف ${adv.es_number} مُسوّى: لا يمكن تصحيح سجل المشتريات ${old.pur_number}.`)
     }
   }
+  // a part already back in stock: correcting would leave the money and the stock disagreeing
+  const { data: stocked, error: sErr } = await db.from("job_order_purchase_lines").select("id").eq("purchase_id", old.id).not("put_in_stock_at", "is", null)
+  if (sErr) return dbFail(sErr)
+  if (stocked && stocked.length > 0) {
+    return fail(409, `${old.pur_number} has a part already put back in stock: it cannot be corrected.`, `سجل المشتريات ${old.pur_number} فيه قطعة أُعيدت إلى المخزن: لا يمكن تصحيحه.`)
+  }
   const jobId = Number(old.job_id)
   const checked = await check(db, jobId, Number(old.worker_id), input)
   if (!checked.ok) return checked
@@ -245,6 +252,107 @@ export async function saveReceipt(db: any, actor: Actor, purchaseId: number, rec
   if (!data || data.length === 0) return fail(409, "This purchase was corrected: add the receipt to the new record.", "تم تصحيح هذا السجل: أضف الإيصال إلى السجل الجديد.")
   await logEvent(db, { jobId: Number(data[0].job_id), actor, action: "purchase_receipt", details: { pur_number: data[0].pur_number } })
   return { ok: true }
+}
+
+/**
+ * After a job is cancelled, a bought part goes back on the shelf: the manager picks the product, its quantity is added to
+ * the fullest sellable inventory row of that product, an inventory_transactions row is written and the line is marked.
+ * Lock first: the guarded update (put_in_stock_at is null → set) is the lock, then the stock moves; if the stock add or
+ * the transaction fails, everything is undone so nothing is half-done. Returning a part to the supplier is a purchase
+ * correction, not handled here.
+ */
+export async function putLineInStock(db: any, actor: Actor, lineId: number, productId: number | null): Promise<{ ok: true; line: PurchaseLine } | Fail> {
+  const { data: line, error } = await db.from("job_order_purchase_lines").select("*").eq("id", lineId).maybeSingle()
+  if (error) return dbFail(error)
+  if (!line) return fail(404, "Purchase line not found.", "بند المشتريات غير موجود.")
+  const picked = optionalId(productId)
+  if (picked === "bad") return fail(400, "Choose a valid product.", "اختر صنفًا صحيحًا.")
+  const own = line.product_id === null || line.product_id === undefined ? null : Number(line.product_id)
+  if (own !== null && picked !== null && own !== picked) {
+    return fail(409, "This line is already linked to a different product.", "هذا البند مرتبط بصنف آخر.")
+  }
+  const product = picked ?? own
+  if (product === null) return fail(400, "Choose the product the part goes back to.", "اختر الصنف الذي ترجع إليه القطعة.")
+  if (line.kind !== "part") return fail(409, "Only a part can go back to stock.", "لا يرجع إلى المخزن إلا بند قطعة غيار.")
+  if (line.put_in_stock_at) return fail(409, "This part was already put back in stock.", "هذه القطعة أُعيدت إلى المخزن بالفعل.")
+  if (actor.id === null) return fail(403, "Sign in to put a part back in stock.", "يجب تسجيل الدخول لإعادة القطعة إلى المخزن.")
+
+  const { data: purchase, error: pErr } = await db.from("job_order_purchases").select("id, job_id, pur_number, state").eq("id", line.purchase_id).maybeSingle()
+  if (pErr) return dbFail(pErr)
+  if (!purchase || purchase.state !== "confirmed") return fail(409, "Only a confirmed purchase can go back to stock.", "لا يرجع إلى المخزن إلا بند من مشتريات مؤكدة.")
+  const { data: job, error: jErr } = await db.from("job_orders").select("id, job_number, status").eq("id", purchase.job_id).maybeSingle()
+  if (jErr) return dbFail(jErr)
+  if (!job || job.status !== "cancelled") return fail(409, "Parts go back to stock only after the job is cancelled.", "لا ترجع القطع إلى المخزن إلا بعد إلغاء أمر الشغل.")
+
+  const qty = Number(line.quantity)
+  const { data: rows, error: iErr } = await db.from("inventory").select("inventory_id, product_id, warehouse_id, quantity").eq("product_id", product).eq("is_returned", false)
+  if (iErr) return dbFail(iErr)
+  const best = ((rows || []) as any[]).sort((a, b) => Number(b.quantity) - Number(a.quantity))[0]
+  if (!best) return fail(409, "This product has no inventory row to add the stock to.", "هذا الصنف ليس له سجل في المخزن لإضافة الكمية إليه.")
+
+  // lock: only the call that sets put_in_stock_at from null touches the stock
+  const at = new Date().toISOString()
+  const { data: claimed, error: cErr } = await db
+    .from("job_order_purchase_lines")
+    .update({ put_in_stock_at: at, put_in_stock_by: actor.id, product_id: product })
+    .eq("id", lineId)
+    .is("put_in_stock_at", null)
+    .select("*")
+  if (cErr) return dbFail(cErr)
+  if (!claimed || claimed.length === 0) return fail(409, "This part was already put back in stock.", "هذه القطعة أُعيدت إلى المخزن بالفعل.")
+  const unlock = async () => {
+    const { error: uErr } = await db
+      .from("job_order_purchase_lines")
+      .update({ put_in_stock_at: null, put_in_stock_by: null, product_id: own })
+      .eq("id", lineId)
+      .eq("put_in_stock_at", at)
+    if (uErr) console.error(`job purchases: line ${lineId} could not be unmarked after a failed put in stock`, uErr?.message ?? uErr)
+  }
+  const back: StockMove = { inventoryId: Number(best.inventory_id), productId: product, warehouseId: best.warehouse_id ?? null, quantity: qty, before: 0, after: 0, productName: "" }
+  let failed: StockMove[]
+  try {
+    failed = await undoMoves(db, [back]) // adds the quantity (compare-and-swap)
+  } catch (e) {
+    await unlock()
+    return dbFail(e)
+  }
+  if (failed.length) {
+    await unlock()
+    return fail(500, "Could not put the stock back. Try again.", "تعذر إرجاع الكمية إلى المخزن. حاول مرة أخرى.")
+  }
+  // undoMoves does not report the quantities: read after (approximate if the row changed in between)
+  const { data: now } = await db.from("inventory").select("quantity").eq("inventory_id", back.inventoryId).maybeSingle()
+  const after = Number(now?.quantity) || 0
+  const { error: tErr } = await db.from("inventory_transactions").insert({
+    product_id: product,
+    transaction_type: "adjustment",
+    quantity_change: qty,
+    quantity_before: after - qty,
+    quantity_after: after,
+    reference_type: "JOB_ORDER",
+    reference_id: Number(purchase.job_id),
+    reference_number: job.job_number,
+    notes: `رجوع للمخزن بعد إلغاء — ${job.job_number}`,
+  })
+  if (tErr) {
+    // no stock moves without its record: take the quantity out again and clear the mark
+    let again: Awaited<ReturnType<typeof takeFromRow>> | null = null
+    try {
+      again = await takeFromRow(db, back.inventoryId, qty)
+    } catch (e) {
+      console.error("job purchases: could not take the stock out again", (e as any)?.message ?? e)
+    }
+    if (!again?.ok) console.error(`job purchases: ${qty} added to inventory ${back.inventoryId} could not be taken out again (line ${lineId}); check the stock`)
+    await unlock()
+    return dbFail(tErr)
+  }
+  await logEvent(db, {
+    jobId: Number(purchase.job_id),
+    actor,
+    action: "purchase_line_in_stock",
+    details: { pur_number: purchase.pur_number, line_id: lineId, product_id: product, quantity: qty, inventory_id: back.inventoryId },
+  })
+  return { ok: true, line: claimed[0] as PurchaseLine }
 }
 
 export type PurchaseRow = Purchase & { lines: PurchaseLine[]; total: number; esNumber: string | null; workerName: string }

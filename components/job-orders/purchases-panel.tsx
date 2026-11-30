@@ -58,6 +58,10 @@ export function PurchasesPanel({ jobId, jobStatus, onChanged }: { jobId: number;
   const [draft, setDraft] = useState<Draft | null>(null)
   const [saving, setSaving] = useState(false)
   const [busy, setBusy] = useState<number | null>(null)
+  // «back to stock» after a cancel: the line being given a product, and the product search
+  const [stocking, setStocking] = useState<{ purchaseId: number; lineId: number } | null>(null)
+  const [searchText, setSearchText] = useState("")
+  const [found, setFound] = useState<{ id: number; name: string; available: number }[] | null>(null)
   const ended = jobStatus === "closed" || jobStatus === "cancelled"
 
   const load = useCallback(async () => {
@@ -138,6 +142,26 @@ export function PurchasesPanel({ jobId, jobStatus, onChanged }: { jobId: number;
     setBusy(null)
     if (!r.ok) return oops(r.data)
     toast({ title: t("purchases.confirmed-done") })
+    refresh()
+  }
+
+  const searchProducts = async () => {
+    setFound(null)
+    const r = await api(`/api/job-orders/lookups?kind=products&q=${encodeURIComponent(searchText)}`)
+    setFound(r.ok ? r.data?.products || [] : [])
+  }
+  const closeStocking = () => {
+    setStocking(null)
+    setSearchText("")
+    setFound(null)
+  }
+  const putInStock = async (purchaseId: number, lineId: number, productId: number) => {
+    setBusy(lineId)
+    const r = await api(`/api/job-orders/purchases/${purchaseId}`, { method: "PATCH", body: { action: "put_in_stock", lineId, productId } })
+    setBusy(null)
+    if (!r.ok) return oops(r.data)
+    toast({ title: t("purchases.to-stock-done") })
+    closeStocking()
     refresh()
   }
 
@@ -354,8 +378,64 @@ export function PurchasesPanel({ jobId, jobStatus, onChanged }: { jobId: number;
                 </div>
                 <ul className="text-xs text-muted-foreground">
                   {p.lines.map((l) => (
-                    <li key={l.id}>
-                      {t(l.kind === "transport" ? "purchases.kind.transport" : "purchases.kind.part")}: {l.name} × {Number(l.quantity)} — <span dir="ltr">{amount(Number(l.unit_price))}</span>
+                    <li key={l.id} className="flex flex-col gap-1">
+                      <span>
+                        {t(l.kind === "transport" ? "purchases.kind.transport" : "purchases.kind.part")}: {l.name} × {Number(l.quantity)} — <span dir="ltr">{amount(Number(l.unit_price))}</span>
+                        {l.put_in_stock_at && <span className="ms-2 rounded bg-emerald-100 px-2 py-0.5 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-100">{t("purchases.in-stock")}</span>}
+                        {ended && jobStatus === "cancelled" && p.state === "confirmed" && l.kind === "part" && !l.put_in_stock_at && stocking?.lineId !== l.id && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="ms-2"
+                            disabled={busy === l.id}
+                            onClick={() => (l.product_id !== null ? putInStock(p.id, l.id, Number(l.product_id)) : setStocking({ purchaseId: p.id, lineId: l.id }))}
+                          >
+                            {busy === l.id && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
+                            {t("purchases.to-stock")}
+                          </Button>
+                        )}
+                      </span>
+                      {stocking?.lineId === l.id && (
+                        <div className="flex flex-col gap-2 rounded-md border p-2 text-foreground">
+                          <p className="text-sm">{t("purchases.pick-product")}</p>
+                          <div className="flex gap-2">
+                            <Input
+                              aria-label={t("purchases.search-product")}
+                              placeholder={t("purchases.search-product")}
+                              value={searchText}
+                              onChange={(e) => setSearchText(e.target.value)}
+                              onKeyDown={(e) => e.key === "Enter" && searchProducts()}
+                            />
+                            <Button type="button" variant="outline" onClick={searchProducts}>
+                              {t("purchases.search")}
+                            </Button>
+                            <Button type="button" variant="ghost" onClick={closeStocking}>
+                              {t("purchases.cancel")}
+                            </Button>
+                          </div>
+                          {found && found.length === 0 && <p className="text-muted-foreground">{t("purchases.no-products")}</p>}
+                          {found && found.length > 0 && (
+                            <ul className="flex flex-col gap-1">
+                              {found.map((f) => (
+                                <li key={f.id}>
+                                  <button
+                                    type="button"
+                                    disabled={busy === l.id}
+                                    onClick={() => putInStock(p.id, l.id, f.id)}
+                                    className="flex w-full flex-wrap gap-3 rounded-md border p-2 text-start hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                  >
+                                    <span>{f.name}</span>
+                                    <span className="text-muted-foreground">
+                                      {t("purchases.available")}: {f.available}
+                                    </span>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>

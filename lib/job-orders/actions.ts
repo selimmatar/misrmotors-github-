@@ -5,6 +5,7 @@ import { nextJobNumber } from "./numbers"
 import { canAssign, latestVisit, statusAfterVisit } from "./status"
 import { MAX_REJECT_REASON } from "../maintenance-photos"
 import { logEvent } from "./events"
+import { readOptional } from "./a2-read"
 import { latin } from "./slip-read"
 import { quotesWithoutAnswer, releaseJobReservations, unreleaseReservations } from "./quote-actions"
 import { stockCountsToCheck, type CountToCheck } from "./stock-moves"
@@ -476,6 +477,31 @@ export async function rejectSlip(db: any, actor: Actor, draftId: number, reason:
 const MAX_CLOSE_REASON = 500
 
 /**
+ * A job cannot be closed or cancelled while an open advance (إذن صرف) covers it, or a purchase on it is still «to check».
+ * Runs before anything is released. A missing A2b table reads as nothing open (the money screens are not live yet).
+ */
+async function openMoneyOnJob(db: any, jobId: number): Promise<Fail | null> {
+  try {
+    const links = await readOptional<{ advance_id: number }>(db.from("job_order_advance_jobs").select("advance_id").eq("job_id", jobId))
+    const ids = [...new Set(links.map((l) => Number(l.advance_id)))]
+    if (ids.length > 0) {
+      const open = (await readOptional<{ id: number; es_number: string }>(db.from("job_order_advances").select("id, es_number").in("id", ids).eq("state", "open")))
+        .sort((a, b) => Number(a.id) - Number(b.id))
+        .map((a) => String(a.es_number))
+      if (open.length > 0) {
+        const list = open.join("، ")
+        return fail(409, `The job cannot be closed while an advance is open: ${open.join(", ")}`, `لا يمكن إغلاق الأمر وعليه إذن صرف مفتوح: ${list}`)
+      }
+    }
+    const toCheck = await readOptional<{ id: number }>(db.from("job_order_purchases").select("id").eq("job_id", jobId).eq("state", "to_check"))
+    if (toCheck.length > 0) return fail(409, "Check the job's purchases first.", "راجع مشتريات الأمر أولاً")
+  } catch (e) {
+    return dbFail(e)
+  }
+  return null
+}
+
+/**
  * Close or cancel a job (owner, 2026-11-30): the maintenance manager, CEO or admin, with a reason. Any job that is not
  * already closed or cancelled may be closed or cancelled. Records who, when and why, and logs the event.
  */
@@ -497,6 +523,9 @@ export async function closeJob(
   if (jErr) return dbFail(jErr)
   if (!job) return fail(404, "Job not found.", "أمر الشغل غير موجود.")
   if (job.status === "closed" || job.status === "cancelled") return fail(409, "This job is already closed.", "هذا الأمر مغلق بالفعل.")
+  // Cash and purchases first: nothing is released while an advance or a purchase on the job is still open.
+  const money = await openMoneyOnJob(db, jobId)
+  if (money) return money
   const at = new Date().toISOString()
   // Stock reserved for the job is freed first; if the close then fails it is put back (job orders A2a, R7).
   const released = await releaseJobReservations(db, actor, jobId)

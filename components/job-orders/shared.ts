@@ -78,6 +78,7 @@ export const EVENT_KEY: Record<string, string> = {
   purchase_confirmed: "jobs.event.purchase_confirmed",
   purchase_corrected: "jobs.event.purchase_corrected",
   purchase_receipt: "jobs.event.purchase_receipt",
+  purchase_line_in_stock: "jobs.event.purchase_line_in_stock",
   stock_take_said: "jobs.event.stock_take_said",
   stock_take_confirmed: "jobs.event.stock_take_confirmed",
   stock_return_confirmed: "jobs.event.stock_return_confirmed",

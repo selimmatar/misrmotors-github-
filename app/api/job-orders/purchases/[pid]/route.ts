@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { parsePositiveId } from "@/lib/parse-id"
-import { confirmPurchase, correctPurchase } from "@/lib/job-orders/purchases"
+import { confirmPurchase, correctPurchase, putLineInStock } from "@/lib/job-orders/purchases"
 import { badRequest, failResponse, gate, jobActor, readBody } from "@/lib/job-orders/route-helpers"
 
 // One purchase record (A2b). PATCH { action: "confirm" } — the manager confirms a «to check» record.
@@ -29,7 +29,19 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ pi
       note: typeof body.note === "string" ? body.note : undefined,
       lines: body.lines,
     })
-  else return badRequest("Unknown action.", "إجراء غير معروف.")
+  else if (body.action === "put_in_stock") {
+    // a part of this purchase goes back on the shelf after the job was cancelled; the manager picks the product
+    const lineId = parsePositiveId(String(body.lineId ?? ""))
+    const productId = parsePositiveId(String(body.productId ?? ""))
+    if (lineId === null) return badRequest("Choose the line.", "اختر البند.")
+    if (productId === null) return badRequest("Choose the product the part goes back to.", "اختر الصنف الذي ترجع إليه القطعة.")
+    const { data: owned, error } = await db.from("job_order_purchase_lines").select("id").eq("id", lineId).eq("purchase_id", id)
+    if (error) return failResponse({ ok: false, status: 500, error: "Could not save. Try again.", errorAr: "تعذر الحفظ. حاول مرة أخرى." })
+    if (!owned || owned.length === 0) return failResponse({ ok: false, status: 404, error: "Purchase line not found.", errorAr: "بند المشتريات غير موجود." })
+    const done = await putLineInStock(db, actor, lineId, productId)
+    if (!done.ok) return failResponse(done)
+    return NextResponse.json({ line: done.line })
+  } else return badRequest("Unknown action.", "إجراء غير معروف.")
   if (!r.ok) return failResponse(r)
   return NextResponse.json({ purchase: r.purchase })
 }
