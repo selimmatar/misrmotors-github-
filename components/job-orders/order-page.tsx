@@ -24,6 +24,7 @@ import { EVENT_KEY, JOB_STATUS_KEY, RESULT_KEY, ZONE_KEY, api, clock, errorText 
 import { JobStatusChip } from "@/components/job-orders/status-chip"
 import { WorkerPicker, type Person } from "@/components/job-orders/worker-picker"
 import { PartsQuotePanel } from "@/components/job-orders/parts-quote-panel"
+import { JobCostPanel } from "@/components/job-orders/job-cost-panel"
 import { PurchasesPanel } from "@/components/job-orders/purchases-panel"
 import { StockMovesPanel } from "@/components/job-orders/stock-moves-panel"
 
@@ -254,6 +255,8 @@ export function OrderPage({ jobId, onBack }: { jobId: number; onBack: () => void
       <StockMovesPanel jobId={jobId} onChanged={load} />
 
       <PurchasesPanel jobId={jobId} jobStatus={page.job.status} onChanged={load} />
+
+      <JobCostPanel jobId={jobId} refreshKey={page} />
 
       <Card>
         <CardHeader>
