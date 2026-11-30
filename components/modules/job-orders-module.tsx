@@ -21,7 +21,7 @@ const ALL = "all"
 
 // Job orders (maintenance): the jobs, the slips waiting for the manager's check, and what needs follow-up.
 // The "print booklets" button comes with the booklet task (Task 8).
-export function JobOrdersModule({ roles, initialTab = "jobs" }: { roles: readonly string[]; initialTab?: JobTab }) {
+export function JobOrdersModule({ roles, initialTab = "jobs", todayOnly = false }: { roles: readonly string[]; initialTab?: JobTab; todayOnly?: boolean }) {
   const { t } = useI18n()
   const [tab, setTab] = useState<JobTab>(initialTab)
   const [openJob, setOpenJob] = useState<number | null>(null)
@@ -64,7 +64,7 @@ export function JobOrdersModule({ roles, initialTab = "jobs" }: { roles: readonl
         </TabsList>
         <TabsContent value="jobs" className="flex flex-col gap-4">
           {creating && <NewJobForm onCancel={() => setCreating(false)} onCreated={(id) => { setCreating(false); setOpenJob(id) }} />}
-          <JobsList onOpen={setOpenJob} />
+          <JobsList onOpen={setOpenJob} todayOnly={todayOnly} />
         </TabsContent>
         <TabsContent value="slips">
           <SlipCheck onChanged={refreshCount} />
@@ -77,7 +77,7 @@ export function JobOrdersModule({ roles, initialTab = "jobs" }: { roles: readonl
   )
 }
 
-function JobsList({ onOpen }: { onOpen: (id: number) => void }) {
+function JobsList({ onOpen, todayOnly }: { onOpen: (id: number) => void; todayOnly: boolean }) {
   const { t, language } = useI18n()
   const [status, setStatus] = useState(ALL)
   const [q, setQ] = useState("")
@@ -91,6 +91,7 @@ function JobsList({ onOpen }: { onOpen: (id: number) => void }) {
       const params = new URLSearchParams()
       if (status !== ALL) params.set("status", status)
       if (q.trim()) params.set("q", q.trim())
+      if (todayOnly) params.set("today", "1")
       const r = await api(`/api/job-orders?${params}`)
       if (!on) return
       if (!r.ok) return setFailed(true)
@@ -107,7 +108,7 @@ function JobsList({ onOpen }: { onOpen: (id: number) => void }) {
       on = false
       clearTimeout(timer)
     }
-  }, [status, q])
+  }, [status, q, todayOnly])
 
   return (
     <div className="flex flex-col gap-3">
@@ -127,6 +128,7 @@ function JobsList({ onOpen }: { onOpen: (id: number) => void }) {
           </SelectContent>
         </Select>
       </div>
+      {todayOnly && <p className="text-xs text-muted-foreground">{t("jobs.today-filter")}</p>}
       {failed && <p className="text-sm text-muted-foreground">{t("jobs.load-failed")}</p>}
       {!jobs && !failed && <Loader2 className="h-5 w-5 animate-spin" aria-label={t("jobs.loading")} />}
       {jobs && jobs.length === 0 && <p className="text-sm text-muted-foreground">{t("jobs.no-jobs")}</p>}

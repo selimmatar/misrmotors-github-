@@ -197,8 +197,29 @@ export async function needsAttention(
   const { data: open } = await db.from("job_orders").select("*").eq("status", "open").order("created_at", { ascending: true })
   const unassigned = ((open || []) as JobOrder[]).filter((j) => Date.parse(j.created_at) < cutoff)
   const { data: slips } = await db.from("job_order_slip_drafts").select("id").eq("status", "to_check")
-  const { data: declined } = await db.from("job_order_assignments").select("*").eq("answer", "declined").order("created_at", { ascending: false })
-  return { unassigned, slipsToCheck: (slips || []).length, declined: (declined || []) as Assignment[] }
+  const { data: declinedAll } = await db.from("job_order_assignments").select("*").eq("answer", "declined").order("created_at", { ascending: false })
+  const declinedList = (declinedAll || []) as Assignment[]
+  // A decline stops counting once the job was given to someone else later (a later pending or accepted assignment on
+  // the same job) or the job is closed or cancelled (owner, 2026-11-30).
+  let declined = declinedList
+  const jobIds = [...new Set(declinedList.map((d) => d.job_id).filter((x) => x != null))]
+  if (jobIds.length > 0) {
+    const { data: jobs } = await db.from("job_orders").select("id, status").in("id", jobIds)
+    const { data: all } = await db.from("job_order_assignments").select("*").in("job_id", jobIds)
+    const status = new Map<number, string>(((jobs || []) as { id: number; status: string }[]).map((j) => [Number(j.id), j.status]))
+    const others = ((all || []) as Assignment[]).filter((a) => a.answer !== "declined")
+    const later = (a: Assignment, d: Assignment) => {
+      const ta = Date.parse(a.created_at ?? ""), td = Date.parse(d.created_at ?? "")
+      if (Number.isFinite(ta) && Number.isFinite(td) && ta !== td) return ta > td
+      return Number(a.id) > Number(d.id)
+    }
+    declined = declinedList.filter((d) => {
+      const st = status.get(Number(d.job_id))
+      if (st === "closed" || st === "cancelled") return false
+      return !others.some((a) => Number(a.job_id) === Number(d.job_id) && later(a, d))
+    })
+  }
+  return { unassigned, slipsToCheck: (slips || []).length, declined }
 }
 
 /** The worker's slip photo is stored as a draft to check; the reading happens in the background (readSlipDraft). */

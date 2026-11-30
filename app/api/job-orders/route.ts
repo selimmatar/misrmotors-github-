@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
+import { todayOpenJobIds } from "@/lib/job-orders/summary"
 import { openJob } from "@/lib/job-orders/actions"
 import { failResponse, gate, jobActor, readBody, serverError } from "@/lib/job-orders/route-helpers"
 import { JOB_STATUSES } from "@/lib/job-orders/types"
@@ -19,6 +20,15 @@ export async function GET(request: Request) {
   if (status) {
     if (!(JOB_STATUSES as readonly string[]).includes(status)) return NextResponse.json({ error: "Unknown status.", errorAr: "حالة غير معروفة." }, { status: 400 })
     query = query.eq("status", status)
+  }
+  if (url.searchParams.get("today") === "1") {
+    try {
+      const ids = await todayOpenJobIds(db, new Date())
+      if (ids.length === 0) return NextResponse.json({ jobs: [] })
+      query = query.in("id", ids)
+    } catch {
+      return serverError()
+    }
   }
   if (q) query = query.or(`job_number.ilike.%${q}%,machine.ilike.%${q}%,problem.ilike.%${q}%`)
   const { data, error } = await query.order("created_at", { ascending: false }).limit(500)

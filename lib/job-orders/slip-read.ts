@@ -76,8 +76,27 @@ export function normalizeSlipRead(raw: unknown, defaultYear: number = new Date()
     parts,
     result: RESULTS.includes(r.result as VisitResult) ? (r.result as VisitResult) : null,
     customer_signed_name: text(r.customerSignedName, 200),
-    unsure: (Array.isArray(r.unsure) ? r.unsure : []).map((u) => text(u, 40)).filter(Boolean).slice(0, 20),
+    unsure: unsureFields((Array.isArray(r.unsure) ? r.unsure : []).map((u) => text(u, 40))).slice(0, 20),
   }
+}
+
+// The reader names fields the way the request asks (camelCase); the stored reading and the check form use snake_case.
+const UNSURE_NAMES: Record<string, string> = {
+  slipNumber: "slip_number",
+  jobNumber: "job_number",
+  date: "visit_date",
+  visitDate: "visit_date",
+  arrived: "arrived_at",
+  finished: "finished_at",
+  workDone: "work_done",
+  customerSignedName: "customer_signed_name",
+  customerName: "customer_name",
+  workers: "worker_names",
+}
+
+/** The reader's "unsure" names as the stored field names (names already in stored form pass through). */
+export function unsureFields(list: unknown): string[] {
+  return (Array.isArray(list) ? list : []).map((u) => String(u ?? "").trim()).filter(Boolean).map((u) => UNSURE_NAMES[u] ?? u)
 }
 
 export function slipReadRequest(image: string, mediaType: string): PhotoRequest {

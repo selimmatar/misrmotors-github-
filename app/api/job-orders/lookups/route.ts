@@ -19,9 +19,13 @@ export async function GET(request: Request) {
     const q = (url.searchParams.get("q") ?? "").replace(/[%_*,()"\\]/g, " ").trim()
     const ids = (url.searchParams.get("ids") ?? "").split(",").map((x) => parsePositiveId(x.trim())).filter((x): x is number => x !== null).slice(0, 200)
     let query = db.from("customers").select("customer_id, customer_name")
+    // the search is capped; a lookup by ids returns every id asked for
     if (ids.length > 0) query = query.in("customer_id", ids)
-    else if (q) query = query.ilike("customer_name", `%${q}%`)
-    const { data, error } = await query.order("customer_name", { ascending: true }).limit(20)
+    else {
+      if (q) query = query.ilike("customer_name", `%${q}%`)
+      query = query.limit(20)
+    }
+    const { data, error } = await query.order("customer_name", { ascending: true })
     if (error) return serverError()
     return NextResponse.json({ customers: (data || []).map((c: any) => ({ id: Number(c.customer_id), name: String(c.customer_name ?? "") })) })
   }

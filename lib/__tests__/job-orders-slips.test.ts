@@ -226,3 +226,16 @@ test("a late reading does not overwrite a checked slip", async () => {
   }
   assert.deepEqual(db.tables.job_order_slip_drafts[0].read_data, { slip_number: "KEEP" })
 })
+
+test("unsure: the reader's camelCase names come out as the stored field names, and the check form flags them", async () => {
+  const { unsureFields } = await import("../job-orders/slip-read")
+  const read = normalizeSlipRead({ slipNumber: "MH-1", arrived: "09:10", unsure: ["arrived", "workDone", "workers", "date", "found"] } as any)
+  assert.deepEqual(read.unsure, ["arrived_at", "work_done", "worker_names", "visit_date", "found"])
+  assert.deepEqual(unsureFields(["arrived"]), ["arrived_at"])
+  assert.deepEqual(unsureFields(["arrived_at"]), ["arrived_at"], "stored names pass through")
+  const fs = await import("node:fs")
+  const path = await import("node:path")
+  const src = fs.readFileSync(path.join(process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", ".."), "components/job-orders/slip-check.tsx"), "utf8")
+  assert.match(src, /new Set\(unsureFields\(read\.unsure\)\)/)
+  assert.match(src, /hot\("arrived_at"\)/)
+})

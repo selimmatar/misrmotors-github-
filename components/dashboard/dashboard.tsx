@@ -134,8 +134,10 @@ export function Dashboard({ user: account, onLogout }: DashboardProps) {
   const jobsLive = useJobOrdersLive(roles)
   const mayJobs = roles.includes("ceo") || roles.includes("admin") || jobsLive
   const [jobTab, setJobTab] = useState<JobTab>("jobs")
-  const openJobTab = (tab: JobTab) => {
+  const [jobToday, setJobToday] = useState(false)
+  const openJobTab = (tab: JobTab, today = false) => {
     setJobTab(tab)
+    setJobToday(today)
     setActiveModule("job-orders")
   }
 
@@ -162,7 +164,7 @@ export function Dashboard({ user: account, onLogout }: DashboardProps) {
 
   const renderModule = () => {
     if (mayJobs && activeModule === "maintenance-dashboard") return <MaintenanceDashboardModule onOpenTab={openJobTab} />
-    if (mayJobs && activeModule === "job-orders") return <JobOrdersModule key={jobTab} roles={roles} initialTab={jobTab} />
+    if (mayJobs && activeModule === "job-orders") return <JobOrdersModule key={`${jobTab}-${jobToday}`} roles={roles} initialTab={jobTab} todayOnly={jobToday} />
     if (user.role === "admin") {
       if (activeModule === "system-health") {
         return <SystemHealthModule />

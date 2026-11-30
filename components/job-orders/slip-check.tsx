@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast"
 import { useI18n } from "@/lib/i18n-context"
 import { ZONES, type SlipRead } from "@/lib/job-orders/types"
+import { unsureFields } from "@/lib/job-orders/slip-read"
 import { RESULT_KEY, ZONE_KEY, api, clock, errorText } from "@/components/job-orders/shared"
 import { WorkerPicker, type Person } from "@/components/job-orders/worker-picker"
 import { cn } from "@/lib/utils"
@@ -78,7 +79,8 @@ function SlipCard({ slip, jobs, people, onDone }: { slip: Slip; jobs: JobRow[]; 
   const { t, language } = useI18n()
   const { toast } = useToast()
   const read = slip.read ?? {}
-  const unsure = new Set(read.unsure ?? [])
+  // older stored readings may still carry the reader's camelCase names
+  const unsure = new Set(unsureFields(read.unsure))
   const hot = (field: string) => (unsure.has(field) ? UNSURE : "")
 
   const [jobId, setJobId] = useState(slip.suggestedJob ? String(slip.suggestedJob.id) : NONE)

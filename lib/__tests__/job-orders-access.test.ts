@@ -131,13 +131,51 @@ test("lookups: customers by search, sites of a customer, employees with names on
   assert.equal((await GET(reqWith("maintenance", "http://t/api/job-orders/lookups?kind=nope"))).status, 400)
 })
 
-test("summary: today's open jobs, slips to check, late jobs", async () => {
-  useDb(dbWith("true"))
-  const { GET } = await import("../../app/api/job-orders/summary/route")
-  const body = await (await GET(reqWith("maintenance"))).json()
-  assert.equal(typeof body.todayOpen, "number")
-  assert.equal(body.slipsToCheck, 1)
-  assert.equal(typeof body.late, "number")
+test("summary: exact counts for a seeded day (Cairo date 2026-11-30)", async () => {
+  const { jobSummary } = await import("../job-orders/summary")
+  const db = new FakeDb({
+    job_orders: [
+      { id: 1, created_at: "2026-11-29T08:00:00Z", status: "assigned" }, // booked today: counts
+      { id: 2, created_at: "2026-11-29T08:00:00Z", status: "fixed" }, // booked today but finished: no
+      { id: 3, created_at: "2026-11-30T08:00:00Z", status: "open" }, // nobody assigned for 2 hours: late
+      { id: 4, created_at: "2026-11-29T08:00:00Z", status: "assigned" }, // its only worker declined: late
+    ],
+    job_order_assignments: [
+      { id: 1, created_at: "2026-11-29T09:00:00Z", job_id: 1, employee_id: 1, visit_date: "2026-11-30", answer: "accepted" },
+      { id: 2, created_at: "2026-11-29T09:00:00Z", job_id: 2, employee_id: 1, visit_date: "2026-11-30", answer: "accepted" },
+      { id: 3, created_at: "2026-11-29T09:00:00Z", job_id: 4, employee_id: 2, visit_date: "2026-12-01", answer: "declined" },
+    ],
+    job_order_slip_drafts: [
+      { id: 1, status: "to_check" },
+      { id: 2, status: "confirmed" },
+    ],
+  }) as any
+  assert.deepEqual(await jobSummary(db, new Date("2026-11-30T10:00:00Z")), { todayOpen: 1, slipsToCheck: 1, late: 2 })
+})
+
+test("list ?today=1 returns only the unfinished jobs booked for today", async () => {
+  const { todayOpenJobIds } = await import("../job-orders/summary")
+  const db = dbWith("true")
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(new Date())
+  db.tables.job_order_assignments[0].visit_date = today
+  db.tables.job_order_assignments[1].visit_date = today
+  assert.deepEqual(await todayOpenJobIds(db, new Date()), [1])
+  useDb(db)
+  const list = await import("../../app/api/job-orders/route")
+  const res = await list.GET(reqWith("maintenance", "http://t/api/job-orders?today=1"))
+  assert.deepEqual((await res.json()).jobs.map((j: any) => j.id), [1])
+  assert.match(read("components/modules/maintenance-dashboard-module.tsx"), /onOpenTab\("jobs", true\)/)
+})
+
+test("lookups: an ids lookup returns every id asked for; only the search is capped", async () => {
+  const customers = Array.from({ length: 25 }, (_, i) => ({ customer_id: i + 1, customer_name: `C${String(i + 1).padStart(2, "0")}` }))
+  useDb(new FakeDb({ company_settings: [{ setting_key: "job_orders_live", setting_value: "true" }], customers }) as any)
+  const { GET } = await import("../../app/api/job-orders/lookups/route")
+  const ids = customers.map((c) => c.customer_id).join(",")
+  const byIds = await (await GET(reqWith("maintenance", `http://t/api/job-orders/lookups?kind=customers&ids=${ids}`))).json()
+  assert.equal(byIds.customers.length, 25)
+  const search = await (await GET(reqWith("maintenance", "http://t/api/job-orders/lookups?kind=customers&q=C"))).json()
+  assert.equal(search.customers.length, 20)
 })
 
 test("the permission rule lets maintenance reach the job-orders helper routes", () => {

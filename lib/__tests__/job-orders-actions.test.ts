@@ -130,3 +130,29 @@ test("open job: a failed number read answers 500 and leaves no orphan site", asy
   assert.equal(db.tables.customer_sites.length, 0)
   assert.equal((db.tables.job_order_events || []).length, 0)
 })
+
+test("needs attention: a decline stops counting when the job was reassigned or closed; otherwise it stays", async () => {
+  const db = make({
+    job_orders: [
+      { id: 1, status: "assigned", created_at: ago(5 * 3600_000) }, // reassigned later (accepted)
+      { id: 2, status: "assigned", created_at: ago(5 * 3600_000) }, // reassigned later (pending)
+      { id: 3, status: "closed", created_at: ago(5 * 3600_000) },
+      { id: 4, status: "cancelled", created_at: ago(5 * 3600_000) },
+      { id: 5, status: "assigned", created_at: ago(5 * 3600_000) }, // still counted
+      { id: 6, status: "assigned", created_at: ago(5 * 3600_000) }, // an accepted assignment came BEFORE the decline: still counted
+    ],
+    job_order_assignments: [
+      { id: 1, job_id: 1, employee_id: 1, answer: "declined", created_at: ago(4 * 3600_000) },
+      { id: 2, job_id: 1, employee_id: 2, answer: "accepted", created_at: ago(3 * 3600_000) },
+      { id: 3, job_id: 2, employee_id: 1, answer: "declined", created_at: ago(4 * 3600_000) },
+      { id: 4, job_id: 2, employee_id: 2, answer: "pending", created_at: ago(3 * 3600_000) },
+      { id: 5, job_id: 3, employee_id: 1, answer: "declined", created_at: ago(4 * 3600_000) },
+      { id: 6, job_id: 4, employee_id: 1, answer: "declined", created_at: ago(4 * 3600_000) },
+      { id: 7, job_id: 5, employee_id: 1, answer: "declined", created_at: ago(4 * 3600_000) },
+      { id: 8, job_id: 6, employee_id: 2, answer: "accepted", created_at: ago(5 * 3600_000) },
+      { id: 9, job_id: 6, employee_id: 1, answer: "declined", created_at: ago(4 * 3600_000) },
+    ],
+  })
+  const r = await needsAttention(db, NOW)
+  assert.deepEqual(r.declined.map((a) => a.id).sort(), [7, 9])
+})
