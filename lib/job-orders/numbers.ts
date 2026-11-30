@@ -18,9 +18,17 @@ export function esNumber(serial: number): string {
   return `ES-${String(serial).padStart(4, "0")}`
 }
 
-/** Highest existing ES serial + 1. Numbers of any other shape are ignored. */
+/**
+ * Highest ES serial among the newest advances + 1. Numbers of any other shape are ignored. Only the newest rows are
+ * read: a read is capped at 1000 rows, so reading the whole series would go stale after the 1000th advance.
+ */
 export async function nextEsNumber(db: any): Promise<string> {
-  const { data, error } = await db.from("job_order_advances").select("es_number").like("es_number", "ES-%")
+  const { data, error } = await db
+    .from("job_order_advances")
+    .select("es_number")
+    .like("es_number", "ES-%")
+    .order("id", { ascending: false })
+    .limit(50)
   if (error) throw new Error(error.message || "Could not read advance numbers.")
   let max = 0
   for (const r of (data || []) as { es_number: string | null }[]) {

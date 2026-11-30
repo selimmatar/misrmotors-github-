@@ -60,6 +60,23 @@ test("ES numbers: four digits, one running series, no year", async () => {
   assert.equal(await nextEsNumber(new FakeDb({ job_order_advances: [] }) as any), "ES-0001")
 })
 
+test("nextEsNumber still finds the top after 1000 advances (a read is capped at 1000 rows, like Supabase)", async () => {
+  const rows = Array.from({ length: 1200 }, (_, i) => ({ id: i + 1, es_number: esNumber(i + 1) }))
+  const db = new FakeDb({ job_order_advances: rows }) as any
+  // PostgREST max-rows: whatever the query asks, at most 1000 rows come back (in the order the query gives)
+  const from = db.from.bind(db)
+  db.from = (table: string) => {
+    const q = from(table)
+    const run = q.run.bind(q)
+    q.run = async () => {
+      const r = await run()
+      return Array.isArray(r?.data) ? { ...r, data: r.data.slice(0, 1000) } : r
+    }
+    return q
+  }
+  assert.equal(await nextEsNumber(db), "ES-1201")
+})
+
 test("makeAdvance: worker 3 on jobs 5 and 6 → ES-0001, two link rows, two events", async () => {
   const db = make()
   const r: any = await makeAdvance(db, actor, good)
