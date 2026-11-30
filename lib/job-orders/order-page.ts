@@ -24,7 +24,11 @@ export function buildTimeline(job: JobOrder, eventsOldestFirst: JobEvent[]): { s
   }
   for (const e of eventsOldestFirst) {
     if (e.action === "assigned" && current === "open") push("assigned", e.created_at)
-    else if (e.action === "visit_confirmed") push(statusAfterVisit(current, (e.details as any)?.result as VisitResult), e.created_at)
+    else if (e.action === "visit_confirmed") {
+      // newer events carry the status the job was given (the latest visit by date decides, not this slip)
+      const given = (e.details as any)?.status as JobStatus | undefined
+      push(given ?? statusAfterVisit(current, (e.details as any)?.result as VisitResult), e.created_at)
+    } else if (e.action === "closed" || e.action === "cancelled") push(e.action, e.created_at)
   }
   // A status set some other way (closed, cancelled) still ends the line on the job's real status.
   if (job.status !== current) out.push({ status: job.status, at: job.updated_at || job.created_at })

@@ -268,3 +268,61 @@ test("final fix 5: a slip number typed with Arabic digits is saved and checked i
   // the length check still answers 400 (no silent cut)
   assert.equal(((await confirmVisit(make(), actor, 1, input({ slipNumber: "٠".repeat(51) }))) as any).status, 400)
 })
+
+// ---- Owner decisions (2026-11-30): the job status follows the latest visit by visit date ----
+
+const slipDraft = (id: number) => ({ id, link_id: 1, photo_path: `${id}.jpg`, status: "to_check", read_data: null })
+
+test("owner B: Tuesday fixed then Monday needs parts stays fixed; the reverse order also ends fixed", async () => {
+  const tue = input({ slipNumber: "MH-0201", visitDate: "2026-12-01", result: "fixed", parts: [] })
+  const mon = input({ slipNumber: "MH-0200", visitDate: "2026-11-30", result: "needs_parts" })
+  for (const order of [[tue, mon], [mon, tue]]) {
+    const db = make({ job_order_slip_drafts: [slipDraft(1), slipDraft(2)] })
+    assert.equal(((await confirmVisit(db, actor, 1, order[0])) as any).ok, true)
+    assert.equal(((await confirmVisit(db, actor, 2, order[1])) as any).ok, true)
+    assert.equal(db.tables.job_orders[0].status, "fixed", order.map((o) => o.visitDate).join(" then "))
+    // the order page's timeline ends on the same status
+    const { orderPage } = await import("../job-orders/order-page")
+    const page: any = await orderPage(db, 1)
+    assert.equal(page.timeline.at(-1).status, "fixed")
+  }
+})
+
+test("owner B: same visit date: the later arrival decides, then the visit id", async () => {
+  const db = make({ job_order_slip_drafts: [slipDraft(1), slipDraft(2), slipDraft(3)] })
+  const day = { visitDate: "2026-12-01", parts: [] }
+  assert.equal(((await confirmVisit(db, actor, 1, input({ ...day, slipNumber: "MH-1", arrived: "14:00", result: "fixed" }))) as any).ok, true)
+  assert.equal(((await confirmVisit(db, actor, 2, input({ ...day, slipNumber: "MH-2", arrived: "09:00", result: "needs_parts" }))) as any).ok, true)
+  assert.equal(db.tables.job_orders[0].status, "fixed", "09:00 is before 14:00")
+  assert.equal(((await confirmVisit(db, actor, 3, input({ ...day, slipNumber: "MH-3", arrived: "14:00", result: "another_visit" }))) as any).ok, true)
+  assert.equal(db.tables.job_orders[0].status, "visited", "same date and time: the newer visit id wins")
+})
+
+test("owner B: a confirmed slip never reopens a closed or cancelled job", async () => {
+  for (const status of ["closed", "cancelled"]) {
+    const db = make({ job_order_slip_drafts: [slipDraft(1)] })
+    db.tables.job_orders[0].status = status
+    const r: any = await confirmVisit(db, actor, 1, input({ visitDate: "2026-12-05", result: "needs_parts" }))
+    assert.equal(r.ok, false)
+    assert.equal(r.status, 409)
+    assert.equal(db.tables.job_orders[0].status, status)
+    assert.equal((db.tables.job_order_visits || []).length, 0)
+    assert.equal(db.tables.job_order_slip_drafts[0].status, "to_check")
+  }
+  // closed between the check and the status write: the claim is undone, the job stays closed
+  const { closeJob } = await import("../job-orders/actions")
+  const db = make({ job_order_slip_drafts: [slipDraft(1)] })
+  const realFrom = db.from.bind(db)
+  let closedMidway = false
+  db.from = (t: string) => {
+    if (t === "job_order_parts" && !closedMidway) {
+      closedMidway = true
+      return { insert: async (rows: any) => { await closeJob(db, actor, 1, { to: "closed", reason: "x" }); return realFrom(t).insert(rows) } }
+    }
+    return realFrom(t)
+  }
+  const r: any = await confirmVisit(db, actor, 1, input())
+  assert.equal(r.status, 409)
+  assert.equal(db.tables.job_orders[0].status, "closed")
+  assert.equal(db.tables.job_order_visits.length, 0)
+})

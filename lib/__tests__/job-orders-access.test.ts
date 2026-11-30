@@ -70,6 +70,7 @@ test("every job-orders route handler uses the gate (404 while off for maintenanc
   const lookups = await import("../../app/api/job-orders/lookups/route")
   const summary = await import("../../app/api/job-orders/summary/route")
   const live = await import("../../app/api/job-orders/live/route")
+  const close = await import("../../app/api/job-orders/[id]/close/route")
   const calls: [string, (r: Request) => Promise<Response>][] = [
     ["list GET", (r) => list.GET(r)],
     ["list POST", (r) => list.POST(r)],
@@ -85,6 +86,7 @@ test("every job-orders route handler uses the gate (404 while off for maintenanc
     ["lookups GET", (r) => lookups.GET(r)],
     ["summary GET", (r) => summary.GET(r)],
     ["live GET", (r) => live.GET(r)],
+    ["close POST", (r) => close.POST(r, ctx("1"))],
   ]
   // the photo handler reads Blob storage, which the harness does not have: getting past the gate is what counts
   const status = async (fn: (r: Request) => Promise<Response>, roles: string) => {

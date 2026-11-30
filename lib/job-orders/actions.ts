@@ -2,7 +2,7 @@
 // Every action answers { ok: true, ... } or { ok: false, error, errorAr, status } (the shape readApiError reads).
 import { insertWithNumber } from "../doc-number"
 import { nextJobNumber } from "./numbers"
-import { canAssign, statusAfterVisit } from "./status"
+import { canAssign, latestVisit, statusAfterVisit } from "./status"
 import { MAX_REJECT_REASON } from "../maintenance-photos"
 import { logEvent } from "./events"
 import { latin } from "./slip-read"
@@ -388,7 +388,16 @@ export async function confirmVisit(
     }
   }
 
-  const newStatus = statusAfterVisit(job.status, input.result)
+  // The status follows the latest visit by visit date (then arrival time, then visit id), not the order in which
+  // slips are confirmed (owner, 2026-11-30): a Monday slip confirmed after Tuesday's "fixed" leaves the job fixed.
+  const { data: visits, error: lErr } = await db.from("job_order_visits").select("id, visit_date, arrived_at, result").eq("job_id", jobId)
+  if (lErr) {
+    await undoConfirm(db, draftId, visitId)
+    return dbFail(lErr)
+  }
+  const latest = latestVisit((visits || []) as Pick<Visit, "id" | "visit_date" | "arrived_at" | "result">[]) ?? visit
+  const newStatus = statusAfterVisit(job.status, latest.result)
+  // A closed or cancelled job never moves: the update only matches a job that is still open for visits.
   const { data: moved, error: sErr } = await db
     .from("job_orders")
     .update({ status: newStatus, updated_at: new Date().toISOString() })
@@ -427,7 +436,7 @@ export async function confirmVisit(
     jobId,
     actor,
     action: "visit_confirmed",
-    details: { visit_id: visitId, draft_id: draftId, slip_number: slipNumber, result: input.result, worker_ids: workerIds, read, changed },
+    details: { visit_id: visitId, draft_id: draftId, slip_number: slipNumber, result: input.result, status: newStatus, worker_ids: workerIds, read, changed },
   })
   return { ok: true, visit: visit as Visit }
 }
@@ -448,4 +457,43 @@ export async function rejectSlip(db: any, actor: Actor, draftId: number, reason:
     return exists ? fail(409, "This slip was already checked.", "تمت مراجعة هذه الورقة بالفعل.") : fail(404, "Slip not found.", "الورقة غير موجودة.")
   }
   return { ok: true, draft: data[0] as SlipDraft }
+}
+
+
+const MAX_CLOSE_REASON = 500
+
+/**
+ * Close or cancel a job (owner, 2026-11-30): the maintenance manager, CEO or admin, with a reason. Any job that is not
+ * already closed or cancelled may be closed or cancelled. Records who, when and why, and logs the event.
+ */
+export async function closeJob(
+  db: any,
+  actor: Actor,
+  jobId: number,
+  input: { to: "closed" | "cancelled"; reason: string },
+): Promise<{ ok: true; job: JobOrder } | Fail> {
+  const to = input?.to
+  if (to !== "closed" && to !== "cancelled") return fail(400, "Choose close or cancel.", "اختر الإغلاق أو الإلغاء.")
+  const reason = String(input?.reason ?? "").trim().slice(0, MAX_CLOSE_REASON)
+  if (!reason) {
+    return to === "closed"
+      ? fail(400, "Say why the job is closed.", "اذكر سبب إغلاق أمر الشغل.")
+      : fail(400, "Say why the job is cancelled.", "اذكر سبب إلغاء أمر الشغل.")
+  }
+  const { data: job, error: jErr } = await db.from("job_orders").select("id, status").eq("id", jobId).maybeSingle()
+  if (jErr) return dbFail(jErr)
+  if (!job) return fail(404, "Job not found.", "أمر الشغل غير موجود.")
+  if (job.status === "closed" || job.status === "cancelled") return fail(409, "This job is already closed.", "هذا الأمر مغلق بالفعل.")
+  const at = new Date().toISOString()
+  // Guarded on the status just read, so a job closed or changed meanwhile is not overwritten.
+  const { data: saved, error } = await db
+    .from("job_orders")
+    .update({ status: to, closed_by: actor.id, closed_at: at, close_reason: reason, updated_at: at })
+    .eq("id", jobId)
+    .eq("status", job.status)
+    .select("*")
+  if (error) return dbFail(error)
+  if (!saved || saved.length === 0) return fail(409, "This job changed meanwhile. Open it again.", "تغيّر هذا الأمر في هذه الأثناء. افتحه مرة أخرى.")
+  await logEvent(db, { jobId, actor, action: to, details: { from: job.status, reason } })
+  return { ok: true, job: saved[0] as JobOrder }
 }

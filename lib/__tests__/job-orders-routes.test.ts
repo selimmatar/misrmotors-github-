@@ -197,3 +197,32 @@ test("PATCH ids: only numbers or numeric strings; sales order must exist", async
   const cleared = await patch({ salesOrderId: null })
   assert.equal(cleared.body.job.sales_order_id, null)
 })
+
+test("owner A: POST /api/job-orders/[id]/close closes or cancels with a reason", async () => {
+  const db = make()
+  useDb(db)
+  const { POST } = await import("../../app/api/job-orders/[id]/close/route")
+  assert.equal((await call(withCtx(POST, "2"), "POST", { to: "cancelled" })).status, 400)
+  assert.equal((await call(withCtx(POST, "2"), "POST", { to: "cancelled", reason: "duplicate" })).status, 200)
+  assert.equal(db.tables.job_orders.find((j: any) => j.id === 2).status, "cancelled")
+  assert.equal((await call(withCtx(POST, "2"), "POST", { to: "closed", reason: "again" })).status, 409)
+  assert.equal((await call(withCtx(POST, "77"), "POST", { to: "closed", reason: "x" })).status, 404)
+  assert.equal((await call(withCtx(POST, "x"), "POST", { to: "closed", reason: "x" })).status, 400)
+  // covered by the /api/job-orders rule: maintenance may, accountant may not
+  const rule = ruleFor("/api/job-orders/1/close")
+  assert.ok(rule)
+  assert.equal(allows(rule!, "POST", ["maintenance"]), true)
+  assert.equal(allows(rule!, "POST", ["accountant"]), false)
+})
+
+test("owner A: the order page has Close job and Cancel job, each with a required reason and a confirm step", () => {
+  const fs = require("node:fs") as typeof import("node:fs")
+  const path = require("node:path") as typeof import("node:path")
+  const REPO = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
+  const src = fs.readFileSync(path.join(REPO, "components/job-orders/order-page.tsx"), "utf8")
+  assert.match(src, /t\("jobs\.close-job"\)/)
+  assert.match(src, /t\("jobs\.cancel-job"\)/)
+  assert.match(src, /\/api\/job-orders\/\$\{jobId\}\/close/)
+  assert.match(src, /AlertDialog/, "confirm step")
+  assert.match(src, /reason\.trim\(\)/, "the confirm button needs a reason")
+})

@@ -27,6 +27,10 @@ export type JobOrder = {
   job_type: string | null
   created_by: number | null
   updated_at: string | null
+  /** Who closed or cancelled the job, when and why (owner, 2026-11-30: a reason is required). */
+  closed_by?: number | null
+  closed_at?: string | null
+  close_reason?: string | null
 }
 
 export type Assignment = {

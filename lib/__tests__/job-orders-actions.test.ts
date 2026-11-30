@@ -200,3 +200,60 @@ test("final fix 6: a database error is logged on the server, the person sees a g
   assert.ok(JSON.stringify(logged).includes("secret_table"), "the raw error is logged on the server")
   assert.deepEqual(Object.keys(r).sort(), ["error", "errorAr", "ok", "status"])
 })
+
+// ---- Owner decisions (2026-11-30): closing and cancelling ----
+
+test("owner A: close or cancel needs a reason, records who/when/why and logs the event", async () => {
+  const { closeJob } = await import("../job-orders/actions")
+  for (const to of ["closed", "cancelled"] as const) {
+    const db = make({ job_orders: [{ id: 1, job_number: "JOB-2026-0001", customer_id: 1, status: "waiting_parts" }] })
+    assert.equal(((await closeJob(db, actor, 1, { to, reason: "   " })) as any).status, 400)
+    assert.equal(db.tables.job_orders[0].status, "waiting_parts")
+    const r: any = await closeJob(db, actor, 1, { to, reason: "  customer sold the machine " })
+    assert.equal(r.ok, true, to)
+    const job = db.tables.job_orders[0]
+    assert.equal(job.status, to)
+    assert.equal(job.closed_by, 1)
+    assert.equal(job.close_reason, "customer sold the machine")
+    assert.ok(!Number.isNaN(Date.parse(job.closed_at)))
+    const ev = db.tables.job_order_events.at(-1)
+    assert.equal(ev.action, to)
+    assert.equal(ev.actor, 1)
+    assert.equal(ev.actor_name, "Sara")
+    assert.deepEqual(ev.details, { from: "waiting_parts", reason: "customer sold the machine" })
+    // already closed or cancelled: refused, nothing changes
+    for (const again of ["closed", "cancelled"] as const) {
+      const twice: any = await closeJob(db, { id: 2, name: "Ali" }, 1, { to: again, reason: "again" })
+      assert.equal(twice.status, 409)
+    }
+    assert.equal(db.tables.job_orders[0].status, to)
+    assert.equal(db.tables.job_orders[0].closed_by, 1)
+  }
+  const db = make()
+  assert.equal(((await closeJob(db, actor, 99, { to: "closed", reason: "x" })) as any).status, 404)
+  assert.equal(((await closeJob(db, actor, 99, { to: "open" as any, reason: "x" })) as any).status, 400)
+})
+
+test("owner A: closed and cancelled jobs leave needs-follow-up and late", async () => {
+  const { closeJob } = await import("../job-orders/actions")
+  const { jobSummary } = await import("../job-orders/summary")
+  for (const to of ["closed", "cancelled"] as const) {
+    const db = make({
+      job_orders: [
+        { id: 1, job_number: "JOB-2026-0001", customer_id: 1, status: "open", created_at: ago(3 * 3_600_000) },
+        { id: 2, job_number: "JOB-2026-0002", customer_id: 1, status: "assigned", created_at: ago(DAY) },
+      ],
+      job_order_assignments: [{ id: 1, created_at: ago(DAY), job_id: 2, employee_id: 1, visit_date: "2026-11-28", answer: "declined", decline_reason: "busy" }],
+    })
+    const before = await needsAttention(db, NOW)
+    assert.deepEqual(before.unassigned.map((j) => j.id), [1])
+    assert.deepEqual(before.declined.map((d) => d.job_id), [2])
+    assert.equal((await jobSummary(db, NOW)).late, 2)
+    assert.equal(((await closeJob(db, actor, 1, { to, reason: "duplicate" })) as any).ok, true)
+    assert.equal(((await closeJob(db, actor, 2, { to, reason: "customer cancelled" })) as any).ok, true)
+    const after = await needsAttention(db, NOW)
+    assert.deepEqual(after.unassigned, [])
+    assert.deepEqual(after.declined, [])
+    assert.equal((await jobSummary(db, NOW)).late, 0)
+  }
+})

@@ -6,6 +6,17 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { useToast } from "@/hooks/use-toast"
 import { useI18n } from "@/lib/i18n-context"
 import type { OrderPage as OrderPageData } from "@/lib/job-orders/order-page"
@@ -25,6 +36,9 @@ export function OrderPage({ jobId, onBack }: { jobId: number; onBack: () => void
   const [picked, setPicked] = useState<number[]>([])
   const [date, setDate] = useState("")
   const [saving, setSaving] = useState(false)
+  // Close / cancel (owner, 2026-11-30): a reason is required and the person confirms first.
+  const [ending, setEnding] = useState<"closed" | "cancelled" | null>(null)
+  const [reason, setReason] = useState("")
   const BackIcon = language === "ar" ? ArrowRight : ArrowLeft
 
   const load = useCallback(async () => {
@@ -51,6 +65,21 @@ export function OrderPage({ jobId, onBack }: { jobId: number; onBack: () => void
     load()
   }
 
+  const openEnd = (to: "closed" | "cancelled") => {
+    setReason("")
+    setEnding(to)
+  }
+  const endJob = async () => {
+    if (!ending || !reason.trim()) return
+    setSaving(true)
+    const r = await api(`/api/job-orders/${jobId}/close`, { method: "POST", body: { to: ending, reason: reason.trim() } })
+    setSaving(false)
+    if (!r.ok) return toast({ title: t("message.error"), description: errorText(r.data, language, t("jobs.save-failed")), variant: "destructive" })
+    toast({ title: ending === "closed" ? t("jobs.closed-done") : t("jobs.cancelled-done") })
+    setEnding(null)
+    load()
+  }
+
   const back = (
     <Button type="button" variant="outline" size="sm" className="self-start" onClick={onBack}>
       <BackIcon className="me-2 h-4 w-4" />
@@ -61,6 +90,7 @@ export function OrderPage({ jobId, onBack }: { jobId: number; onBack: () => void
   if (!page) return <div className="flex flex-col gap-3">{back}<Loader2 className="h-5 w-5 animate-spin" aria-label={t("jobs.loading")} /></div>
 
   const { job, site, customer } = page
+  const ended = job.status === "closed" || job.status === "cancelled"
   return (
     <div className="flex flex-col gap-4">
       {back}
@@ -89,8 +119,50 @@ export function OrderPage({ jobId, onBack }: { jobId: number; onBack: () => void
             <span className="text-muted-foreground">{t("jobs.problem")}: </span>
             {job.problem || "-"}
           </p>
+          {ended && job.close_reason && (
+            <p className="md:col-span-2">
+              <span className="text-muted-foreground">{t("jobs.close-reason-label")}: </span>
+              {job.close_reason}
+            </p>
+          )}
+          {!ended && (
+            <div className="flex flex-wrap gap-2 md:col-span-2">
+              <Button type="button" variant="outline" onClick={() => openEnd("closed")} disabled={saving}>
+                {t("jobs.close-job")}
+              </Button>
+              <Button type="button" variant="outline" className="text-destructive" onClick={() => openEnd("cancelled")} disabled={saving}>
+                {t("jobs.cancel-job")}
+              </Button>
+            </div>
+          )}
         </CardContent>
       </Card>
+
+      <AlertDialog open={ending !== null} onOpenChange={(open) => !open && !saving && setEnding(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{ending === "cancelled" ? t("jobs.cancel-title") : t("jobs.close-title")}</AlertDialogTitle>
+            <AlertDialogDescription>{t("jobs.close-help")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="job-end-reason">{t("jobs.close-reason")}</Label>
+            <Textarea id="job-end-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} required />
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={saving}>{t("jobs.close-back")}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={saving || !reason.trim()}
+              onClick={(e) => {
+                e.preventDefault() // stay open until the server answers
+                endJob()
+              }}
+            >
+              {saving && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
+              {ending === "cancelled" ? t("jobs.cancel-confirm") : t("jobs.close-confirm")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <Card>
         <CardHeader>

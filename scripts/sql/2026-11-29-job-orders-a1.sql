@@ -25,7 +25,10 @@ create table if not exists public.job_orders (
   repeat_of bigint references public.job_orders(id),
   job_type text,
   created_by int references public.users(user_id) on delete set null,
-  updated_at timestamptz
+  updated_at timestamptz,
+  closed_by int references public.users(user_id) on delete set null, -- who closed or cancelled it
+  closed_at timestamptz,
+  close_reason text
 );
 
 create table if not exists public.job_order_assignments (

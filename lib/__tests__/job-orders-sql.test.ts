@@ -51,3 +51,11 @@ test("final fix 4: job_id, status and customer indexes; customer FK restricts de
   const jobs = sql.match(/create table if not exists public\.job_orders \(([\s\S]*?)\n\);/)![1]
   assert.match(jobs, /customer_id bigint not null references public\.customers\(customer_id\) on delete restrict/)
 })
+
+test("owner A: job_orders records who closed or cancelled it, when and why", () => {
+  const sql = read("scripts/sql/2026-11-29-job-orders-a1.sql")
+  const jobs = sql.match(/create table if not exists public\.job_orders \(([\s\S]*?)\n\);/)![1]
+  assert.match(jobs, /closed_by int references public\.users\(user_id\) on delete set null/)
+  assert.match(jobs, /closed_at timestamptz/)
+  assert.match(jobs, /close_reason text/)
+})
