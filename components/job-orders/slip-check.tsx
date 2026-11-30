@@ -12,6 +12,7 @@ import { useToast } from "@/hooks/use-toast"
 import { useI18n } from "@/lib/i18n-context"
 import { ZONES, type SlipRead } from "@/lib/job-orders/types"
 import { unsureFields } from "@/lib/job-orders/unsure"
+import { fixedButPartsNeeded } from "@/lib/job-orders/slip-warnings"
 import { RESULT_KEY, ZONE_KEY, api, clock, errorText } from "@/components/job-orders/shared"
 import { WorkerPicker, type Person } from "@/components/job-orders/worker-picker"
 import { cn } from "@/lib/utils"
@@ -102,6 +103,7 @@ function SlipCard({ slip, jobs, people, onDone }: { slip: Slip; jobs: JobRow[]; 
   const [parts, setParts] = useState<PartRow[]>((read.parts ?? []).map((p) => ({ name: p.name ?? "", quantity: String(p.quantity ?? 1), state: p.state === "installed" ? "installed" : "needed" })))
   const [reason, setReason] = useState("")
   const [busy, setBusy] = useState<"confirm" | "reject" | null>(null)
+  const partsWarning = fixedButPartsNeeded(result, parts)
 
   const fail = (data: any) => toast({ title: t("message.error"), description: errorText(data, language, t("jobs.save-failed")), variant: "destructive" })
 
@@ -267,10 +269,15 @@ function SlipCard({ slip, jobs, people, onDone }: { slip: Slip; jobs: JobRow[]; 
             </Button>
           </div>
 
+          {partsWarning && (
+            <p role="alert" className="rounded-md border border-amber-400 bg-amber-50 p-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+              {t("jobs.fixed-needed-warning")}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button type="button" onClick={confirm} disabled={busy !== null || jobId === NONE}>
               {busy === "confirm" && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
-              {t("jobs.confirm")}
+              {partsWarning ? t("jobs.confirm-anyway") : t("jobs.confirm")}
             </Button>
           </div>
 
