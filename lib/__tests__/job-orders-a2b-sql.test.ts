@@ -1,0 +1,49 @@
+// Job orders A2b, task 1: the additive SQL file (advances, purchases, stock moves). Written, never applied.
+import test from "node:test"
+import assert from "node:assert/strict"
+import fs from "node:fs"
+
+const sql = () => fs.readFileSync(`${process.env.REPO_ROOT}/scripts/sql/2026-11-30-job-orders-a2b.sql`, "utf8")
+const TABLES = ["job_order_advances", "job_order_advance_jobs", "job_order_advance_payments", "job_order_purchases", "job_order_purchase_lines", "job_order_stock_moves"]
+
+test("sql file exists with the not-applied header", () => {
+  assert.ok(fs.existsSync(`${process.env.REPO_ROOT}/scripts/sql/2026-11-30-job-orders-a2b.sql`))
+  assert.ok(sql().startsWith("-- WRITTEN, NOT APPLIED."))
+})
+
+test("creates the six tables, each with row level security", () => {
+  const s = sql()
+  for (const t of TABLES) {
+    assert.ok(s.includes(`create table if not exists public.${t}`), t)
+    assert.ok(s.includes(`alter table public.${t} enable row level security`), `rls ${t}`)
+  }
+})
+
+test("is additive: no drop, no delete, no change to reservations or inventory", () => {
+  const s = sql()
+  assert.ok(!/\bdrop\s/i.test(s), "no drop")
+  assert.ok(!/delete\s+from/i.test(s), "no delete from")
+  assert.ok(!/alter table\s+(?:if exists\s+)?public\.job_order_reservations/i.test(s))
+  assert.ok(!/alter table\s+(?:if exists\s+)?public\.inventory/i.test(s))
+  for (const m of s.matchAll(/alter table\s+(?:if exists\s+)?(?:public\.)?(\w+)/gi)) assert.ok(TABLES.includes(m[1]), `alter only new tables: ${m[1]}`)
+})
+
+test("state and enum check lists match the spec", () => {
+  const s = sql().replace(/\s+/g, " ")
+  const has = (frag: string) => assert.ok(s.includes(frag), frag)
+  has("state text not null default 'open' check (state in ('open', 'settled'))")
+  has("state text not null default 'to_check' check (state in ('to_check', 'confirmed', 'corrected'))")
+  has("state text not null default 'to_check' check (state in ('to_check', 'confirmed', 'refused'))")
+  has("check (reason in ('parts', 'transport', 'other'))")
+  has("check (kind in ('worker_returned', 'company_paid'))")
+  has("check (paid_by in ('advance', 'transfer', 'company'))")
+  has("check (kind in ('part', 'transport'))")
+  has("check (kind in ('take', 'return', 'missing'))")
+  assert.equal([...s.matchAll(/check \(state in \(/g)].length, 3)
+})
+
+test("keys, uniques and indexes", () => {
+  const s = sql().replace(/\s+/g, " ")
+  for (const frag of ["es_number varchar(50) unique not null", "pur_number varchar(50) unique not null", "unique (advance_id, job_id)", "product_id integer,", "check (amount > 0)"]) assert.ok(s.includes(frag), frag)
+  for (const idx of ["job_order_advance_jobs (job_id)", "job_order_advance_jobs (advance_id)", "job_order_advance_payments (advance_id)", "job_order_purchases (job_id)", "job_order_purchases (advance_id)", "job_order_purchases (state)", "job_order_purchase_lines (purchase_id)", "job_order_stock_moves (job_id)", "job_order_stock_moves (state)"]) assert.ok(s.includes(idx), idx)
+})

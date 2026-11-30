@@ -163,3 +163,95 @@ export interface Reservation {
   quantity: number
   state: "reserved" | "taken" | "released"
 }
+
+// ---- Phase A2b: worker advances, purchases, stock moves ----
+export type AdvanceReason = "parts" | "transport" | "other"
+export type AdvanceState = "open" | "settled"
+export type AdvancePaymentKind = "worker_returned" | "company_paid"
+export type PurchasePaidBy = "advance" | "transfer" | "company"
+export type PurchaseState = "to_check" | "confirmed" | "corrected"
+export type PurchaseLineKind = "part" | "transport"
+export type StockMoveKind = "take" | "return" | "missing"
+export type StockMoveState = "to_check" | "confirmed" | "refused"
+
+export interface Advance {
+  id: number
+  created_at: string
+  es_number: string
+  worker_id: number
+  amount: number
+  reason: AdvanceReason
+  note: string | null
+  made_by: number
+  state: AdvanceState
+  settled_by: number | null
+  settled_at: string | null
+}
+
+export interface AdvanceJob {
+  id: number
+  advance_id: number
+  job_id: number
+}
+
+export interface AdvancePayment {
+  id: number
+  created_at: string
+  advance_id: number
+  kind: AdvancePaymentKind
+  amount: number
+  note: string | null
+  made_by: number
+}
+
+export interface Purchase {
+  id: number
+  created_at: string
+  pur_number: string
+  booklet_number: string | null
+  job_id: number
+  worker_id: number
+  advance_id: number | null
+  paid_by: PurchasePaidBy
+  shop: string | null
+  bought_on: string
+  receipt_path: string | null
+  state: PurchaseState
+  confirmed_by: number | null
+  confirmed_at: string | null
+  corrects_id: number | null
+  made_by: number
+  note: string | null
+}
+
+export interface PurchaseLine {
+  id: number
+  purchase_id: number
+  kind: PurchaseLineKind
+  name: string
+  quantity: number
+  unit_price: number
+  part_id: number | null
+  product_id: number | null
+  put_in_stock_at: string | null
+  put_in_stock_by: number | null
+}
+
+// Named JobStockMove so it does not clash with the StockMove type in lib/dp-stock.
+export interface JobStockMove {
+  id: number
+  created_at: string
+  job_id: number
+  reservation_id: number | null
+  product_id: number
+  quantity: number
+  kind: StockMoveKind
+  state: StockMoveState
+  inventory_id: number | null
+  unit_cost: number | null
+  said_by: number
+  confirmed_by: number | null
+  confirmed_at: string | null
+  count_checked_by: number | null
+  count_checked_at: string | null
+}

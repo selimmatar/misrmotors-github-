@@ -58,6 +58,12 @@ const PK: Record<string, string> = {
   job_order_quotes: "id",
   job_order_quote_lines: "id",
   job_order_reservations: "id",
+  job_order_advances: "id",
+  job_order_advance_jobs: "id",
+  job_order_advance_payments: "id",
+  job_order_purchases: "id",
+  job_order_purchase_lines: "id",
+  job_order_stock_moves: "id",
 }
 // Unique constraints; NULLs are distinct (Postgres semantics).
 const UNIQUE: Record<string, string[][]> = {
@@ -85,6 +91,9 @@ const UNIQUE: Record<string, string[][]> = {
   job_orders: [["job_number"]],
   job_order_visits: [["slip_number"], ["draft_id"]],
   job_order_visit_workers: [["visit_id", "employee_id"]],
+  job_order_advances: [["es_number"]],
+  job_order_advance_jobs: [["advance_id", "job_id"]],
+  job_order_purchases: [["pur_number"]],
 }
 // Column defaults applied on insert (as the database does).
 const DEFAULTS: Record<string, Row> = {
