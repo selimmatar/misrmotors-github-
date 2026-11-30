@@ -263,14 +263,33 @@ export interface HoldOpts {
 }
 
 /** Held by orders and by quotations, per product. */
-export async function loadHoldSplit(db: Db, opts: HoldOpts = {}): Promise<{ orders: Map<number, number>; quotations: QuotationHolds; total: Map<number, number> }> {
-  const orders = await loadOrderHeldByProduct(db, { excludeSoId: opts.excludeSoId })
+/**
+ * Stock reserved for maintenance jobs (job orders A2a): Σ quantity of the `reserved` rows per product. `taken` and
+ * `released` rows hold nothing. Before the job tables exist this is empty; any other read error throws.
+ */
+export async function loadJobHolds(db: Db): Promise<Map<number, number>> {
+  const rows = await readOptional<{ product_id: number; quantity: number }>(
+    db.from("job_order_reservations").select("product_id, quantity").eq("state", "reserved"),
+  )
+  const map = new Map<number, number>()
+  for (const r of rows) if (r.product_id) map.set(Number(r.product_id), (map.get(Number(r.product_id)) || 0) + num(r.quantity))
+  return map
+}
+
+export async function loadHoldSplit(
+  db: Db,
+  opts: HoldOpts = {},
+): Promise<{ orders: Map<number, number>; quotations: QuotationHolds; jobs: Map<number, number>; total: Map<number, number> }> {
+  const [orders, jobs] = await Promise.all([loadOrderHeldByProduct(db, { excludeSoId: opts.excludeSoId }), loadJobHolds(db)])
+  // A job's reservation is as firm as an order: quotations only hold what is free after both.
+  const firm = new Map(orders)
+  for (const [id, qty] of jobs) firm.set(id, (firm.get(id) || 0) + qty)
   const quotations = isNewQuotationWorkflow()
-    ? await loadQuotationHolds(db, orders, await loadOnHandByProduct(db), { excludeQuotationId: opts.excludeQuotationId })
+    ? await loadQuotationHolds(db, firm, await loadOnHandByProduct(db), { excludeQuotationId: opts.excludeQuotationId })
     : { byProduct: new Map<number, number>(), byQuotation: new Map() }
-  const total = new Map(orders)
+  const total = new Map(firm)
   for (const [id, qty] of quotations.byProduct) total.set(id, (total.get(id) || 0) + qty)
-  return { orders, quotations, total }
+  return { orders, quotations, jobs, total }
 }
 
 /** Held quantity per product id: holding sales orders plus (new workflow) holding quotations. Throws on query errors. */
