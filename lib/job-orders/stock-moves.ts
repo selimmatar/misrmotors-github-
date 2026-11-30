@@ -345,7 +345,7 @@ export async function markCountChecked(db: any, actor: Actor, moveId: number): P
 
 export type CountToCheck = { moveId: number; jobId: number; jobNumber: string; productId: number; name: string; quantity: number }
 
-/** Confirmed «مش موجود» moves on open jobs whose stock count is not checked yet. A missing A2b table reads as none. */
+/** Confirmed «مش موجود» moves whose stock count is not checked yet (on any job, closed or not). A missing A2b table reads as none. */
 export async function stockCountsToCheck(db: any): Promise<CountToCheck[]> {
   const moves = (
     await readOptional<JobStockMove>(
@@ -353,13 +353,11 @@ export async function stockCountsToCheck(db: any): Promise<CountToCheck[]> {
     )
   )
   if (moves.length === 0) return []
-  // a closed or cancelled job no longer needs attention
-  const jobs = must<any>(await db.from("job_orders").select("id, job_number, status").in("id", [...new Set(moves.map((m) => Number(m.job_id)))]), "jobs").filter(
-    (j) => j.status !== "closed" && j.status !== "cancelled",
-  )
+  // a stock problem whatever happens to the job: closed and cancelled jobs stay listed (only the late number skips them)
+  const jobs = must<any>(await db.from("job_orders").select("id, job_number").in("id", [...new Set(moves.map((m) => Number(m.job_id)))]), "jobs")
   const number = new Map<number, string>(jobs.map((j) => [Number(j.id), String(j.job_number ?? "")]))
   const names = await reservationNames(db, moves.map((m) => m.reservation_id).filter((x): x is number => x != null))
-  return moves.filter((m) => number.has(Number(m.job_id))).map((m) => ({
+  return moves.map((m) => ({
     moveId: Number(m.id),
     jobId: Number(m.job_id),
     jobNumber: number.get(Number(m.job_id)) ?? "",

@@ -367,7 +367,11 @@ test("summary late: a count to check adds its job once; a closed job's count doe
   // a closed job's count to check does not count
   db.tables.job_orders.find((j: any) => j.id === 5).status = "closed"
   assert.equal((await jobSummary(db, NOW)).late, base)
-  assert.equal((await needsAttention(db, NOW)).stockCountToCheck.length, 0)
+  // ...but it is a stock problem: it stays in «يحتاج انتباه» after the job is closed
+  assert.equal((await needsAttention(db, NOW)).stockCountToCheck.length, 1)
+  db.tables.job_orders.find((j: any) => j.id === 5).status = "cancelled"
+  assert.equal((await jobSummary(db, NOW)).late, base)
+  assert.equal((await needsAttention(db, NOW)).stockCountToCheck.length, 1)
 })
 
 test("stockCountsToCheck filters count_checked_at in the query", () => {

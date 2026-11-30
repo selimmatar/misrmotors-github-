@@ -20,6 +20,16 @@ export async function todayOpenJobIds(db: any, now: Date): Promise<number[]> {
   return ((j.data || []) as { id: number; status: string }[]).filter((x) => UNFINISHED.includes(x.status)).map((x) => Number(x.id))
 }
 
+/** The given job ids less the closed and cancelled ones: a count to check on a closed job stays in the attention list
+ * (a stock problem) but does not make the job late. */
+async function openJobIds(db: any, ids: number[]): Promise<number[]> {
+  const unique = [...new Set(ids)]
+  if (unique.length === 0) return []
+  const j = await db.from("job_orders").select("id, status").in("id", unique)
+  if (j.error) throw new Error(j.error.message || "database error")
+  return ((j.data || []) as { id: number; status: string }[]).filter((x) => x.status !== "closed" && x.status !== "cancelled").map((x) => Number(x.id))
+}
+
 export async function jobSummary(db: any, now: Date): Promise<{ todayOpen: number; slipsToCheck: number; late: number }> {
   const todayOpen = (await todayOpenJobIds(db, now)).length
   const att = await needsAttention(db, now)
@@ -27,7 +37,7 @@ export async function jobSummary(db: any, now: Date): Promise<{ todayOpen: numbe
     ...att.unassigned.map((j) => Number(j.id)),
     ...att.declined.map((d) => Number(d.job_id)),
     ...att.quotesNoAnswer.map((q) => q.jobId),
-    ...att.stockCountToCheck.map((c) => c.jobId),
+    ...(await openJobIds(db, att.stockCountToCheck.map((c) => c.jobId))),
   ])
   return { todayOpen, slipsToCheck: att.slipsToCheck, late: lateIds.size }
 }
