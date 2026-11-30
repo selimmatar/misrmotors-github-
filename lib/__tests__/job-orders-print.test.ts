@@ -94,3 +94,26 @@ test("final fix 7: the job number box is left to right, JOB- first and the blank
   assert.match(cell, /^\s*<span class="jn" dir="ltr"><i>JOB-<\/i><span class="l"><\/span><\/span>\s*$/)
   assert.match(html, /\.a5 \.jn\{[^}]*display:inline-flex[^}]*\}/)
 })
+
+test("initials: chosen letters replace MH on every page; default stays MH", () => {
+  const html = jobSlipBookletHtml({ from: 7, to: 8, logoDataUri: LOGO, prefix: "AH" })
+  for (const n of ["AH-0007", "AH-0008"]) assert.ok(html.includes(n), n)
+  assert.ok(!html.includes("MH-"))
+  assert.ok(jobSlipBookletHtml({ from: 7, to: 7, logoDataUri: LOGO }).includes("MH-0007"))
+})
+
+test("route: initials are 1 to 4 English letters, upper-cased; anything else is 400", async () => {
+  useDb(make())
+  const res = await get("?from=1&to=1&prefix=ak", "ceo")
+  assert.equal(res.status, 200)
+  assert.ok((await res.text()).includes("AK-0001"))
+  assert.ok((await (await get("?from=1&to=1", "ceo")).text()).includes("MH-0001"))
+  for (const p of ["A1", "ABCDE", "<b>", "أ", "A-B"]) assert.equal((await get(`?from=1&to=1&prefix=${encodeURIComponent(p)}`, "ceo")).status, 400, p)
+})
+
+test("print form: has an initials box that is sent as prefix", async () => {
+  const fs = await import("node:fs")
+  const src = fs.readFileSync(`${process.env.REPO_ROOT}/components/modules/job-orders-module.tsx`, "utf8")
+  assert.ok(src.includes("&prefix="))
+  assert.ok(src.includes('t("jobs.booklet-prefix")'))
+})
