@@ -23,6 +23,7 @@ import type { OrderPage as OrderPageData } from "@/lib/job-orders/order-page"
 import { EVENT_KEY, JOB_STATUS_KEY, RESULT_KEY, ZONE_KEY, api, clock, errorText } from "@/components/job-orders/shared"
 import { JobStatusChip } from "@/components/job-orders/status-chip"
 import { WorkerPicker, type Person } from "@/components/job-orders/worker-picker"
+import { PartsQuotePanel } from "@/components/job-orders/parts-quote-panel"
 
 const ANSWER_KEY: Record<string, string> = { pending: "jobs.answer.pending", accepted: "jobs.answer.accepted", declined: "jobs.answer.declined" }
 
@@ -245,6 +246,8 @@ export function OrderPage({ jobId, onBack }: { jobId: number; onBack: () => void
           ))}
         </CardContent>
       </Card>
+
+      <PartsQuotePanel jobId={jobId} jobStatus={page.job.status} onChanged={load} />
 
       <Card>
         <CardHeader>

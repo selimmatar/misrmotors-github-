@@ -3,8 +3,10 @@ import { createAdminClient } from "@/lib/supabase/admin"
 import { badRequest, gate, serverError } from "@/lib/job-orders/route-helpers"
 import { parsePositiveId } from "@/lib/parse-id"
 import { isInactiveStatus } from "@/lib/hr/employee-rules"
+import { stockFor } from "@/lib/job-orders/pricing"
 
-// Pick lists for the job-order screens, names only: customers (search), a customer's sites, and the people who can be
+// Pick lists for the job-order screens: customers (search), a customer's sites, products (search, with free stock and
+// stock cost for pricing a job quotation), and the people who can be
 // sent on jobs. The HR employees route is for admin/CEO and carries pay, so the maintenance screens use this instead.
 export const dynamic = "force-dynamic"
 
@@ -42,6 +44,26 @@ export async function GET(request: Request) {
     const { data, error } = await db.from("customer_sites").select("id, name, address, zone").eq("customer_id", customerId).order("name", { ascending: true })
     if (error) return serverError()
     return NextResponse.json({ sites: data || [] })
+  }
+
+  if (kind === "products") {
+    const q = (url.searchParams.get("q") ?? "").replace(/[%_*,()"\\]/g, " ").trim()
+    let query = db.from("products").select("product_id, product_name")
+    if (q) query = query.ilike("product_name", `%${q}%`)
+    const { data, error } = await query.limit(20).order("product_name", { ascending: true })
+    if (error) return serverError()
+    const rows = (data || []) as any[]
+    try {
+      const stock = await stockFor(db, rows.map((r) => Number(r.product_id)))
+      return NextResponse.json({
+        products: rows.map((r) => {
+          const s = stock.get(Number(r.product_id))
+          return { id: Number(r.product_id), name: String(r.product_name ?? ""), available: s?.available ?? 0, unitCost: s?.unitCost ?? 0 }
+        }),
+      })
+    } catch {
+      return serverError()
+    }
   }
 
   if (kind === "employees") {
