@@ -4,6 +4,7 @@ import type { Actor, Fail } from "./actions"
 import { readOptional, isMissingTable } from "./a2-read"
 import { logEvent } from "./events"
 import { buildQuoteLines, stockFor, type PricingPart, type QuoteLineDraft } from "./pricing"
+import { loadAvailability } from "../stock-hold"
 import { createSalesQuotation, quotationLineRows, quotationTotals, type NewQuotationItem } from "../sales-quotations/create"
 import type { JobQuote, QuoteStatus } from "./types"
 
@@ -227,4 +228,124 @@ export async function sendJobQuote(db: any, actor: Actor, quoteId: number): Prom
   if (jErr) console.error("job quotes: job status not moved", jErr.message || jErr)
   await logEvent(db, { jobId: q.quote.job_id, actor, action: "quote_sent", details: { quotation_id: q.quote.quotation_id } })
   return { ok: true, quote: sent[0] as JobQuote }
+}
+
+export type QuoteAnswer = "approved" | "refused" | "other_price"
+const ANSWERS: QuoteAnswer[] = ["approved", "refused", "other_price"]
+const JOB_STATUS_AFTER: Record<QuoteAnswer, string> = { approved: "getting_parts", refused: "quote_refused", other_price: "waiting_parts" }
+export const MAX_ANSWER_NOTE = 500
+
+/**
+ * Records the customer's answer to a sent quote. The quote is claimed first (sent → answer), so a double click answers
+ * once. Approved: each stock line is reserved for what is free (never more); the short rest and the bought parts are
+ * returned as `toBuy`. Refused: the job stays open as quote_refused until the manager closes it with a reason.
+ */
+export async function answerJobQuote(
+  db: any,
+  actor: Actor,
+  quoteId: number,
+  answer: QuoteAnswer,
+  note?: string | null,
+): Promise<{ ok: true; quote: JobQuote; toBuy: { name: string; quantity: number }[] } | Fail> {
+  if (!ANSWERS.includes(answer)) return fail(400, "Choose the customer's answer.", "اختر رد العميل.")
+  const q = await loadQuote(db, quoteId)
+  if (!q.ok) return q
+  if (q.quote.status !== "sent") return fail(409, "This quotation is not waiting for an answer.", "عرض السعر هذا لا ينتظر رد العميل.")
+  const j = await loadJob(db, q.quote.job_id)
+  if (!j.ok) return j
+  const { data: lines, error: lErr } = await db.from("job_order_quote_lines").select("*").eq("quote_id", quoteId).order("id", { ascending: true })
+  if (lErr) return dbFail(lErr)
+  const at = new Date().toISOString()
+  const cleanNote = String(note ?? "").trim().slice(0, MAX_ANSWER_NOTE) || null
+  const { data: claimed, error: cErr } = await db
+    .from("job_order_quotes")
+    .update({ status: answer, answered_at: at, answered_by: actor.id, answer_note: cleanNote })
+    .eq("id", quoteId)
+    .eq("status", "sent")
+    .select("*")
+  if (cErr) return dbFail(cErr)
+  if (!claimed || claimed.length === 0) return fail(409, "This quotation was already answered.", "تم تسجيل رد العميل على عرض السعر بالفعل.")
+  const undoClaim = () => db.from("job_order_quotes").update({ status: "sent", answered_at: null, answered_by: null, answer_note: null }).eq("id", quoteId).eq("status", answer)
+
+  const toBuy: { name: string; quantity: number }[] = []
+  let reserved: { product_id: number; quantity: number }[] = []
+  if (answer === "approved") {
+    const all = (lines || []) as any[]
+    const stockLines = all.filter((l) => l.kind === "stock" && l.product_id != null)
+    let free: Map<number, number>
+    try {
+      const avail = await loadAvailability(db, stockLines.map((l) => Number(l.product_id)))
+      free = new Map([...avail].map(([id, a]) => [id, a.available]))
+    } catch (e) {
+      await undoClaim()
+      return dbFail(e)
+    }
+    const rows: any[] = []
+    for (const l of all) {
+      if (l.kind === "labour") continue
+      if (l.kind === "buy" || l.product_id == null) {
+        toBuy.push({ name: String(l.name), quantity: Number(l.quantity) })
+        continue
+      }
+      const want = Math.floor(Number(l.quantity))
+      const left = free.get(Number(l.product_id)) || 0
+      const take = Math.max(0, Math.min(want, left))
+      free.set(Number(l.product_id), left - take)
+      if (take > 0) rows.push({ job_id: q.quote.job_id, quote_line_id: l.id, product_id: Number(l.product_id), quantity: take, state: "reserved", changed_at: at, changed_by: actor.id })
+      if (want - take > 0) toBuy.push({ name: String(l.name), quantity: want - take })
+    }
+    if (rows.length > 0) {
+      const { error: rErr } = await db.from("job_order_reservations").insert(rows)
+      if (rErr) {
+        await undoClaim()
+        return dbFail(rErr)
+      }
+    }
+    reserved = rows.map((r) => ({ product_id: r.product_id, quantity: r.quantity }))
+  }
+  if (answer === "refused") {
+    const { error } = await db.from("sales_quotations").update({ status: "rejected", updated_at: at }).eq("id", q.quote.quotation_id)
+    if (error) console.error("job quotes: quotation not marked rejected", error.message || error)
+  }
+  const { error: jErr } = await db.from("job_orders").update({ status: JOB_STATUS_AFTER[answer], updated_at: at }).eq("id", q.quote.job_id).eq("status", j.job.status)
+  if (jErr) console.error("job quotes: job status not moved", jErr.message || jErr)
+  await logEvent(db, { jobId: q.quote.job_id, actor, action: `quote_${answer}`, details: { quotation_id: q.quote.quotation_id, note: cleanNote, reserved, toBuy } })
+  return { ok: true, quote: claimed[0] as JobQuote, toBuy }
+}
+
+/** Stock reserved for the job goes back to free stock (close / cancel). Returns the released row ids, for undo. */
+export async function releaseJobReservations(db: any, actor: Actor, jobId: number): Promise<{ ok: true; ids: number[] } | Fail> {
+  const at = new Date().toISOString()
+  const { data, error } = await db
+    .from("job_order_reservations")
+    .update({ state: "released", changed_at: at, changed_by: actor.id })
+    .eq("job_id", jobId)
+    .eq("state", "reserved")
+    .select("id")
+  if (error) {
+    if (isMissingTable(error)) return { ok: true, ids: [] }
+    return dbFail(error)
+  }
+  return { ok: true, ids: (data || []).map((r: any) => Number(r.id)) }
+}
+
+export async function unreleaseReservations(db: any, ids: number[]): Promise<void> {
+  if (ids.length === 0) return
+  const { error } = await db.from("job_order_reservations").update({ state: "reserved" }).in("id", ids).eq("state", "released")
+  if (error) console.error("job quotes: reservations could not be put back", error.message || error)
+}
+
+/** Quotes sent to the customer more than `days` days ago with no answer yet (the "needs follow-up" list). */
+export async function quotesWithoutAnswer(db: any, now: Date, days = 3): Promise<{ jobId: number; jobNumber: string; quoteId: number; sentAt: string }[]> {
+  const sent = await readOptional<JobQuote>(db.from("job_order_quotes").select("id, job_id, sent_at, status").eq("status", "sent"))
+  const cutoff = now.getTime() - days * 86_400_000
+  const late = sent.filter((q) => q.sent_at && Date.parse(q.sent_at) < cutoff)
+  if (late.length === 0) return []
+  const { data: jobs, error } = await db.from("job_orders").select("id, job_number, status").in("id", [...new Set(late.map((q) => q.job_id))])
+  if (error) throw new Error(`job attention: could not read quoted jobs: ${error.message || "database error"}`)
+  const byId = new Map<number, any>((jobs || []).map((j: any) => [Number(j.id), j]))
+  return late
+    .filter((q) => !CLOSED_JOB.includes(byId.get(Number(q.job_id))?.status))
+    .sort((a, b) => Date.parse(a.sent_at!) - Date.parse(b.sent_at!))
+    .map((q) => ({ jobId: Number(q.job_id), jobNumber: String(byId.get(Number(q.job_id))?.job_number ?? ""), quoteId: Number(q.id), sentAt: String(q.sent_at) }))
 }

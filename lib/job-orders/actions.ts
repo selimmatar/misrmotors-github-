@@ -6,6 +6,7 @@ import { canAssign, latestVisit, statusAfterVisit } from "./status"
 import { MAX_REJECT_REASON } from "../maintenance-photos"
 import { logEvent } from "./events"
 import { latin } from "./slip-read"
+import { quotesWithoutAnswer, releaseJobReservations, unreleaseReservations } from "./quote-actions"
 import { MAX_VISIT_WORKERS, ZONES, type Assignment, type JobOrder, type PartState, type SlipDraft, type SlipRead, type Visit, type VisitResult, type Zone } from "./types"
 
 export type Actor = { id: number | null; name: string }
@@ -201,7 +202,12 @@ export async function answerAssignment(
 export async function needsAttention(
   db: any,
   now: Date,
-): Promise<{ unassigned: JobOrder[]; slipsToCheck: number; declined: Assignment[] }> {
+): Promise<{
+  unassigned: JobOrder[]
+  slipsToCheck: number
+  declined: Assignment[]
+  quotesNoAnswer: { jobId: number; jobNumber: string; quoteId: number; sentAt: string }[]
+}> {
   const cutoff = now.getTime() - UNASSIGNED_AFTER_MS
   const open = mustRead<JobOrder>(await db.from("job_orders").select("*").eq("status", "open").order("created_at", { ascending: true }), "open jobs")
   const unassigned = open.filter((j) => Date.parse(j.created_at) < cutoff)
@@ -230,7 +236,9 @@ export async function needsAttention(
       return !others.some((a) => Number(a.job_id) === Number(d.job_id) && later(a, d))
     })
   }
-  return { unassigned, slipsToCheck: slips.length, declined }
+  // a quotation sent to the customer more than 3 days ago with no answer (job orders A2a)
+  const quotesNoAnswer = await quotesWithoutAnswer(db, now)
+  return { unassigned, slipsToCheck: slips.length, declined, quotesNoAnswer }
 }
 
 /** The worker's slip photo is stored as a draft to check; the reading happens in the background (readSlipDraft). */
@@ -485,6 +493,9 @@ export async function closeJob(
   if (!job) return fail(404, "Job not found.", "أمر الشغل غير موجود.")
   if (job.status === "closed" || job.status === "cancelled") return fail(409, "This job is already closed.", "هذا الأمر مغلق بالفعل.")
   const at = new Date().toISOString()
+  // Stock reserved for the job is freed first; if the close then fails it is put back (job orders A2a, R7).
+  const released = await releaseJobReservations(db, actor, jobId)
+  if (!released.ok) return released
   // Guarded on the status just read, so a job closed or changed meanwhile is not overwritten.
   const { data: saved, error } = await db
     .from("job_orders")
@@ -492,8 +503,9 @@ export async function closeJob(
     .eq("id", jobId)
     .eq("status", job.status)
     .select("*")
+  if (error || !saved || saved.length === 0) await unreleaseReservations(db, released.ids)
   if (error) return dbFail(error)
   if (!saved || saved.length === 0) return fail(409, "This job changed meanwhile. Open it again.", "تغيّر هذا الأمر في هذه الأثناء. افتحه مرة أخرى.")
-  await logEvent(db, { jobId, actor, action: to, details: { from: job.status, reason } })
+  await logEvent(db, { jobId, actor, action: to, details: { from: job.status, reason, ...(released.ids.length > 0 ? { released_reservations: released.ids.length } : {}) } })
   return { ok: true, job: saved[0] as JobOrder }
 }

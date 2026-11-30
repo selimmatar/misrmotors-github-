@@ -23,6 +23,10 @@ export async function todayOpenJobIds(db: any, now: Date): Promise<number[]> {
 export async function jobSummary(db: any, now: Date): Promise<{ todayOpen: number; slipsToCheck: number; late: number }> {
   const todayOpen = (await todayOpenJobIds(db, now)).length
   const att = await needsAttention(db, now)
-  const lateIds = new Set<number>([...att.unassigned.map((j) => Number(j.id)), ...att.declined.map((d) => Number(d.job_id))])
+  const lateIds = new Set<number>([
+    ...att.unassigned.map((j) => Number(j.id)),
+    ...att.declined.map((d) => Number(d.job_id)),
+    ...att.quotesNoAnswer.map((q) => q.jobId),
+  ])
   return { todayOpen, slipsToCheck: att.slipsToCheck, late: lateIds.size }
 }
