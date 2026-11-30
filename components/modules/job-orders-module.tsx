@@ -218,6 +218,7 @@ function AttentionList({ onOpen, onSlips }: { onOpen: (id: number) => void; onSl
     slipsToCheck: number
     declined: Assignment[]
     quotesNoAnswer?: { jobId: number; jobNumber: string; quoteId: number; sentAt: string }[]
+    stockCountToCheck?: { moveId: number; jobId: number; jobNumber: string; name: string; quantity: number }[]
   } | null>(null)
   const [people, setPeople] = useState<Record<number, string>>({})
   const [failed, setFailed] = useState(false)
@@ -230,7 +231,8 @@ function AttentionList({ onOpen, onSlips }: { onOpen: (id: number) => void; onSl
   if (failed) return <p className="text-sm text-muted-foreground">{t("jobs.load-failed")}</p>
   if (!data) return <Loader2 className="h-5 w-5 animate-spin" aria-label={t("jobs.loading")} />
   const noAnswer = data.quotesNoAnswer ?? []
-  const nothing = data.unassigned.length === 0 && data.declined.length === 0 && data.slipsToCheck === 0 && noAnswer.length === 0
+  const countCheck = data.stockCountToCheck ?? []
+  const nothing = data.unassigned.length === 0 && data.declined.length === 0 && data.slipsToCheck === 0 && noAnswer.length === 0 && countCheck.length === 0
   return (
     <div className="flex flex-col gap-4">
       {nothing && <p className="text-sm text-muted-foreground">{t("jobs.nothing-late")}</p>}
@@ -263,6 +265,22 @@ function AttentionList({ onOpen, onSlips }: { onOpen: (id: number) => void; onSl
                 <button type="button" onClick={() => onOpen(q.jobId)} className="flex w-full flex-wrap gap-2 rounded-xl border bg-card p-3 text-start hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   <span className="font-semibold" dir="ltr">{q.jobNumber}</span>
                   <span className="text-sm text-muted-foreground" dir="ltr">{q.sentAt.slice(0, 10)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {countCheck.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="text-sm font-semibold">{t("jobs.stock-count-check")}</h2>
+          <ul className="flex flex-col gap-2">
+            {countCheck.map((c) => (
+              <li key={c.moveId}>
+                <button type="button" onClick={() => onOpen(c.jobId)} className="flex w-full flex-wrap gap-2 rounded-xl border bg-card p-3 text-start hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <span className="font-semibold" dir="ltr">{c.jobNumber}</span>
+                  <span className="text-sm">{c.name}</span>
+                  <span className="text-sm text-muted-foreground" dir="ltr">x{c.quantity}</span>
                 </button>
               </li>
             ))}

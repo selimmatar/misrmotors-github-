@@ -25,6 +25,7 @@ import { JobStatusChip } from "@/components/job-orders/status-chip"
 import { WorkerPicker, type Person } from "@/components/job-orders/worker-picker"
 import { PartsQuotePanel } from "@/components/job-orders/parts-quote-panel"
 import { PurchasesPanel } from "@/components/job-orders/purchases-panel"
+import { StockMovesPanel } from "@/components/job-orders/stock-moves-panel"
 
 const ANSWER_KEY: Record<string, string> = { pending: "jobs.answer.pending", accepted: "jobs.answer.accepted", declined: "jobs.answer.declined" }
 
@@ -249,6 +250,8 @@ export function OrderPage({ jobId, onBack }: { jobId: number; onBack: () => void
       </Card>
 
       <PartsQuotePanel jobId={jobId} jobStatus={page.job.status} onChanged={load} />
+
+      <StockMovesPanel jobId={jobId} onChanged={load} />
 
       <PurchasesPanel jobId={jobId} jobStatus={page.job.status} onChanged={load} />
 

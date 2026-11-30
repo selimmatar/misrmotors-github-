@@ -7,6 +7,7 @@ import { MAX_REJECT_REASON } from "../maintenance-photos"
 import { logEvent } from "./events"
 import { latin } from "./slip-read"
 import { quotesWithoutAnswer, releaseJobReservations, unreleaseReservations } from "./quote-actions"
+import { stockCountsToCheck, type CountToCheck } from "./stock-moves"
 import { MAX_VISIT_WORKERS, ZONES, type Assignment, type JobOrder, type PartState, type SlipDraft, type SlipRead, type Visit, type VisitResult, type Zone } from "./types"
 
 export type Actor = { id: number | null; name: string }
@@ -198,7 +199,8 @@ export async function answerAssignment(
   return { ok: true, assignment: data as Assignment }
 }
 
-/** Open jobs nobody was assigned to within the hour, slips waiting to be checked, and declined assignments. */
+/** Open jobs nobody was assigned to within the hour, slips waiting to be checked, declined assignments, quotes with no
+ * answer, and parts confirmed «مش موجود» whose stock count is not checked yet. */
 export async function needsAttention(
   db: any,
   now: Date,
@@ -207,6 +209,7 @@ export async function needsAttention(
   slipsToCheck: number
   declined: Assignment[]
   quotesNoAnswer: { jobId: number; jobNumber: string; quoteId: number; sentAt: string }[]
+  stockCountToCheck: CountToCheck[]
 }> {
   const cutoff = now.getTime() - UNASSIGNED_AFTER_MS
   const open = mustRead<JobOrder>(await db.from("job_orders").select("*").eq("status", "open").order("created_at", { ascending: true }), "open jobs")
@@ -238,7 +241,9 @@ export async function needsAttention(
   }
   // a quotation sent to the customer more than 3 days ago with no answer (job orders A2a)
   const quotesNoAnswer = await quotesWithoutAnswer(db, now)
-  return { unassigned, slipsToCheck: slips.length, declined, quotesNoAnswer }
+  // a part confirmed «مش موجود»: «راجع عدّ المخزن» until the manager checked the count (job orders A2b)
+  const stockCountToCheck = await stockCountsToCheck(db)
+  return { unassigned, slipsToCheck: slips.length, declined, quotesNoAnswer, stockCountToCheck }
 }
 
 /** The worker's slip photo is stored as a draft to check; the reading happens in the background (readSlipDraft). */
