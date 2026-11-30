@@ -5,14 +5,23 @@ import { nextJobNumber } from "./numbers"
 import { canAssign, statusAfterVisit } from "./status"
 import { MAX_REJECT_REASON } from "../maintenance-photos"
 import { logEvent } from "./events"
+import { latin } from "./slip-read"
 import { MAX_VISIT_WORKERS, ZONES, type Assignment, type JobOrder, type PartState, type SlipDraft, type SlipRead, type Visit, type VisitResult, type Zone } from "./types"
 
 export type Actor = { id: number | null; name: string }
 export type Fail = { ok: false; error: string; errorAr: string; status: number }
 
 const fail = (status: number, error: string, errorAr: string): Fail => ({ ok: false, error, errorAr, status })
-const dbFail = (e: any): Fail =>
-  fail(500, e?.message || "Could not save. Try again.", "تعذر الحفظ. حاول مرة أخرى.")
+/** The raw database error stays in the server log; the person gets a plain message (never Postgres text). */
+const dbFail = (e: any): Fail => {
+  if (e) console.error("job orders: database error", e?.code ?? "", e?.message ?? e)
+  return fail(500, "Could not save. Try again.", "تعذر الحفظ. حاول مرة أخرى.")
+}
+/** needsAttention reads only: any failed query is an error, never an empty list ("nothing late"). */
+const mustRead = <T>(r: { data: T[] | null; error: any }, what: string): T[] => {
+  if (r.error) throw new Error(`job attention: could not read ${what}: ${r.error.message || "database error"}`)
+  return r.data || []
+}
 
 const DEFAULT_REPEAT_DAYS = 30
 const DAY_MS = 86_400_000
@@ -194,20 +203,22 @@ export async function needsAttention(
   now: Date,
 ): Promise<{ unassigned: JobOrder[]; slipsToCheck: number; declined: Assignment[] }> {
   const cutoff = now.getTime() - UNASSIGNED_AFTER_MS
-  const { data: open } = await db.from("job_orders").select("*").eq("status", "open").order("created_at", { ascending: true })
-  const unassigned = ((open || []) as JobOrder[]).filter((j) => Date.parse(j.created_at) < cutoff)
-  const { data: slips } = await db.from("job_order_slip_drafts").select("id").eq("status", "to_check")
-  const { data: declinedAll } = await db.from("job_order_assignments").select("*").eq("answer", "declined").order("created_at", { ascending: false })
-  const declinedList = (declinedAll || []) as Assignment[]
+  const open = mustRead<JobOrder>(await db.from("job_orders").select("*").eq("status", "open").order("created_at", { ascending: true }), "open jobs")
+  const unassigned = open.filter((j) => Date.parse(j.created_at) < cutoff)
+  const slips = mustRead<{ id: number }>(await db.from("job_order_slip_drafts").select("id").eq("status", "to_check"), "slips")
+  const declinedList = mustRead<Assignment>(
+    await db.from("job_order_assignments").select("*").eq("answer", "declined").order("created_at", { ascending: false }),
+    "declined assignments",
+  )
   // A decline stops counting once the job was given to someone else later (a later pending or accepted assignment on
   // the same job) or the job is closed or cancelled (owner, 2026-11-30).
   let declined = declinedList
   const jobIds = [...new Set(declinedList.map((d) => d.job_id).filter((x) => x != null))]
   if (jobIds.length > 0) {
-    const { data: jobs } = await db.from("job_orders").select("id, status").in("id", jobIds)
-    const { data: all } = await db.from("job_order_assignments").select("*").in("job_id", jobIds)
-    const status = new Map<number, string>(((jobs || []) as { id: number; status: string }[]).map((j) => [Number(j.id), j.status]))
-    const others = ((all || []) as Assignment[]).filter((a) => a.answer !== "declined")
+    const jobs = mustRead<{ id: number; status: string }>(await db.from("job_orders").select("id, status").in("id", jobIds), "declined jobs")
+    const all = mustRead<Assignment>(await db.from("job_order_assignments").select("*").in("job_id", jobIds), "assignments")
+    const status = new Map<number, string>(jobs.map((j) => [Number(j.id), j.status]))
+    const others = all.filter((a) => a.answer !== "declined")
     const later = (a: Assignment, d: Assignment) => {
       const ta = Date.parse(a.created_at ?? ""), td = Date.parse(d.created_at ?? "")
       if (Number.isFinite(ta) && Number.isFinite(td) && ta !== td) return ta > td
@@ -219,7 +230,7 @@ export async function needsAttention(
       return !others.some((a) => Number(a.job_id) === Number(d.job_id) && later(a, d))
     })
   }
-  return { unassigned, slipsToCheck: (slips || []).length, declined }
+  return { unassigned, slipsToCheck: slips.length, declined }
 }
 
 /** The worker's slip photo is stored as a draft to check; the reading happens in the background (readSlipDraft). */
@@ -281,7 +292,8 @@ export async function confirmVisit(
 ): Promise<{ ok: true; visit: Visit } | Fail> {
   const jobId = Number(input?.jobId)
   if (!Number.isInteger(jobId) || jobId <= 0) return fail(400, "Choose the job this slip belongs to.", "اختر أمر الشغل الخاص بهذه الورقة.")
-  const slipNumber = String(input.slipNumber ?? "").replace(/\s+/g, "").toUpperCase()
+  // Arabic digits (٠-٩) typed by the manager become Latin digits before the unique check and the save.
+  const slipNumber = latin(String(input.slipNumber ?? "")).replace(/\s+/g, "").toUpperCase()
   if (!slipNumber || slipNumber.length > 50) return fail(400, "Enter the slip number.", "أدخل رقم الورقة.")
   const visitDate = String(input.visitDate ?? "")
   if (!/^\d{4}-\d{2}-\d{2}$/.test(visitDate) || Number.isNaN(Date.parse(visitDate))) return fail(400, "Enter the visit date.", "أدخل تاريخ الزيارة.")
@@ -426,7 +438,7 @@ export async function rejectSlip(db: any, actor: Actor, draftId: number, reason:
   if (!why) return fail(400, "Say why the slip is rejected.", "اذكر سبب رفض الورقة.")
   const { data, error } = await db
     .from("job_order_slip_drafts")
-    .update({ status: "rejected", reject_reason: why })
+    .update({ status: "rejected", reject_reason: why, rejected_by: actor.id, rejected_at: new Date().toISOString() })
     .eq("id", draftId)
     .eq("status", "to_check")
     .select("*")

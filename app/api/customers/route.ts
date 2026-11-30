@@ -219,6 +219,17 @@ export async function DELETE(request: Request) {
     }
 
     const { error } = await supabase.from("customers").delete().eq("customer_id", numericId)
+    // A customer with maintenance job orders (or their sites) is kept by the database (foreign key): say so plainly.
+    // Every other error keeps the old 500 answer.
+    if (error && error.code === "23503" && /\b(job_orders|customer_sites)\b/.test(`${error.message ?? ""} ${error.details ?? ""}`)) {
+      return NextResponse.json(
+        {
+          error: "This customer has maintenance job orders and cannot be deleted.",
+          errorAr: "لا يمكن حذف هذا العميل لأن لديه أوامر شغل صيانة.",
+        },
+        { status: 409 },
+      )
+    }
     if (error) throw error
 
     revalidatePath("/api/customers")

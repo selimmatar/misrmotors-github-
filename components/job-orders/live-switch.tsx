@@ -5,12 +5,13 @@ import { Switch } from "@/components/ui/switch"
 import { Label } from "@/components/ui/label"
 import { useToast } from "@/hooks/use-toast"
 import { useI18n } from "@/lib/i18n-context"
-import { api } from "@/components/job-orders/shared"
+import { api, errorText } from "@/components/job-orders/shared"
 
 // CEO / admin only: the "job orders live" switch (company_settings.job_orders_live, through /api/settings).
 // Off: the maintenance role does not see job orders and its routes answer 404. On: they open for maintenance.
+// /api/settings refuses to turn it on while the job_orders table is missing; the toast shows that message.
 export function JobOrdersLiveSwitch() {
-  const { t } = useI18n()
+  const { t, language } = useI18n()
   const { toast } = useToast()
   const [live, setLive] = useState<boolean | null>(null)
   const [saving, setSaving] = useState(false)
@@ -29,7 +30,8 @@ export function JobOrdersLiveSwitch() {
     setSaving(true)
     const r = await api("/api/settings", { method: "PUT", body: { key: "job_orders_live", value: next ? "true" : "false" } })
     setSaving(false)
-    if (!r.ok) return toast({ title: t("message.error"), description: t("jobs.save-failed"), variant: "destructive" })
+    // e.g. "the job orders tables are not in the database" (409), in the person's language
+    if (!r.ok) return toast({ title: t("message.error"), description: errorText(r.data, language, t("jobs.save-failed")), variant: "destructive" })
     setLive(next)
     toast({ title: next ? t("jobs.live-on") : t("jobs.live-off") })
   }

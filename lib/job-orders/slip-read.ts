@@ -7,7 +7,8 @@ import { MAX_VISIT_WORKERS, ZONES, type PartState, type SlipRead, type VisitResu
 
 const RESULTS: VisitResult[] = ["fixed", "needs_parts", "another_visit"]
 const ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩"
-const latin = (v: string) => v.replace(/[٠-٩]/g, (d) => String(ARABIC_DIGITS.indexOf(d)))
+/** Arabic-Indic digits (٠-٩) -> Latin digits; also used by confirmVisit for the typed slip number. */
+export const latin = (v: string) => v.replace(/[٠-٩]/g, (d) => String(ARABIC_DIGITS.indexOf(d)))
 const text = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max)
 const code = (v: unknown) => latin(String(v ?? "")).replace(/\s+/g, "").toUpperCase().slice(0, 50)
 

@@ -156,3 +156,47 @@ test("needs attention: a decline stops counting when the job was reassigned or c
   const r = await needsAttention(db, NOW)
   assert.deepEqual(r.declined.map((a) => a.id).sort(), [7, 9])
 })
+
+test("final fix 3: needs attention throws on any query error instead of showing nothing late", async () => {
+  const seed = {
+    job_orders: [{ id: 1, job_number: "JOB-2026-0001", customer_id: 1, status: "assigned", created_at: ago(2 * DAY) }],
+    job_order_assignments: [{ id: 1, created_at: ago(DAY), job_id: 1, employee_id: 1, answer: "declined" }],
+    job_order_slip_drafts: [{ id: 1, status: "to_check" }],
+  }
+  // job_orders is read twice (open list, then the declined jobs' status); job_order_assignments twice too
+  const cases: [string, number][] = [
+    ["job_orders:select", 0],
+    ["job_order_slip_drafts:select", 0],
+    ["job_order_assignments:select", 0],
+    ["job_orders:select", 1],
+    ["job_order_assignments:select", 1],
+  ]
+  for (const [key, after] of cases) {
+    const db = make(seed)
+    db.failOn[key] = "boom"
+    db.failAfter[key] = after
+    await assert.rejects(needsAttention(db, NOW), Error, `${key} after ${after}`)
+  }
+  assert.ok(await needsAttention(make(seed), NOW))
+})
+
+test("final fix 6: a database error is logged on the server, the person sees a generic message", async () => {
+  const db = make({ job_orders: [{ id: 1, job_number: "JOB-2026-0001", customer_id: 1, status: "open" }] })
+  db.failOn["job_orders:update"] = 'relation "secret_table" violates something'
+  const logged: unknown[][] = []
+  const orig = console.error
+  console.error = (...a: unknown[]) => void logged.push(a)
+  let r: any
+  try {
+    r = await assignWorkers(db, actor, 1, { employeeIds: [1], visitDate: "2026-12-01" })
+  } finally {
+    console.error = orig
+  }
+  assert.equal(r.ok, false)
+  assert.equal(r.status, 500)
+  assert.equal(r.error, "Could not save. Try again.")
+  assert.equal(r.errorAr, "تعذر الحفظ. حاول مرة أخرى.")
+  assert.ok(!JSON.stringify(r).includes("secret_table"), "no raw database text reaches the person")
+  assert.ok(JSON.stringify(logged).includes("secret_table"), "the raw error is logged on the server")
+  assert.deepEqual(Object.keys(r).sort(), ["error", "errorAr", "ok", "status"])
+})

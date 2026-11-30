@@ -28,6 +28,7 @@ const STYLE = `
   .a5 .c i{font-style:normal;font-family:Inter,Arial,sans-serif;direction:ltr}
   .a5 .s2{grid-column:span 2}
   .a5 .l{flex:1;border-bottom:.25mm dotted #111;height:4mm}
+  .a5 .jn{display:inline-flex;flex:1;align-items:flex-end;gap:.5mm;direction:ltr;min-width:0}
   .a5 .x{display:inline-block;width:3mm;height:3mm;border:.3mm solid #111;margin-inline:.8mm 1.8mm;vertical-align:-.4mm}
   .a5 .w{border:.3mm solid #111;border-radius:.8mm;padding:1mm 1.5mm 0;background-image:linear-gradient(transparent calc(7mm - .25mm),#aaa calc(7mm - .25mm));background-size:100% 7mm;background-position:0 4mm;min-height:0}
   .a5 .w1{flex:5}.a5 .w2{flex:8}
@@ -62,7 +63,7 @@ const page = (n: number, logo: string) => `<section class="a5">
   <div class="perf">· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·  خط القطع  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·</div>
   <div class="hd"><div class="br">${logo ? `<img class="logo" src="${logo}" alt="${COMPANY_NAME_AR}">` : ""}<div>${COMPANY_NAME_AR}<small>أمر شغل صيانة</small></div></div><div class="sr"><span class="q" aria-hidden="true"></span><span class="sn">${slipNumber(n)}</span></div></div>
   <div class="g3">
-    <div class="c"><b>رقم الطلب:</b> <i>JOB-</i><span class="l"></span></div>
+    <div class="c"><b>رقم الطلب:</b> <span class="jn" dir="ltr"><i>JOB-</i><span class="l"></span></span></div>
     ${cell("التاريخ")}
     ${cell("أمر البيع")}
     ${cell("العميل", " s2")}

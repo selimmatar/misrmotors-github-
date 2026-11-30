@@ -33,3 +33,21 @@ test("types list the spec's statuses and zones", () => {
   assert.deepEqual([...JOB_STATUSES], ["open","assigned","visited","waiting_parts","fixed","closed","cancelled"])
   assert.equal(MAX_VISIT_WORKERS, 4)
 })
+
+test("final fix 1: slip drafts record who rejected them and when", () => {
+  const sql = read("scripts/sql/2026-11-29-job-orders-a1.sql")
+  const drafts = sql.match(/create table if not exists public\.job_order_slip_drafts \(([\s\S]*?)\n\);/)![1]
+  assert.match(drafts, /rejected_by int references public\.users\(user_id\) on delete set null/)
+  assert.match(drafts, /rejected_at timestamptz/)
+})
+
+test("final fix 4: job_id, status and customer indexes; customer FK restricts delete", () => {
+  const sql = read("scripts/sql/2026-11-29-job-orders-a1.sql")
+  for (const t of ["job_order_assignments", "job_order_visits", "job_order_parts", "job_order_events"]) {
+    assert.match(sql, new RegExp(`create index if not exists \\w+ on public\\.${t} \\(job_id\\);`), t)
+  }
+  assert.match(sql, /create index if not exists \w+ on public\.job_orders \(status\);/)
+  assert.match(sql, /create index if not exists \w+ on public\.job_orders \(customer_id\);/)
+  const jobs = sql.match(/create table if not exists public\.job_orders \(([\s\S]*?)\n\);/)![1]
+  assert.match(jobs, /customer_id bigint not null references public\.customers\(customer_id\) on delete restrict/)
+})

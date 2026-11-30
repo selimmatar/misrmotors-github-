@@ -73,6 +73,8 @@ export type SlipDraft = {
   status: SlipStatus
   job_id: number | null
   reject_reason: string | null
+  rejected_by: number | null
+  rejected_at: string | null
 }
 
 export type Visit = {

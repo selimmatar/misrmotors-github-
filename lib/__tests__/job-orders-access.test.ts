@@ -274,3 +274,147 @@ test("the 'today only' filter is cleared on every other way of changing screen a
   assert.match(mod, /t\("jobs\.today-chip"\)/)
   assert.match(mod, /t\("jobs\.today-clear"\)/)
 })
+
+const withAuthMode = async (mode: string | undefined, fn: () => Promise<void>) => {
+  const was = process.env.AUTH_MODE
+  if (mode === undefined) delete process.env.AUTH_MODE
+  else process.env.AUTH_MODE = mode
+  try {
+    await fn()
+  } finally {
+    if (was === undefined) delete process.env.AUTH_MODE
+    else process.env.AUTH_MODE = was
+  }
+}
+
+test("final fix 8: no roles at all passes only while logins are off; CEO/admin unchanged", async () => {
+  await withAuthMode("on", async () => {
+    assert.equal(await jobOrdersAccess(dbWith("true"), []), 403, "live, logins on, no roles")
+    assert.equal(await jobOrdersAccess(dbWith(), []), 404, "dark, logins on, no roles")
+    assert.equal(await jobOrdersAccess(dbWith("true"), ["maintenance"]), 200)
+    assert.equal(await jobOrdersAccess(dbWith(), ["ceo"]), 200)
+    assert.equal(await jobOrdersAccess(dbWith(), ["admin"]), 200)
+  })
+  await withAuthMode("test", async () => {
+    assert.equal(await jobOrdersAccess(dbWith("true"), []), 403, "live, logins in test mode, no roles")
+  })
+  await withAuthMode(undefined, async () => {
+    assert.equal(await jobOrdersAccess(dbWith("true"), []), 200, "live, logins off")
+    assert.equal(await jobOrdersAccess(dbWith(), []), 404, "dark, logins off")
+  })
+})
+
+const missingJobs = (live?: string) => {
+  const db = dbWith(live)
+  db.failOn["job_orders:select"] = 'relation "public.job_orders" does not exist'
+  db.failCode["job_orders:select"] = "42P01"
+  return db
+}
+
+test("final fix 2: isJobOrdersLive is false while the job_orders table is missing", async () => {
+  const { isJobOrdersLive } = await import("../job-orders/access")
+  assert.equal(await isJobOrdersLive(dbWith("true")), true)
+  assert.equal(await isJobOrdersLive(missingJobs("true")), false)
+  const pgrst = dbWith("true")
+  pgrst.failOn["job_orders:select"] = "Could not find the table 'public.job_orders' in the schema cache"
+  pgrst.failCode["job_orders:select"] = "PGRST205"
+  assert.equal(await isJobOrdersLive(pgrst), false)
+  // while the switch is off the table is not probed (one query on the dark path)
+  const dark = missingJobs()
+  assert.equal(await isJobOrdersLive(dark), false)
+  assert.equal(dark.calls["job_orders:select"] || 0, 0)
+  const live = await import("../../app/api/job-orders/live/route")
+  useDb(missingJobs("true"))
+  assert.deepEqual(await (await live.GET(reqWith("ceo"))).json(), { live: false })
+})
+
+test("final fix 2: the switch cannot be turned on through /api/settings while job_orders is missing", async () => {
+  const settings = await import("../../app/api/settings/route")
+  const put = (body: unknown) => settings.PUT(new Request("http://t/api/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }))
+  const db = missingJobs()
+  useDb(db)
+  const on = await put({ key: "job_orders_live", value: "true" })
+  assert.equal(on.status, 409)
+  const body = await on.json()
+  assert.match(body.error, /job orders tables/i)
+  assert.ok(/[؀-ۿ]/.test(body.errorAr), "Arabic message")
+  assert.equal(db.tables.company_settings.length, 0, "nothing was written")
+  // turning it off always works, and other keys are not probed
+  assert.equal((await put({ key: "job_orders_live", value: "false" })).status, 200)
+  assert.equal((await put({ key: "job_repeat_days", value: "45" })).status, 200)
+  assert.equal(db.calls["job_orders:select"], 1)
+  // any other probe error also refuses (never switch on blind)
+  const broken = dbWith()
+  broken.failOn["job_orders:select"] = "timeout"
+  useDb(broken)
+  assert.equal((await put({ key: "job_orders_live", value: "true" })).status, 500)
+  assert.equal(broken.tables.company_settings.length, 0)
+  // tables present: it turns on
+  const ok = dbWith()
+  useDb(ok)
+  assert.equal((await put({ key: "job_orders_live", value: "true" })).status, 200)
+  assert.equal(ok.tables.company_settings.find((r: any) => r.setting_key === "job_orders_live")?.setting_value, "true")
+  // the switch shows the server's message in the person's language
+  const sw = read("components/job-orders/live-switch.tsx")
+  assert.match(sw, /errorText\(r\.data, language/)
+})
+
+test("final fix 3: the attention and summary routes answer 500 when a query fails", async () => {
+  const attention = await import("../../app/api/job-orders/attention/route")
+  const summary = await import("../../app/api/job-orders/summary/route")
+  for (const key of ["job_order_slip_drafts:select", "job_order_assignments:select"]) {
+    const db = dbWith("true")
+    db.failOn[key] = "boom"
+    useDb(db)
+    const silenced = console.error
+    console.error = () => {}
+    try {
+      assert.equal((await attention.GET(reqWith("ceo"))).status, 500, `attention ${key}`)
+      assert.equal((await summary.GET(reqWith("ceo"))).status, 500, `summary ${key}`)
+    } finally {
+      console.error = silenced
+    }
+  }
+})
+
+test("final fix 4: deleting a customer that has job orders answers 409; everything else unchanged", async () => {
+  const customers = await import("../../app/api/customers/route")
+  const del = (id: string) => customers.DELETE(new Request(`http://t/api/customers?id=${id}`, { method: "DELETE" }))
+  const silenced = console.error
+  console.error = () => {}
+  try {
+    for (const table of ["job_orders", "customer_sites"]) {
+      const db = dbWith()
+      db.failOn["customers:delete"] = `update or delete on table "customers" violates foreign key constraint "${table}_customer_id_fkey" on table "${table}"`
+      db.failCode["customers:delete"] = "23503"
+      useDb(db)
+      const r = await del("1")
+      assert.equal(r.status, 409, table)
+      const b = await r.json()
+      assert.match(b.error, /job orders/i)
+      assert.ok(/[؀-ۿ]/.test(b.errorAr))
+    }
+    // a different foreign key (e.g. sales orders) keeps the old 500 answer
+    const other = dbWith()
+    other.failOn["customers:delete"] = 'update or delete on table "customers" violates foreign key constraint "sales_orders_customer_id_fkey" on table "sales_orders"'
+    other.failCode["customers:delete"] = "23503"
+    useDb(other)
+    const r500 = await del("1")
+    assert.equal(r500.status, 500)
+    assert.deepEqual(await r500.json(), { error: "Failed to delete customers" })
+    const plain = dbWith()
+    plain.failOn["customers:delete"] = "boom"
+    useDb(plain)
+    assert.deepEqual(await (await del("1")).json(), { error: "Failed to delete customers" })
+    // success and bad ids unchanged
+    const ok = dbWith()
+    useDb(ok)
+    const r200 = await del("2")
+    assert.equal(r200.status, 200)
+    assert.deepEqual(await r200.json(), { success: true })
+    assert.deepEqual(ok.tables.customers.map((c: any) => c.customer_id), [1])
+    assert.equal((await del("x")).status, 400)
+  } finally {
+    console.error = silenced
+  }
+})

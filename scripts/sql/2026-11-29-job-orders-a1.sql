@@ -1,5 +1,5 @@
 -- WRITTEN, NOT APPLIED. Maintenance job orders, phase A1 (tables only). The owner applies this file later.
--- Additive only: eight new tables, nothing existing is changed. Safe to run twice (create table if not exists).
+-- Additive only: eight new tables and their indexes, nothing existing is changed. Safe to run twice (create table if not exists).
 -- Row level security is on with no policies: the tables are reached only through the server routes (service role).
 
 create table if not exists public.customer_sites (
@@ -16,7 +16,7 @@ create table if not exists public.job_orders (
   id bigint generated always as identity primary key,
   created_at timestamptz default now(),
   job_number varchar(50) unique not null,
-  customer_id bigint not null,
+  customer_id bigint not null references public.customers(customer_id) on delete restrict,
   site_id bigint references public.customer_sites(id),
   machine text,
   problem text,
@@ -50,7 +50,9 @@ create table if not exists public.job_order_slip_drafts (
   read_data jsonb,
   status text default 'to_check' check (status in ('to_check', 'confirmed', 'rejected')),
   job_id bigint references public.job_orders(id),
-  reject_reason text
+  reject_reason text,
+  rejected_by int references public.users(user_id) on delete set null,
+  rejected_at timestamptz
 );
 
 create table if not exists public.job_order_visits (
@@ -98,6 +100,14 @@ create table if not exists public.job_order_events (
   action text not null,
   details jsonb
 );
+
+-- Lookups by job (order page, attention list), by status (lists) and by customer (repeat check, customer delete).
+create index if not exists job_order_assignments_job_id_idx on public.job_order_assignments (job_id);
+create index if not exists job_order_visits_job_id_idx on public.job_order_visits (job_id);
+create index if not exists job_order_parts_job_id_idx on public.job_order_parts (job_id);
+create index if not exists job_order_events_job_id_idx on public.job_order_events (job_id);
+create index if not exists job_orders_status_idx on public.job_orders (status);
+create index if not exists job_orders_customer_id_idx on public.job_orders (customer_id);
 
 alter table public.customer_sites enable row level security;
 alter table public.job_orders enable row level security;

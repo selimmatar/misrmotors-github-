@@ -87,3 +87,10 @@ test("module header: button for CEO/admin only", async () => {
   assert.ok(src.includes("/api/job-orders/booklets/print?from="))
   assert.ok(/mayFlip && <BookletPrint/.test(src))
 })
+
+test("final fix 7: the job number box is left to right, JOB- first and the blank line after it", () => {
+  const html = jobSlipBookletHtml({ from: 1, to: 1, logoDataUri: LOGO })
+  const cell = html.match(/<div class="c"><b>رقم الطلب:<\/b>([\s\S]*?)<\/div>/)![1]
+  assert.match(cell, /^\s*<span class="jn" dir="ltr"><i>JOB-<\/i><span class="l"><\/span><\/span>\s*$/)
+  assert.match(html, /\.a5 \.jn\{[^}]*display:inline-flex[^}]*\}/)
+})

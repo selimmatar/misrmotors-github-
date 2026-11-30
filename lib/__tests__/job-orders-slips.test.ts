@@ -239,3 +239,32 @@ test("unsure: the reader's camelCase names come out as the stored field names, a
   assert.match(src, /new Set\(unsureFields\(read\.unsure\)\)/)
   assert.match(src, /hot\("arrived_at"\)/)
 })
+
+test("final fix 1: reject records who rejected the slip and when", async () => {
+  const db = make()
+  const r: any = await rejectSlip(db, { id: 7, name: "Mona" }, 1, "blurry")
+  assert.equal(r.ok, true)
+  const row = db.tables.job_order_slip_drafts[0]
+  assert.equal(row.rejected_by, 7)
+  assert.ok(!Number.isNaN(Date.parse(row.rejected_at)), "rejected_at is a timestamp")
+  const r2: any = await rejectSlip(make(), { id: null, name: "" }, 1, "blurry")
+  assert.equal(r2.ok, true)
+  assert.equal(r2.draft.rejected_by, null)
+})
+
+test("final fix 5: a slip number typed with Arabic digits is saved and checked in Latin digits", async () => {
+  const db = make()
+  const r: any = await confirmVisit(db, actor, 1, input({ slipNumber: "mh-٠١٢٣" }))
+  assert.equal(r.ok, true)
+  assert.equal(r.visit.slip_number, "MH-0123")
+  // the same number in Arabic digits collides with the one already saved
+  const db2 = make({
+    job_order_visits: [{ id: 5, job_id: 2, slip_number: "MH-0123" }],
+  })
+  const dup: any = await confirmVisit(db2, actor, 1, input({ slipNumber: "MH-٠١٢٣" }))
+  assert.equal(dup.ok, false)
+  assert.equal(dup.status, 409)
+  assert.match(dup.error, /JOB-2026-0002/)
+  // the length check still answers 400 (no silent cut)
+  assert.equal(((await confirmVisit(make(), actor, 1, input({ slipNumber: "٠".repeat(51) }))) as any).status, 400)
+})

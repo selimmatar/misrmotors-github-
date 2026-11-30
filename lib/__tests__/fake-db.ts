@@ -92,6 +92,8 @@ export class FakeDb {
   tables: Record<string, Row[]> = {}
   /** "table:op" -> error message; the statement fails (always) */
   failOn: Record<string, string> = {}
+  /** "table:op" -> the error code a failOn failure carries (default XX000), e.g. 42P01 for a missing table */
+  failCode: Record<string, string> = {}
   /** "table:op" -> number of calls that still succeed before the failure in failOn starts */
   failAfter: Record<string, number> = {}
   seq: Record<string, number> = {}
@@ -253,7 +255,7 @@ class Query {
     if (!message) return null
     const allowed = this.db.failAfter[key] || 0
     if (this.db.calls[key] <= allowed) return null
-    return { data: null, error: { message, code: "XX000" } }
+    return { data: null, error: { message, code: this.db.failCode[key] || "XX000" } }
   }
   private shape(rows: Row[]) {
     let out = rows

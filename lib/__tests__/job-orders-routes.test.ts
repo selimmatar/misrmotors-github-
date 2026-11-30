@@ -7,7 +7,8 @@ import { ruleFor, allows } from "../auth/permissions"
 
 const make = () =>
   new FakeDb({
-    // the switch is on, so the gate lets these handler calls (no login headers) through; the gate itself is job-orders-access
+    // the switch is on and AUTH_MODE is unset ("off"), so the gate lets these handler calls (no login headers) through;
+    // with logins on a request without roles gets 403 (job-orders-access tests the gate)
     company_settings: [{ setting_key: "job_orders_live", setting_value: "true" }],
     customers: [{ customer_id: 1, customer_name: "Acme" }],
     hr_employees: [1, 2, 3].map((employee_id) => ({ employee_id })),
