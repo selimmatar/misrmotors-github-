@@ -249,3 +249,28 @@ test("every new t() key exists in English and Arabic", () => {
     assert.ok(ar.includes(`"${k}":`), `AR ${k}`)
   }
 })
+
+test("the slip check screen (client) does not pull in the server-side slip reader", async () => {
+  const src = read("components/job-orders/slip-check.tsx")
+  assert.doesNotMatch(src, /from "[^"]*slip-read"/)
+  assert.match(src, /from "@\/lib\/job-orders\/unsure"/)
+  const unsure = read("lib/job-orders/unsure.ts")
+  assert.doesNotMatch(unsure, /^import /m, "dependency-free")
+  assert.match(read("lib/job-orders/slip-read.ts"), /from "\.\/unsure"/)
+  const { unsureFields } = await import("../job-orders/unsure")
+  assert.deepEqual(unsureFields(["arrived"]), ["arrived_at"])
+  // no client file under components/ imports slip-read, photo-reader or the photo storage
+  for (const f of fs.readdirSync(path.join(REPO, "components/job-orders"))) {
+    assert.doesNotMatch(read(`components/job-orders/${f}`), /slip-read|photo-reader|maintenance-photos/, f)
+  }
+})
+
+test("the 'today only' filter is cleared on every other way of changing screen and can be cleared by hand", () => {
+  const dash = read("components/dashboard/dashboard.tsx")
+  assert.match(dash, /useEffect\(\(\) => \{[^}]*keepToday[^}]*setJobToday\(false\)[^}]*\}, \[activeModule\]\)/)
+  assert.match(dash, /keepToday\.current = today/)
+  const mod = read("components/modules/job-orders-module.tsx")
+  assert.match(mod, /onClearToday/)
+  assert.match(mod, /t\("jobs\.today-chip"\)/)
+  assert.match(mod, /t\("jobs\.today-clear"\)/)
+})

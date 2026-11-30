@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast"
 import { useI18n } from "@/lib/i18n-context"
 import { ZONES, type SlipRead } from "@/lib/job-orders/types"
-import { unsureFields } from "@/lib/job-orders/slip-read"
+import { unsureFields } from "@/lib/job-orders/unsure"
 import { RESULT_KEY, ZONE_KEY, api, clock, errorText } from "@/components/job-orders/shared"
 import { WorkerPicker, type Person } from "@/components/job-orders/worker-picker"
 import { cn } from "@/lib/utils"

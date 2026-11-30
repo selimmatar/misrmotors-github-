@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { Loader2, Plus } from "lucide-react"
+import { Loader2, Plus, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -26,6 +26,7 @@ export function JobOrdersModule({ roles, initialTab = "jobs", todayOnly = false 
   const [tab, setTab] = useState<JobTab>(initialTab)
   const [openJob, setOpenJob] = useState<number | null>(null)
   const [creating, setCreating] = useState(false)
+  const [today, setToday] = useState(todayOnly)
   const [slipCount, setSlipCount] = useState<number | null>(null)
   const mayFlip = roles.includes("ceo") || roles.includes("admin")
 
@@ -64,7 +65,7 @@ export function JobOrdersModule({ roles, initialTab = "jobs", todayOnly = false 
         </TabsList>
         <TabsContent value="jobs" className="flex flex-col gap-4">
           {creating && <NewJobForm onCancel={() => setCreating(false)} onCreated={(id) => { setCreating(false); setOpenJob(id) }} />}
-          <JobsList onOpen={setOpenJob} todayOnly={todayOnly} />
+          <JobsList onOpen={setOpenJob} todayOnly={today} onClearToday={() => setToday(false)} />
         </TabsContent>
         <TabsContent value="slips">
           <SlipCheck onChanged={refreshCount} />
@@ -77,7 +78,7 @@ export function JobOrdersModule({ roles, initialTab = "jobs", todayOnly = false 
   )
 }
 
-function JobsList({ onOpen, todayOnly }: { onOpen: (id: number) => void; todayOnly: boolean }) {
+function JobsList({ onOpen, todayOnly, onClearToday }: { onOpen: (id: number) => void; todayOnly: boolean; onClearToday: () => void }) {
   const { t, language } = useI18n()
   const [status, setStatus] = useState(ALL)
   const [q, setQ] = useState("")
@@ -128,7 +129,19 @@ function JobsList({ onOpen, todayOnly }: { onOpen: (id: number) => void; todayOn
           </SelectContent>
         </Select>
       </div>
-      {todayOnly && <p className="text-xs text-muted-foreground">{t("jobs.today-filter")}</p>}
+      {todayOnly && (
+        <div className="flex">
+          <button
+            type="button"
+            onClick={onClearToday}
+            aria-label={t("jobs.today-clear")}
+            className="inline-flex items-center gap-1 rounded-full border bg-muted px-3 py-1 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {t("jobs.today-chip")}
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
+        </div>
+      )}
       {failed && <p className="text-sm text-muted-foreground">{t("jobs.load-failed")}</p>}
       {!jobs && !failed && <Loader2 className="h-5 w-5 animate-spin" aria-label={t("jobs.loading")} />}
       {jobs && jobs.length === 0 && <p className="text-sm text-muted-foreground">{t("jobs.no-jobs")}</p>}

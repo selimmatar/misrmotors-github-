@@ -228,7 +228,7 @@ test("a late reading does not overwrite a checked slip", async () => {
 })
 
 test("unsure: the reader's camelCase names come out as the stored field names, and the check form flags them", async () => {
-  const { unsureFields } = await import("../job-orders/slip-read")
+  const { unsureFields } = await import("../job-orders/unsure")
   const read = normalizeSlipRead({ slipNumber: "MH-1", arrived: "09:10", unsure: ["arrived", "workDone", "workers", "date", "found"] } as any)
   assert.deepEqual(read.unsure, ["arrived_at", "work_done", "worker_names", "visit_date", "found"])
   assert.deepEqual(unsureFields(["arrived"]), ["arrived_at"])

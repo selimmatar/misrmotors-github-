@@ -135,9 +135,16 @@ export function Dashboard({ user: account, onLogout }: DashboardProps) {
   const mayJobs = roles.includes("ceo") || roles.includes("admin") || jobsLive
   const [jobTab, setJobTab] = useState<JobTab>("jobs")
   const [jobToday, setJobToday] = useState(false)
+  // The "today only" filter belongs to the dashboard tile that set it: any other way of changing screen clears it.
+  const keepToday = useRef(false)
+  useEffect(() => {
+    if (keepToday.current) keepToday.current = false
+    else setJobToday(false)
+  }, [activeModule])
   const openJobTab = (tab: JobTab, today = false) => {
     setJobTab(tab)
     setJobToday(today)
+    keepToday.current = today
     setActiveModule("job-orders")
   }
 

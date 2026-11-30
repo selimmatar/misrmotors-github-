@@ -2,6 +2,7 @@
 // manager confirms it (confirmVisit). Mirrors lib/maintenance-photos.ts, which stays untouched.
 import { readPhoto, type PhotoRequest } from "../photo-reader"
 import { handNumber } from "../maintenance-photos"
+import { unsureFields } from "./unsure"
 import { MAX_VISIT_WORKERS, ZONES, type PartState, type SlipRead, type VisitResult, type Zone } from "./types"
 
 const RESULTS: VisitResult[] = ["fixed", "needs_parts", "another_visit"]
@@ -78,25 +79,6 @@ export function normalizeSlipRead(raw: unknown, defaultYear: number = new Date()
     customer_signed_name: text(r.customerSignedName, 200),
     unsure: unsureFields((Array.isArray(r.unsure) ? r.unsure : []).map((u) => text(u, 40))).slice(0, 20),
   }
-}
-
-// The reader names fields the way the request asks (camelCase); the stored reading and the check form use snake_case.
-const UNSURE_NAMES: Record<string, string> = {
-  slipNumber: "slip_number",
-  jobNumber: "job_number",
-  date: "visit_date",
-  visitDate: "visit_date",
-  arrived: "arrived_at",
-  finished: "finished_at",
-  workDone: "work_done",
-  customerSignedName: "customer_signed_name",
-  customerName: "customer_name",
-  workers: "worker_names",
-}
-
-/** The reader's "unsure" names as the stored field names (names already in stored form pass through). */
-export function unsureFields(list: unknown): string[] {
-  return (Array.isArray(list) ? list : []).map((u) => String(u ?? "").trim()).filter(Boolean).map((u) => UNSURE_NAMES[u] ?? u)
 }
 
 export function slipReadRequest(image: string, mediaType: string): PhotoRequest {
