@@ -205,6 +205,14 @@ export async function correctPurchase(db: any, actor: Actor, purchaseId: number,
   if (!old) return fail(404, "Purchase not found.", "سجل المشتريات غير موجود.")
   const busy = fail(409, `${old.pur_number} was already corrected.`, `تم تصحيح سجل المشتريات ${old.pur_number} بالفعل.`)
   if (!CORRECTABLE.includes(old.state)) return busy
+  // a purchase paid from an advance that is now settled stays as it is: correcting it would reopen a closed balance
+  if (old.advance_id !== null && old.advance_id !== undefined) {
+    const { data: adv, error: aErr } = await db.from("job_order_advances").select("id, es_number, state").eq("id", old.advance_id).maybeSingle()
+    if (aErr) return dbFail(aErr)
+    if (adv && adv.state !== "open") {
+      return fail(409, `${adv.es_number} is settled: ${old.pur_number} cannot be corrected.`, `إذن الصرف ${adv.es_number} مُسوّى: لا يمكن تصحيح سجل المشتريات ${old.pur_number}.`)
+    }
+  }
   const jobId = Number(old.job_id)
   const checked = await check(db, jobId, Number(old.worker_id), input)
   if (!checked.ok) return checked

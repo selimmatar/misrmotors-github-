@@ -266,11 +266,11 @@ export async function recordAdvancePayment(
   if (input.kind === "company_paid" && c > cents(balance.owedToWorker)) {
     return fail(400, "The amount is more than the company owes the worker.", "المبلغ أكبر من المستحق للفني")
   }
-  // re-read the state with a guarded no-op update just before writing, so a payment does not land on an advance
-  // that was settled while this one was being checked (settleAdvance re-checks after its own update as well)
-  const { data: still, error: gErr } = await db.from("job_order_advances").update({ state: "open" }).eq("id", adv.id).eq("state", "open").select("id")
+  // re-read the state just before writing. This only narrows the window, it is not atomic: a settle that finishes
+  // between this read and the insert can still see the payment land after it (only a database trigger closes that)
+  const { data: still, error: gErr } = await db.from("job_order_advances").select("id, state").eq("id", adv.id).maybeSingle()
   if (gErr) return dbFail(gErr)
-  if (!still || still.length === 0) return settledFail(adv.es_number)
+  if (!still || still.state !== "open") return settledFail(adv.es_number)
 
   const { error: iErr } = await db
     .from("job_order_advance_payments")
@@ -334,7 +334,11 @@ export async function settleAdvance(db: any, actor: Actor, advanceId: number): P
   }
   if (after) {
     const { error: rErr } = await db.from("job_order_advances").update({ state: "open", settled_by: null, settled_at: null }).eq("id", adv.id).eq("state", "settled")
-    if (rErr) console.error(`job advances: ${adv.es_number} settled but its re-check failed and it could not be reopened`, rErr?.message ?? rErr)
+    if (rErr) {
+      // the advance may now be settled with a balance or a purchase still to check: say so, not a plain 409
+      console.error(`job advances: ${adv.es_number} settled but its re-check failed and it could not be reopened`, rErr?.message ?? rErr)
+      return dbFail(rErr)
+    }
     return after
   }
   for (const jobId of await linkedJobs(db, Number(adv.id))) {

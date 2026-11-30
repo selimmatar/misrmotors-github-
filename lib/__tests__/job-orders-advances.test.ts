@@ -490,3 +490,46 @@ test("the settle screen: labels, buttons and the new events have EN and AR keys,
   assert.match(shared, /advance_payment: "jobs\.event\.advance_payment"/)
   assert.match(shared, /advance_settled: "jobs\.event\.advance_settled"/)
 })
+
+test("fix 1: a confirmed purchase on a settled advance cannot be corrected (not even to paid by the company)", async () => {
+  const db = make()
+  const id = await advanceOf(db, 200)
+  const p = await bought(db, id, 200)
+  assert.equal(((await settleAdvance(db, actor, id)) as any).ok, true)
+  const { workerId: _w, advanceId: _a, ...rest } = buy(id, 150)
+  for (const fix of [{ ...rest, paidBy: "company" as const, advanceId: null }, { ...rest, advanceId: id }]) {
+    const r: any = await correctPurchase(db, actor, p.id, fix)
+    assert.equal(r.status, 409, JSON.stringify(r))
+    assert.ok(r.errorAr)
+  }
+  assert.equal(db.tables.job_order_purchases.find((x: any) => x.id === p.id).state, "confirmed")
+  assert.equal(db.tables.job_order_purchases.length, 1)
+  assert.deepEqual(await advanceBalance(db, id), { amount: 200, spent: 200, returned: 0, companyPaid: 0, left: 0, owedToWorker: 0 })
+})
+
+test("fix 2: settle re-check fails and the reopen update errors → 500 (state uncertain)", async () => {
+  const db = make()
+  const id = await advanceOf(db, 100)
+  await recordAdvancePayment(db, actor, id, { kind: "worker_returned", amount: 100 })
+  const from = db.from.bind(db)
+  db.from = (table: string) => {
+    const q = from(table)
+    if (table === "job_order_advances") {
+      const update = q.update.bind(q)
+      q.update = (vals: any) => {
+        if (vals?.state === "settled") {
+          db.tables.job_order_purchases.push({ id: 901, pur_number: "PUR-Y", job_id: 5, worker_id: 3, advance_id: id, paid_by: "advance", state: "to_check", made_by: 9 })
+        }
+        if (vals?.state === "open" && vals?.settled_by === null) {
+          const broken: any = { eq: () => broken, select: () => broken, then: (ok: any) => ok({ data: null, error: { message: "boom" } }) }
+          return broken
+        }
+        return update(vals)
+      }
+    }
+    return q
+  }
+  const r: any = await settleAdvance(db, actor, id)
+  assert.equal(r.status, 500, JSON.stringify(r))
+  assert.equal(db.tables.job_order_events.filter((e: any) => e.action === "advance_settled").length, 0)
+})
