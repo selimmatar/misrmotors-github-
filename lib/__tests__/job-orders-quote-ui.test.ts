@@ -103,3 +103,52 @@ test("worker-facing files import nothing from pricing", () => {
   const files = ["app/m/[secret]/page.tsx", ...fs.readdirSync(path.join(REPO, "components/worker-upload")).map((f) => `components/worker-upload/${f}`)]
   for (const f of files) assert.doesNotMatch(read(f), /job-orders\/pricing|quote-panel|quote-actions/, f)
 })
+
+// Final review fixes (I1-I4)
+import { canPriceJob } from "../job-orders/quote-rules"
+import { call } from "./route-harness"
+
+test("I1: «Approve quotations» leaves job quotations out", () => {
+  assert.match(read("components/modules/approve-sales-quotations-module.tsx"), /!q\.converted_so && !q\.job_number/)
+})
+
+test("I2: the quotation editor (PATCH) refuses a job quotation", async () => {
+  const db = make()
+  const m: any = await makeJobQuote(db, actor, 5, input)
+  useDb(db)
+  const route = await import("../../app/api/sales-quotations/route")
+  const r = await call(route.PATCH as any, "PATCH", { quotation_id: m.quote.quotation_id, items: [{ product_name: "X", quantity: 1, unit_price: 1 }] })
+  assert.equal(r.status, 409)
+  assert.match(String(r.body.errorAr), /صفحة الأمر/)
+})
+
+test("I3: a final quote does not block a new one when a later visit needs parts", () => {
+  assert.equal(canPriceJob("waiting_parts", null, 2), true)
+  assert.equal(canPriceJob("waiting_parts", "draft", 2), true)
+  assert.equal(canPriceJob("waiting_parts", "other_price", 2), true)
+  assert.equal(canPriceJob("waiting_parts", "approved", 2), true)
+  assert.equal(canPriceJob("waiting_parts", "refused", 2), true)
+  assert.equal(canPriceJob("getting_parts", "approved", 2), false)
+  assert.equal(canPriceJob("quote_refused", "refused", 2), false)
+  assert.equal(canPriceJob("waiting_customer", "sent", 2), false)
+  assert.equal(canPriceJob("closed", null, 2), false)
+  assert.equal(canPriceJob("waiting_parts", null, 0), false)
+  assert.match(read("components/job-orders/parts-quote-panel.tsx"), /canPriceJob\(/)
+})
+
+test("I4: a job closed while «موافق» is saved keeps no reserved stock", async () => {
+  const db = make(10)
+  const m: any = await makeJobQuote(db, actor, 5, input)
+  await sendJobQuote(db, actor, m.quote.id)
+  const orig = db.from.bind(db)
+  db.from = (t: string) => {
+    if (t === "job_order_reservations") db.tables.job_orders.find((j: any) => j.id === 5).status = "closed"
+    return orig(t)
+  }
+  const r: any = await answerJobQuote(db, actor, m.quote.id, "approved")
+  db.from = orig
+  assert.equal(r.ok, false)
+  assert.equal(r.status, 409)
+  assert.deepEqual(db.tables.job_order_reservations.filter((x: any) => x.state === "reserved"), [])
+  assert.equal(db.tables.job_order_quotes.find((q: any) => q.id === m.quote.id).status, "sent")
+})

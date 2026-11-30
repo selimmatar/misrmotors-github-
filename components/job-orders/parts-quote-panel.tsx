@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
 import { useI18n } from "@/lib/i18n-context"
 import type { QuotePanel } from "@/lib/job-orders/quote-panel"
+import { canPriceJob } from "@/lib/job-orders/quote-rules"
 import { api, errorText } from "@/components/job-orders/shared"
 
 // Job orders A2a: the manager prices the parts the last visit needs, makes the customer's quotation (a normal sales
@@ -89,7 +90,7 @@ export function PartsQuotePanel({ jobId, jobStatus, onChanged }: { jobId: number
 
   const quote = data.quote
   const ended = jobStatus === "closed" || jobStatus === "cancelled"
-  const canPrice = !ended && data.neededParts.length > 0 && (!quote || EDITABLE.includes(quote.status))
+  const canPrice = canPriceJob(jobStatus, quote?.status ?? null, data.neededParts.length)
   const fail = (r: { data: any }) => toast({ title: t("message.error"), description: errorText(r.data, language, t("jobs.save-failed")), variant: "destructive" })
   const after = (title: string) => {
     toast({ title })
@@ -311,7 +312,7 @@ export function PartsQuotePanel({ jobId, jobStatus, onChanged }: { jobId: number
               {t("jobs.quote.total")}: {total ?? "-"}
             </p>
             <Button type="button" className="self-start" disabled={saving} onClick={save}>
-              {quote ? t("jobs.quote.save") : t("jobs.quote.create")}
+              {quote && EDITABLE.includes(quote.status) ? t("jobs.quote.save") : t("jobs.quote.create")}
             </Button>
           </>
         )}

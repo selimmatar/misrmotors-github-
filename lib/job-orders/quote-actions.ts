@@ -302,6 +302,14 @@ export async function answerJobQuote(
       }
     }
     reserved = rows.map((r) => ({ product_id: r.product_id, quantity: r.quantity }))
+    // The job may have been closed or cancelled while this answer was saved: its close released nothing yet, so the
+    // new reservations would hold stock on a closed job for good. Take them back and leave the quote unanswered.
+    const { data: now } = await db.from("job_orders").select("status").eq("id", q.quote.job_id).maybeSingle()
+    if (now && (now.status === "closed" || now.status === "cancelled")) {
+      if (rows.length > 0) await releaseJobReservations(db, actor, q.quote.job_id)
+      await undoClaim()
+      return fail(409, "This job was closed meanwhile.", "تم إغلاق هذا الأمر في هذه الأثناء.")
+    }
   }
   if (answer === "refused") {
     const { error } = await db.from("sales_quotations").update({ status: "rejected", updated_at: at }).eq("id", q.quote.quotation_id)

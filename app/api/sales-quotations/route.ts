@@ -8,6 +8,7 @@ import { anyLineWantsPicture, hasQuotationPictureColumn, pictureField, productPi
 import { type NextRequest, NextResponse } from "next/server"
 import { badNumberResponse, cleanManualNumber, insertWithNumber, numberTakenResponse } from "@/lib/doc-number"
 import { readOptional } from "@/lib/job-orders/a2-read"
+import { isJobQuotation, JOB_QUOTE_LOCKED } from "@/lib/job-orders/quote-actions"
 
 export const dynamic = "force-dynamic"
 
@@ -209,6 +210,8 @@ export async function PATCH(request: NextRequest) {
     if (currentError || !current) {
       return NextResponse.json({ error: "Quotation not found" }, { status: 404 })
     }
+    // A job-order quotation is priced on the job page only, so its document and the job's lines never drift apart.
+    if (await isJobQuotation(admin, quotationId)) return NextResponse.json(JOB_QUOTE_LOCKED, { status: 409 })
 
     const lockReason = await getQuotationLockReason(admin, current)
     if (lockReason) {

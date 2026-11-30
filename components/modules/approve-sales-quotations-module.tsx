@@ -118,9 +118,10 @@ export function ApproveSalesQuotationsModule({ userRole, embedded = false, openQ
       
       const data = await response.json()
       // Get quotations with pending/draft status
-      // Quotations already converted into a sales order (converted_so) are not listed again.
+      // Quotations already converted into a sales order (converted_so) are not listed again. A job-order quotation
+      // (job_number) is answered on the job page, never approved here.
       const pendingQuotations = (data.quotations || []).filter(
-        (q: any) => (q.status === "sent" || q.status === "pending") && !q.converted_so,
+        (q: any) => (q.status === "sent" || q.status === "pending") && !q.converted_so && !q.job_number,
       )
       
       setQuotations(pendingQuotations)
