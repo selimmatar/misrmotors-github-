@@ -24,7 +24,7 @@ export function navItemsForRoles(roles: UserRole[]): NavItem[] {
   return out
 }
 
-/** The same menu plus the job-order screens: CEO/admin always, the maintenance role only when `live`. */
+/** The same menu plus the job-order screens (maintenance when `live`) and the إذن صرف screen (accountant when `live`); CEO/admin always. */
 export function navItemsWithJobOrders(roles: UserRole[], live: boolean): NavItem[] {
   return withJobOrderItems(navItemsForRoles(roles), roles, live)
 }
@@ -36,5 +36,7 @@ export function effectiveRoleFor(moduleId: string, roles: UserRole[]): UserRole 
   if (moduleId === "job-orders" || moduleId === "maintenance-dashboard") {
     return ordered.find((r) => r === "maintenance") ?? ordered[0]
   }
+  // the إذن صرف screen belongs to the accountant (or, failing that, the top role)
+  if (moduleId === "job-advances") return ordered.find((r) => r === "accountant") ?? ordered[0]
   return ordered.find((r) => (ROLE_MODULES[r] || []).some((i) => i.id === moduleId)) ?? ordered[0]
 }

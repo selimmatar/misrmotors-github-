@@ -71,6 +71,7 @@ export const EVENT_KEY: Record<string, string> = {
   quote_approved: "jobs.event.quote_approved",
   quote_refused: "jobs.event.quote_refused",
   quote_other_price: "jobs.event.quote_other_price",
+  advance_made: "jobs.event.advance_made",
 }
 
 export const clock = (v: unknown): string => {

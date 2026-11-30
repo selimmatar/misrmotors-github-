@@ -51,6 +51,7 @@ import { OperationsManagementModule } from "@/components/modules/operations-mana
 import { MaintenanceQuickInvoiceModule } from "@/components/modules/maintenance-quick-invoice-module"
 import { MaintenanceWorkersModule } from "@/components/modules/maintenance-workers-module"
 import { JobOrdersModule } from "@/components/modules/job-orders-module"
+import { AdvancesScreen } from "@/components/job-orders/advances-screen"
 import { MaintenanceDashboardModule, type JobTab } from "@/components/modules/maintenance-dashboard-module"
 import type { User } from "@/lib/types"
 
@@ -103,6 +104,7 @@ type ModuleType =
   | "maintenance-workers"
   | "job-orders"
   | "maintenance-dashboard"
+  | "job-advances"
 
 export function Dashboard({ user: account, onLogout }: DashboardProps) {
   // A person can hold several roles: the menu shows all their screens, and each screen opens with the role that owns it.
@@ -132,7 +134,10 @@ export function Dashboard({ user: account, onLogout }: DashboardProps) {
   const { refreshLists } = useAppContext()
   // Job orders: CEO and admin always; the maintenance role only while the switch is on.
   const jobsLive = useJobOrdersLive(roles)
-  const mayJobs = roles.includes("ceo") || roles.includes("admin") || jobsLive
+  const top = roles.includes("ceo") || roles.includes("admin")
+  const mayJobs = top || (jobsLive && roles.includes("maintenance"))
+  // إذن صرف (A2b): CEO and admin always; the accountant only while the switch is on.
+  const mayAdvances = top || (jobsLive && roles.includes("accountant"))
   const [jobTab, setJobTab] = useState<JobTab>("jobs")
   const [jobToday, setJobToday] = useState(false)
   // The "today only" filter belongs to the dashboard tile that set it: any other way of changing screen clears it.
@@ -171,6 +176,7 @@ export function Dashboard({ user: account, onLogout }: DashboardProps) {
 
   const renderModule = () => {
     if (mayJobs && activeModule === "maintenance-dashboard") return <MaintenanceDashboardModule onOpenTab={openJobTab} />
+    if (mayAdvances && activeModule === "job-advances") return <AdvancesScreen roles={roles} />
     if (mayJobs && activeModule === "job-orders") return <JobOrdersModule key={`${jobTab}-${jobToday}`} roles={roles} initialTab={jobTab} todayOnly={jobToday} />
     if (user.role === "admin") {
       if (activeModule === "system-health") {

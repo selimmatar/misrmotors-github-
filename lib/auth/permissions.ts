@@ -21,6 +21,7 @@ const CUSTOMER_MONEY: UserRole[] = ["accountant", "sales-rep"]
 const ACCOUNTANT: UserRole[] = ["accountant"]
 const QUICK_INVOICE: UserRole[] = ["maintenance", "accountant"]
 const JOBS: UserRole[] = ["maintenance"]
+const ACCOUNTANT_AND_JOBS: UserRole[] = ["accountant", "maintenance"]
 
 const rule = (prefix: string, read: Access, write: Access): Rule => ({ prefix, read, write })
 
@@ -97,6 +98,9 @@ export const RULES: Rule[] = [
   // The shared invoice number sequence (owner, 2026-11-21): the accountant's panel on the AR Maintenance tab. Without
   // this it fell under /api/maintenance, so a sales rep could set the starting number or free a worker's number.
   rule("/api/maintenance/shared-numbers", ACCOUNTANT, ACCOUNTANT),
+  // إذن صرف (job orders A2b): the accountant makes worker cash advances; the maintenance manager may look. The route
+  // also checks the job-orders switch (advancesAccess). Must come before the /api/job-orders rule.
+  rule("/api/job-orders/advances", ACCOUNTANT_AND_JOBS, ACCOUNTANT),
   // Job orders (owner D7): CEO, admin, maintenance
   rule("/api/job-orders", JOBS, JOBS),
   // Reports

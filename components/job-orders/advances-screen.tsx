@@ -1,0 +1,318 @@
+"use client"
+
+import { useCallback, useEffect, useState } from "react"
+import { Loader2, Plus, Printer } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { PageHeader } from "@/components/erp/page-header"
+import { useToast } from "@/hooks/use-toast"
+import { useI18n } from "@/lib/i18n-context"
+import { api, errorText } from "@/components/job-orders/shared"
+
+// إذن صرف (job orders A2b): the accountant hands a worker cash for their open jobs. Pick the worker, tick their jobs,
+// the amount and the reason, «مراجعة» shows a summary, «تأكيد» saves it under the next ES number, «اطبع» opens the A5
+// form for the worker to sign. CEO / admin / accountant make advances; the maintenance manager only looks.
+type Worker = { id: number; name: string; jobs: { id: number; jobNumber: string }[] }
+type Row = {
+  id: number
+  es_number: string
+  created_at: string | null
+  workerName: string
+  jobNumbers: string[]
+  amount: number
+  reason: string
+  state: string
+  balance: { left: number; spent: number; owedToWorker: number }
+}
+
+const REASONS = ["parts", "transport", "other"] as const
+const REASON_KEY: Record<string, string> = { parts: "advances.reason.parts", transport: "advances.reason.transport", other: "advances.reason.other" }
+const money = (n: number) => Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const printUrl = (id: number) => `/api/job-orders/advances/${id}/print`
+
+function NewAdvance({ onDone }: { onDone: (id: number) => void }) {
+  const { t, language } = useI18n()
+  const { toast } = useToast()
+  const [workers, setWorkers] = useState<Worker[] | null>(null)
+  const [workerId, setWorkerId] = useState("")
+  const [jobIds, setJobIds] = useState<number[]>([])
+  const [amount, setAmount] = useState("")
+  const [reason, setReason] = useState("")
+  const [note, setNote] = useState("")
+  const [review, setReview] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    api("/api/job-orders/advances?view=pick").then((r) => setWorkers(r.ok ? r.data?.workers ?? [] : []))
+  }, [])
+
+  const worker = workers?.find((w) => String(w.id) === workerId)
+  const value = Number(amount)
+  const ready = !!worker && jobIds.length > 0 && Number.isFinite(value) && value > 0 && !!reason
+
+  const confirm = async () => {
+    setSaving(true)
+    const r = await api("/api/job-orders/advances", { method: "POST", body: { workerId: Number(workerId), jobIds, amount: value, reason, note } })
+    setSaving(false)
+    if (!r.ok) {
+      toast({ title: errorText(r.data, language, t("advances.save-failed")), variant: "destructive" })
+      return
+    }
+    toast({ title: `${t("advances.saved")} ${r.data.advance.es_number}` })
+    onDone(Number(r.data.advance.id))
+  }
+
+  if (!workers) return <Loader2 className="h-5 w-5 animate-spin" aria-label={t("jobs.loading")} />
+
+  if (review && worker) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("advances.review-title")}</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-2 text-sm">
+          <p>
+            <b>{t("advances.worker")}:</b> {worker.name}
+          </p>
+          <p>
+            <b>{t("advances.jobs")}:</b> <span dir="ltr">{worker.jobs.filter((j) => jobIds.includes(j.id)).map((j) => j.jobNumber).join(", ")}</span>
+          </p>
+          <p>
+            <b>{t("advances.amount")}:</b> <span dir="ltr">{money(value)}</span> {t("advances.egp")}
+          </p>
+          <p>
+            <b>{t("advances.reason")}:</b> {t(REASON_KEY[reason])}
+          </p>
+          {note.trim() && (
+            <p>
+              <b>{t("advances.note")}:</b> {note.trim()}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2 pt-2">
+            <Button type="button" onClick={confirm} disabled={saving}>
+              {saving && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
+              {t("advances.confirm")}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => setReview(false)} disabled={saving}>
+              {t("advances.edit")}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    )
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("advances.new")}</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {workers.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("advances.no-workers")}</p>
+        ) : (
+          <>
+            <div className="flex flex-col gap-2">
+              <Label>{t("advances.worker")}</Label>
+              <Select
+                value={workerId}
+                onValueChange={(v) => {
+                  setWorkerId(v)
+                  setJobIds([])
+                }}
+              >
+                <SelectTrigger aria-label={t("advances.worker")}>
+                  <SelectValue placeholder={t("advances.pick-worker")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {workers.map((w) => (
+                    <SelectItem key={w.id} value={String(w.id)}>
+                      {w.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {worker && (
+              <fieldset className="flex flex-col gap-2">
+                <legend className="text-sm font-medium">{t("advances.jobs")}</legend>
+                {worker.jobs.map((j) => (
+                  <div key={j.id} className="flex items-center gap-2">
+                    <Checkbox
+                      id={`adv-job-${j.id}`}
+                      checked={jobIds.includes(j.id)}
+                      onCheckedChange={(on) => setJobIds((ids) => (on === true ? [...ids, j.id] : ids.filter((x) => x !== j.id)))}
+                    />
+                    <Label htmlFor={`adv-job-${j.id}`} dir="ltr">
+                      {j.jobNumber}
+                    </Label>
+                  </div>
+                ))}
+              </fieldset>
+            )}
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="adv-amount">{t("advances.amount")}</Label>
+              <Input id="adv-amount" type="number" inputMode="decimal" min={0} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className="max-w-48" />
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label>{t("advances.reason")}</Label>
+              <Select value={reason} onValueChange={setReason}>
+                <SelectTrigger aria-label={t("advances.reason")} className="max-w-48">
+                  <SelectValue placeholder={t("advances.pick-reason")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {REASONS.map((r) => (
+                    <SelectItem key={r} value={r}>
+                      {t(REASON_KEY[r])}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="adv-note">{t("advances.note")}</Label>
+              <Textarea id="adv-note" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+            </div>
+            <div>
+              <Button type="button" onClick={() => setReview(true)} disabled={!ready}>
+                {t("advances.review")}
+              </Button>
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+export function AdvancesScreen({ roles }: { roles: readonly string[] }) {
+  const { t, language } = useI18n()
+  const mayMake = roles.includes("ceo") || roles.includes("admin") || roles.includes("accountant")
+  const [state, setState] = useState<"open" | "settled">("open")
+  const [rows, setRows] = useState<Row[] | null>(null)
+  const [failed, setFailed] = useState("")
+  const [creating, setCreating] = useState(false)
+  const [justMade, setJustMade] = useState<number | null>(null)
+
+  const load = useCallback(async () => {
+    setRows(null)
+    const r = await api(`/api/job-orders/advances?state=${state}`)
+    if (r.ok) {
+      setFailed("")
+      setRows(r.data?.advances ?? [])
+    } else {
+      setFailed(errorText(r.data, language, t("advances.load-failed")))
+      setRows([])
+    }
+  }, [state, language, t])
+  useEffect(() => {
+    load()
+  }, [load])
+
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHeader
+        title={t("module.job-advances")}
+        subtitle={t("advances.subtitle")}
+        actions={
+          mayMake && !creating ? (
+            <Button type="button" onClick={() => { setCreating(true); setJustMade(null) }}>
+              <Plus className="me-2 h-4 w-4" />
+              {t("advances.new")}
+            </Button>
+          ) : undefined
+        }
+      />
+
+      {justMade !== null && (
+        <Card>
+          <CardContent className="flex flex-wrap items-center gap-3 pt-6">
+            <span className="text-sm">{t("advances.print-now")}</span>
+            <Button type="button" onClick={() => window.open(printUrl(justMade), "_blank", "noopener")}>
+              <Printer className="me-2 h-4 w-4" />
+              {t("advances.print")}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {creating && (
+        <div className="flex flex-col gap-2">
+          <NewAdvance
+            onDone={(id) => {
+              setCreating(false)
+              setJustMade(id)
+              load()
+            }}
+          />
+          <div>
+            <Button type="button" variant="ghost" onClick={() => setCreating(false)}>
+              {t("advances.cancel")}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <div className="flex gap-2" role="group" aria-label={t("advances.filter")}>
+        <Button type="button" variant={state === "open" ? "default" : "outline"} aria-pressed={state === "open"} onClick={() => setState("open")}>
+          {t("advances.state.open")}
+        </Button>
+        <Button type="button" variant={state === "settled" ? "default" : "outline"} aria-pressed={state === "settled"} onClick={() => setState("settled")}>
+          {t("advances.state.settled")}
+        </Button>
+      </div>
+
+      {failed && <p className="text-sm text-destructive">{failed}</p>}
+      {rows === null ? (
+        <Loader2 className="h-5 w-5 animate-spin" aria-label={t("jobs.loading")} />
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{t("advances.empty")}</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b text-start">
+                <th className="p-2 text-start">{t("advances.number")}</th>
+                <th className="p-2 text-start">{t("advances.date")}</th>
+                <th className="p-2 text-start">{t("advances.worker")}</th>
+                <th className="p-2 text-start">{t("advances.jobs")}</th>
+                <th className="p-2 text-start">{t("advances.reason")}</th>
+                <th className="p-2 text-end">{t("advances.amount")}</th>
+                <th className="p-2 text-end">{t("advances.spent")}</th>
+                <th className="p-2 text-end">{t("advances.left")}</th>
+                <th className="p-2">
+                  <span className="sr-only">{t("advances.print")}</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((a) => (
+                <tr key={a.id} className="border-b">
+                  <td className="p-2" dir="ltr">{a.es_number}</td>
+                  <td className="p-2" dir="ltr">{(a.created_at ?? "").slice(0, 10)}</td>
+                  <td className="p-2">{a.workerName}</td>
+                  <td className="p-2" dir="ltr">{a.jobNumbers.join(", ")}</td>
+                  <td className="p-2">{t(REASON_KEY[a.reason] ?? "advances.reason.other")}</td>
+                  <td className="p-2 text-end" dir="ltr">{money(a.amount)}</td>
+                  <td className="p-2 text-end" dir="ltr">{money(a.balance.spent)}</td>
+                  <td className="p-2 text-end" dir="ltr">{money(a.balance.left)}</td>
+                  <td className="p-2">
+                    <Button type="button" variant="outline" size="sm" onClick={() => window.open(printUrl(a.id), "_blank", "noopener")}>
+                      <Printer className="me-2 h-4 w-4" />
+                      {t("advances.print")}
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}

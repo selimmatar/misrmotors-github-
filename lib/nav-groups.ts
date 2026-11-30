@@ -38,6 +38,7 @@ export const MODULE_GROUP: Readonly<Record<string, GroupId>> = {
   "maintenance-invoices": "finance",
   "maintenance-quick-invoice": "finance",
   "maintenance-workers": "finance",
+  "job-advances": "finance",
   accountant: "finance",
   shipment: "operations",
   "courier-management": "operations",

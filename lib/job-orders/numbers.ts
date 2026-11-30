@@ -12,3 +12,20 @@ export async function nextJobNumber(db: any, year: number): Promise<string> {
   const numbers = ((data || []) as { job_number: string | null }[]).map((r) => r.job_number)
   return jobNumber(year, highestSerial(numbers, "JOB", year) + 1)
 }
+
+// إذن صرف numbers (job orders A2b): ES-0001, ES-0002, … one running series with no year, at least 4 digits.
+export function esNumber(serial: number): string {
+  return `ES-${String(serial).padStart(4, "0")}`
+}
+
+/** Highest existing ES serial + 1. Numbers of any other shape are ignored. */
+export async function nextEsNumber(db: any): Promise<string> {
+  const { data, error } = await db.from("job_order_advances").select("es_number").like("es_number", "ES-%")
+  if (error) throw new Error(error.message || "Could not read advance numbers.")
+  let max = 0
+  for (const r of (data || []) as { es_number: string | null }[]) {
+    const m = /^ES-(\d{1,9})$/.exec(String(r.es_number ?? ""))
+    if (m) max = Math.max(max, Number.parseInt(m[1], 10))
+  }
+  return esNumber(max + 1)
+}

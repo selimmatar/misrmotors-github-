@@ -30,6 +30,7 @@ import {
   Receipt,
   ClipboardList,
   Gauge,
+  HandCoins,
   type LucideIcon,
 } from "lucide-react"
 import type { UserRole } from "@/lib/types"
@@ -149,14 +150,30 @@ export const JOB_ORDER_ITEMS: NavItem[] = [
   { id: "job-orders", label: "module.job-orders", icon: ClipboardList },
 ]
 
-/** The menu with the job-order screens added for the people who may see them (CEO/admin always, maintenance when live). */
+// إذن صرف (job orders A2b): the accountant's worker cash advances. Like the job-order screens it follows the switch:
+// CEO and admin always, the accountant only while job orders are live. Not in ROLE_MODULES for the same reason.
+export const ADVANCE_ITEMS: NavItem[] = [{ id: "job-advances", label: "module.job-advances", icon: HandCoins }]
+
+/**
+ * The menu with the job-order screens added for the people who may see them (CEO/admin always, maintenance when live),
+ * and the إذن صرف screen (CEO/admin always, the accountant when live).
+ */
 export function withJobOrderItems(items: NavItem[], roles: readonly string[], live: boolean): NavItem[] {
   const top = roles.includes("ceo") || roles.includes("admin")
-  if (!top && !(live && roles.includes("maintenance"))) return items
-  const rest = items.filter((i) => !JOB_ORDER_ITEMS.some((j) => j.id === i.id))
-  // Next to the other maintenance screens: before the workers screen or the quick invoice, else at the end.
-  const at = rest.findIndex((i) => i.id === "maintenance-workers" || i.id === "maintenance-quick-invoice")
-  return at < 0 ? [...rest, ...JOB_ORDER_ITEMS] : [...rest.slice(0, at), ...JOB_ORDER_ITEMS, ...rest.slice(at)]
+  let out = items
+  if (top || (live && roles.includes("maintenance"))) {
+    const rest = out.filter((i) => !JOB_ORDER_ITEMS.some((j) => j.id === i.id))
+    // Next to the other maintenance screens: before the workers screen or the quick invoice, else at the end.
+    const at = rest.findIndex((i) => i.id === "maintenance-workers" || i.id === "maintenance-quick-invoice")
+    out = at < 0 ? [...rest, ...JOB_ORDER_ITEMS] : [...rest.slice(0, at), ...JOB_ORDER_ITEMS, ...rest.slice(at)]
+  }
+  if (top || (live && roles.includes("accountant"))) {
+    const rest = out.filter((i) => !ADVANCE_ITEMS.some((j) => j.id === i.id))
+    // with the money screens: after finance reports when there, else at the end
+    const at = rest.findIndex((i) => i.id === "finance-reports")
+    out = at < 0 ? [...rest, ...ADVANCE_ITEMS] : [...rest.slice(0, at + 1), ...ADVANCE_ITEMS, ...rest.slice(at + 1)]
+  }
+  return out
 }
 
 export const ROLE_DISPLAY_NAMES: Record<UserRole, string> = {
