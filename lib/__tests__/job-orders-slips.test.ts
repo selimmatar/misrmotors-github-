@@ -5,7 +5,7 @@ import { FakeDb } from "./fake-db"
 import { normalizeSlipRead, slipReadRequest, readSlipDraft } from "../job-orders/slip-read"
 import { receiveSlipPhoto, confirmVisit, rejectSlip } from "../job-orders/actions"
 
-const actor = { id: "u1", name: "Sara" }
+const actor = { id: 1, name: "Sara" }
 const make = (seed: Record<string, any[]> = {}) =>
   new FakeDb({
     customers: [{ customer_id: 1 }],

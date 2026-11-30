@@ -24,7 +24,7 @@ create table if not exists public.job_orders (
   sales_order_id bigint, -- optional link
   repeat_of bigint references public.job_orders(id),
   job_type text,
-  created_by uuid,
+  created_by int references public.users(user_id) on delete set null,
   updated_at timestamptz
 );
 
@@ -36,7 +36,7 @@ create table if not exists public.job_order_assignments (
   visit_date date,
   answer text default 'pending' check (answer in ('pending', 'accepted', 'declined')),
   decline_reason text,
-  assigned_by uuid,
+  assigned_by int references public.users(user_id) on delete set null,
   unique (job_id, employee_id, visit_date)
 );
 
@@ -67,7 +67,7 @@ create table if not exists public.job_order_visits (
   work_done text,
   result text check (result in ('fixed', 'needs_parts', 'another_visit')),
   customer_signed_name text,
-  confirmed_by uuid
+  confirmed_by int references public.users(user_id) on delete set null
 );
 
 create table if not exists public.job_order_visit_workers (
@@ -93,7 +93,7 @@ create table if not exists public.job_order_events (
   id bigint generated always as identity primary key,
   created_at timestamptz default now(),
   job_id bigint not null references public.job_orders(id),
-  actor uuid,
+  actor int references public.users(user_id) on delete set null,
   actor_name text,
   action text not null,
   details jsonb

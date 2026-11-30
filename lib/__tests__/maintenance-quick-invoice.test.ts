@@ -48,7 +48,7 @@ test("M1. the maintenance role exists, has one screen and a label", () => {
   assert.ok(made.ok && made.value.roles[0] === "maintenance")
 })
 
-test("M2. the maintenance role reaches only the quick invoice route and its own session", () => {
+test("M2. the maintenance role reaches only the quick invoice route, job orders and its own session", () => {
   const paths = apiPaths(path.join(ROOT, "app/api"))
   assert.ok(paths.length > 100)
   const reachable: string[] = []
@@ -60,7 +60,7 @@ test("M2. the maintenance role reaches only the quick invoice route and its own 
       if (allows(rule, method, ["maintenance"])) reachable.push(`${method} ${p}`)
     }
   }
-  const outside = reachable.filter((r) => !/ \/api\/(maintenance\/quick-invoice|auth)(\/|$)/.test(r))
+  const outside = reachable.filter((r) => !/ \/api\/(maintenance\/quick-invoice|job-orders|auth)(\/|$)/.test(r))
   assert.deepEqual(outside, [], "maintenance must not reach other routes")
   for (const m of ["GET", "POST"]) assert.ok(reachable.includes(`${m} /api/maintenance/quick-invoice`))
   // the old work-order maintenance routes stay closed to it

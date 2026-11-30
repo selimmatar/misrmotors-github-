@@ -3,6 +3,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { useDb, call } from "./route-harness"
 import { FakeDb } from "./fake-db"
+import { ruleFor, allows } from "../auth/permissions"
 
 const make = () =>
   new FakeDb({
@@ -142,4 +143,17 @@ test("unknown id 404, non-numeric id 400", async () => {
   assert.equal(p404.status, 404)
   const p400 = await r.photo.GET(new Request("http://t/x"), ctx("abc"))
   assert.equal(p400.status, 400)
+})
+
+test("permissions: maintenance reads and writes job orders; accountant and sales-rep cannot", () => {
+  const rule = ruleFor("/api/job-orders/slips/5/photo")!
+  assert.ok(rule)
+  assert.equal(allows(rule, "GET", ["maintenance"]), true)
+  assert.equal(allows(rule, "POST", ["maintenance"]), true)
+  for (const role of ["accountant", "sales-rep"] as const) {
+    assert.equal(allows(rule, "GET", [role]), false)
+    assert.equal(allows(rule, "POST", [role]), false)
+  }
+  assert.equal(allows(rule, "POST", ["ceo"]), true)
+  assert.equal(allows(rule, "DELETE", ["admin"]), true)
 })

@@ -39,7 +39,7 @@ test("logEvent never throws", async () => {
 
 test("logEvent writes the event row and survives a failed insert", async () => {
   const db = new FakeDb({ job_order_events: [] }) as any
-  await logEvent(db, { jobId: 5, actor: { id: "u1", name: "Sam" }, action: "assigned", details: { a: 1 } })
+  await logEvent(db, { jobId: 5, actor: { id: 1, name: "Sam" }, action: "assigned", details: { a: 1 } })
   assert.equal(db.tables.job_order_events.length, 1)
   assert.equal(db.tables.job_order_events[0].action, "assigned")
   assert.equal(db.tables.job_order_events[0].actor_name, "Sam")

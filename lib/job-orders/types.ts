@@ -25,7 +25,7 @@ export type JobOrder = {
   sales_order_id: number | null
   repeat_of: number | null
   job_type: string | null
-  created_by: string | null
+  created_by: number | null
   updated_at: string | null
 }
 
@@ -37,7 +37,7 @@ export type Assignment = {
   visit_date: string | null
   answer: AssignmentAnswer
   decline_reason: string | null
-  assigned_by: string | null
+  assigned_by: number | null
 }
 
 // What the photo reading (AI) found on the handwritten slip. Every field may be missing.
@@ -89,7 +89,7 @@ export type Visit = {
   work_done: string | null
   result: VisitResult | null
   customer_signed_name: string | null
-  confirmed_by: string | null
+  confirmed_by: number | null
 }
 
 export type VisitWorker = {
@@ -114,7 +114,7 @@ export type JobEvent = {
   id: number
   created_at: string
   job_id: number
-  actor: string | null
+  actor: number | null
   actor_name: string | null
   action: string
   details: Record<string, unknown> | null

@@ -7,7 +7,7 @@ import { MAX_REJECT_REASON } from "../maintenance-photos"
 import { logEvent } from "./events"
 import { MAX_VISIT_WORKERS, ZONES, type Assignment, type JobOrder, type PartState, type SlipDraft, type SlipRead, type Visit, type VisitResult, type Zone } from "./types"
 
-export type Actor = { id: string | null; name: string }
+export type Actor = { id: number | null; name: string }
 export type Fail = { ok: false; error: string; errorAr: string; status: number }
 
 const fail = (status: number, error: string, errorAr: string): Fail => ({ ok: false, error, errorAr, status })

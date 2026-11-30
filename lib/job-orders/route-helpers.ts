@@ -6,7 +6,7 @@ import type { Actor, Fail } from "./actions"
 
 export function jobActor(request: Request): Actor {
   const id = actorUserId(request)
-  return { id: id === null ? null : String(id), name: actorName(request) || "" }
+  return { id, name: actorName(request) || "" }
 }
 
 export const failResponse = (f: Fail) => NextResponse.json({ error: f.error, errorAr: f.errorAr }, { status: f.status })

@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { FakeDb } from "./fake-db"
 import { openJob, assignWorkers, answerAssignment, needsAttention } from "../job-orders/actions"
 
-const actor = { id: "u1", name: "Sara" }
+const actor = { id: 1, name: "Sara" }
 const NOW = new Date("2026-11-29T12:00:00Z")
 const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString()
 const DAY = 86_400_000

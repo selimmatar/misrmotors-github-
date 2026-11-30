@@ -20,6 +20,14 @@ test("A1 SQL is additive and every new table has RLS", () => {
   assert.doesNotMatch(sql, /create policy/i)
 })
 
+test("A1 SQL has no uuid columns; actors reference users", () => {
+  const sql = read("scripts/sql/2026-11-29-job-orders-a1.sql")
+  assert.doesNotMatch(sql, /\buuid\b/i)
+  for (const c of ["created_by", "assigned_by", "confirmed_by", "actor"]) {
+    assert.match(sql, new RegExp(`${c} int references public\\.users\\(user_id\\) on delete set null`))
+  }
+})
+
 test("types list the spec's statuses and zones", () => {
   assert.deepEqual([...ZONES], ["near","medium","far","outside_cairo"])
   assert.deepEqual([...JOB_STATUSES], ["open","assigned","visited","waiting_parts","fixed","closed","cancelled"])
