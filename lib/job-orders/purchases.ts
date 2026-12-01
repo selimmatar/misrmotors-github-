@@ -3,7 +3,7 @@
 // the old one, which is kept and marked «corrected» so it never counts twice). No row is ever deleted here.
 // Workers' pages never import this file (it carries prices).
 import { insertWithNumber } from "../doc-number"
-import { takeFromRow, undoMoves, type StockMove } from "../dp-stock"
+import { addToRow, takeFromRow } from "../dp-stock"
 import { logEvent } from "./events"
 import { nextPurNumber } from "./numbers"
 import type { Actor, Fail } from "./actions"
@@ -322,27 +322,24 @@ export async function putLineInStock(db: any, actor: Actor, lineId: number, prod
       .eq("put_in_stock_at", at)
     if (uErr) console.error(`job purchases: line ${lineId} could not be unmarked after a failed put in stock`, uErr?.message ?? uErr)
   }
-  const back: StockMove = { inventoryId: Number(best.inventory_id), productId: product, warehouseId: best.warehouse_id ?? null, quantity: qty, before: 0, after: 0, productName: "" }
-  let failed: StockMove[]
+  const back = { inventoryId: Number(best.inventory_id) }
+  let added: Awaited<ReturnType<typeof addToRow>>
   try {
-    failed = await undoMoves(db, [back]) // adds the quantity (compare-and-swap)
+    added = await addToRow(db, back.inventoryId, qty) // compare-and-swap: reports the exact before/after it wrote
   } catch (e) {
     await unlock()
     return dbFail(e)
   }
-  if (failed.length) {
+  if (!added.ok) {
     await unlock()
     return fail(500, "Could not put the stock back. Try again.", "تعذر إرجاع الكمية إلى المخزن. حاول مرة أخرى.")
   }
-  // undoMoves does not report the quantities: read after (approximate if the row changed in between)
-  const { data: now } = await db.from("inventory").select("quantity").eq("inventory_id", back.inventoryId).maybeSingle()
-  const after = Number(now?.quantity) || 0
   const { error: tErr } = await db.from("inventory_transactions").insert({
     product_id: product,
     transaction_type: "adjustment",
     quantity_change: qty,
-    quantity_before: after - qty,
-    quantity_after: after,
+    quantity_before: added.before,
+    quantity_after: added.after,
     reference_type: "JOB_ORDER",
     reference_id: Number(purchase.job_id),
     reference_number: job.job_number,
@@ -356,7 +353,11 @@ export async function putLineInStock(db: any, actor: Actor, lineId: number, prod
     } catch (e) {
       console.error("job purchases: could not take the stock out again", (e as any)?.message ?? e)
     }
-    if (!again?.ok) console.error(`job purchases: ${qty} added to inventory ${back.inventoryId} could not be taken out again (line ${lineId}); check the stock`)
+    if (!again?.ok) {
+      // the stock stays added: keep the mark so a retry cannot add it twice
+      console.error(`job purchases: ${qty} added to inventory ${back.inventoryId} could not be taken out again (line ${lineId}); check the stock`)
+      return fail(500, "The part went back to stock but its record failed. Ask for a check.", "رجعت القطعة إلى المخزن لكن تعذر تسجيلها. اطلب المراجعة.")
+    }
     await unlock()
     return dbFail(tErr)
   }

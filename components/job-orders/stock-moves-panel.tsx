@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input"
 import { useToast } from "@/hooks/use-toast"
 import { useI18n } from "@/lib/i18n-context"
 import type { PanelMove, PanelReservation, StockMovesPanel as PanelData } from "@/lib/job-orders/stock-moves"
-import { api, errorText } from "@/components/job-orders/shared"
+import { api, errorText, useInFlight } from "@/components/job-orders/shared"
 
 // Job orders A2b (manager): parts reserved for the job. The manager (or the office, for the worker) presses «خدته»,
 // «رجعت» or «مش موجود»; each is a move «to check» until the manager confirms it (stock moves only then) or refuses it.
@@ -28,6 +28,7 @@ const STATE_TONE: Record<string, string> = {
 export function StockMovesPanel({ jobId, onChanged }: { jobId: number; onChanged: () => void }) {
   const { t, language } = useI18n()
   const { toast } = useToast()
+  const guard = useInFlight()
   const [data, setData] = useState<PanelData | null>(null)
   const [failed, setFailed] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -54,7 +55,8 @@ export function StockMovesPanel({ jobId, onChanged }: { jobId: number; onChanged
   const openDraft = (reservation: PanelReservation, kind: Kind) =>
     setDraft({ reservation, kind, quantity: String(kind === "return" ? reservation.returnable : reservation.quantity) })
 
-  const say = async () => {
+  const say = () => guard(sayNow)
+  const sayNow = async () => {
     if (!draft) return
     setBusy("say")
     const r = await api(`/api/job-orders/${jobId}/stock-moves`, {
@@ -68,7 +70,8 @@ export function StockMovesPanel({ jobId, onChanged }: { jobId: number; onChanged
     refresh()
   }
 
-  const act = async (m: PanelMove, action: "confirm" | "refuse" | "count-checked") => {
+  const act = (m: PanelMove, action: "confirm" | "refuse" | "count-checked") => guard(() => actNow(m, action))
+  const actNow = async (m: PanelMove, action: "confirm" | "refuse" | "count-checked") => {
     let reason: string | undefined
     if (action === "refuse") {
       const typed = window.prompt(t("stockmoves.refuse-reason"))

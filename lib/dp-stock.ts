@@ -153,6 +153,25 @@ export async function takeFromRow(db: Db, inventoryId: number, quantity: number)
   return { ok: false, available }
 }
 
+/** Add `quantity` to one inventory row with a compare-and-swap. Returns the exact before/after it wrote, or ok:false when the row is gone or kept changing. */
+export async function addToRow(db: Db, inventoryId: number, quantity: number): Promise<{ ok: true; before: number; after: number } | { ok: false }> {
+  for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
+    const { data: row, error } = await db.from("inventory").select("quantity").eq("inventory_id", inventoryId).limit(1).maybeSingle()
+    if (error) throw new Error(`read inventory: ${error.message}`)
+    if (!row) return { ok: false }
+    const current = num(row.quantity)
+    const { data: updated, error: updateError } = await db
+      .from("inventory")
+      .update({ quantity: current + quantity, last_updated: new Date().toISOString() })
+      .eq("inventory_id", inventoryId)
+      .eq("quantity", current)
+      .select("inventory_id")
+    if (updateError) throw new Error(`update inventory: ${updateError.message}`)
+    if (updated && updated.length === 1) return { ok: true, before: current, after: current + quantity }
+  }
+  return { ok: false }
+}
+
 /** Put moved stock back (undo). Returns the moves that could NOT be restored. */
 export async function undoMoves(db: Db, moves: StockMove[]): Promise<StockMove[]> {
   const failed: StockMove[] = []

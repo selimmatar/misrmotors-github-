@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { PageHeader } from "@/components/erp/page-header"
 import { useToast } from "@/hooks/use-toast"
 import { useI18n } from "@/lib/i18n-context"
-import { api, errorText } from "@/components/job-orders/shared"
+import { api, errorText, useInFlight } from "@/components/job-orders/shared"
 
 // إذن صرف (job orders A2b): the accountant hands a worker cash for their open jobs. Pick the worker, tick their jobs,
 // the amount and the reason, «مراجعة» shows a summary, «تأكيد» saves it under the next ES number, «اطبع» opens the A5
@@ -65,7 +65,9 @@ function SettleActions({ row, onChanged }: { row: Row; onChanged: () => void }) 
   const [busy, setBusy] = useState(false)
   const b = row.balance
 
-  const send = async (body: Record<string, unknown>, done: string) => {
+  const guard = useInFlight()
+  const send = (body: Record<string, unknown>, done: string) => guard(() => sendNow(body, done))
+  const sendNow = async (body: Record<string, unknown>, done: string) => {
     setBusy(true)
     const r = await api(`/api/job-orders/advances/${row.id}`, { method: "PATCH", body })
     setBusy(false)
@@ -165,7 +167,9 @@ function NewAdvance({ onDone }: { onDone: (id: number) => void }) {
   const value = Number(amount)
   const ready = !!worker && jobIds.length > 0 && Number.isFinite(value) && value > 0 && !!reason
 
-  const confirm = async () => {
+  const guard = useInFlight()
+  const confirm = () => guard(confirmNow)
+  const confirmNow = async () => {
     setSaving(true)
     const r = await api("/api/job-orders/advances", { method: "POST", body: { workerId: Number(workerId), jobIds, amount: value, reason, note } })
     setSaving(false)

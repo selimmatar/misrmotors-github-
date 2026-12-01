@@ -6,7 +6,7 @@
 // confirm claims the move first (to_check -> confirmed); only then does stock move. A take that then finds the stock
 // short puts the move back to «to check» (guarded on its own lock) and returns 409. A return adds the stock back.
 import { readOptional } from "./a2-read"
-import { takeFromRow, undoMoves, type StockMove } from "../dp-stock"
+import { addToRow, takeFromRow, undoMoves, type StockMove } from "../dp-stock"
 import { logEvent } from "./events"
 import type { Actor, Fail } from "./actions"
 import type { JobStockMove, Reservation, StockMoveKind } from "./types"
@@ -250,21 +250,24 @@ async function confirmReturn(db: any, actor: Actor, move: JobStockMove, jobNumbe
     .select("*")
   if (cErr) return dbFail(cErr)
   if (!claimed || claimed.length === 0) return notOpen()
-  const back: StockMove = { inventoryId: Number(take.inventory_id), productId: Number(move.product_id), warehouseId: null, quantity: qty, before: 0, after: 0, productName: "" }
-  const failed = await undoMoves(db, [back])
-  if (failed.length) {
+  const back = { inventoryId: Number(take.inventory_id), productId: Number(move.product_id) }
+  let added: Awaited<ReturnType<typeof addToRow>>
+  try {
+    added = await addToRow(db, back.inventoryId, qty) // compare-and-swap: reports the exact before/after it wrote
+  } catch (e) {
+    await unlock()
+    return dbFail(e)
+  }
+  if (!added.ok) {
     await unlock()
     return fail(500, "Could not put the stock back. Try again.", "تعذر إرجاع الكمية إلى المخزن. حاول مرة أخرى.")
   }
-  // undoMoves does not report the quantities: read after (approximate if the row changed in between)
-  const { data: row } = await db.from("inventory").select("quantity").eq("inventory_id", back.inventoryId).maybeSingle()
-  const after = Number(row?.quantity) || 0
   const { error: tErr } = await db.from("inventory_transactions").insert({
     product_id: back.productId,
     transaction_type: "adjustment",
     quantity_change: qty,
-    quantity_before: after - qty,
-    quantity_after: after,
+    quantity_before: added.before,
+    quantity_after: added.after,
     reference_type: "JOB_ORDER",
     reference_id: Number(move.job_id),
     reference_number: jobNumber,
@@ -278,7 +281,11 @@ async function confirmReturn(db: any, actor: Actor, move: JobStockMove, jobNumbe
     } catch (e) {
       console.error("job stock moves: could not take the returned stock out again", (e as any)?.message ?? e)
     }
-    if (!again?.ok) console.error(`job stock moves: ${qty} returned to inventory ${back.inventoryId} could not be taken out again (move ${move.id}); check the stock`)
+    if (!again?.ok) {
+      // the stock stays added: keep the move confirmed so a retry cannot add it twice
+      console.error(`job stock moves: ${qty} returned to inventory ${back.inventoryId} could not be taken out again (move ${move.id}); check the stock`)
+      return fail(500, "The part went back to stock but its record failed. Ask for a check.", "رجعت القطعة إلى المخزن لكن تعذر تسجيلها. اطلب المراجعة.")
+    }
     await unlock()
     return dbFail(tErr)
   }

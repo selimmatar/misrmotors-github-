@@ -310,3 +310,72 @@ test("UI: the purchases panel offers «back to stock» with a product search; th
   }
   assert.match(read("components/job-orders/shared.ts"), /purchase_line_in_stock/)
 })
+
+test("putLineInStock: the transaction records the exact before/after it wrote, even if the row changes afterwards", async () => {
+  const { db, lines } = await cancelledJobWithPurchase()
+  const part = lines.find((l: any) => l.kind === "part")
+  const realFrom = db.from.bind(db)
+  let bumped = false
+  db.from = (t: string) => {
+    // someone else adds 5 right after our add (any inventory touch once our +3 is in)
+    if (t === "inventory" && !bumped && inv(db, 100) === 13) {
+      bumped = true
+      db.tables.inventory.find((r: any) => r.inventory_id === 100).quantity = 18
+    }
+    return realFrom(t)
+  }
+  const r: any = await putLineInStock(db, actor, part.id, 77)
+  assert.equal(r.ok, true, JSON.stringify(r))
+  const tx = db.tables.inventory_transactions[0]
+  assert.equal(Number(tx.quantity_before), 10)
+  assert.equal(Number(tx.quantity_after), 13)
+})
+
+test("putLineInStock: transaction insert fails AND the stock cannot be taken back -> put_in_stock_at stays set, 500, logged", async () => {
+  const { db, lines } = await cancelledJobWithPurchase()
+  const part = lines.find((l: any) => l.kind === "part")
+  const realFrom = db.from.bind(db)
+  db.from = (t: string) => {
+    if (t === "inventory_transactions") db.failOn["inventory:update"] = "boom" // the take-back will fail
+    return realFrom(t)
+  }
+  db.failOn["inventory_transactions:insert"] = "boom"
+  const logged: any[] = []
+  const realErr = console.error
+  console.error = (...a: any[]) => { logged.push(a.join(" ")) }
+  let r: any
+  try {
+    r = await putLineInStock(db, actor, part.id, 77)
+  } finally {
+    console.error = realErr
+  }
+  assert.equal(r.ok, false)
+  assert.equal(r.status, 500)
+  assert.equal(inv(db, 100), 13)
+  const row = db.tables.job_order_purchase_lines.find((l: any) => l.id === part.id)
+  assert.ok(row.put_in_stock_at, "the mark stays so a retry cannot add the stock twice")
+  assert.ok(logged.some((l) => /could not be taken out again/.test(l)))
+  // a retry is refused (409), the stock is not added twice
+  delete db.failOn["inventory:update"]
+  delete db.failOn["inventory_transactions:insert"]
+  assert.equal(((await putLineInStock(db, actor, part.id, 77)) as any).status, 409)
+  assert.equal(inv(db, 100), 13)
+})
+
+test("double-click guard: every A2b save/confirm/settle/put-in-stock screen uses the in-flight ref guard", () => {
+  assert.match(read("components/job-orders/shared.ts"), /export function useInFlight/)
+  for (const f of ["advances-screen", "purchases-panel", "stock-moves-panel", "parts-quote-panel"]) {
+    const src = read(`components/job-orders/${f}.tsx`)
+    assert.match(src, /useInFlight\(/, `${f} uses useInFlight`)
+  }
+  // every handler that calls the API with a write goes through guard()
+  for (const f of ["advances-screen", "purchases-panel", "stock-moves-panel", "parts-quote-panel"]) {
+    const src = read(`components/job-orders/${f}.tsx`)
+    assert.match(src, /guard\(/, `${f} calls guard(`)
+  }
+})
+
+test("job cost panel clears its numbers when a refresh fails", () => {
+  const src = read("components/job-orders/job-cost-panel.tsx")
+  assert.match(src, /setData\(r\.ok \? .* : null\)/)
+})

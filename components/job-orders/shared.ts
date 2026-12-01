@@ -1,4 +1,5 @@
 // Small helpers the job-order screens share: calling the API and showing its error in the person's language.
+import { useRef } from "react"
 import type { JobStatus } from "@/lib/job-orders/types"
 
 export type ApiResult = { ok: boolean; status: number; data: any }
@@ -14,6 +15,23 @@ export async function api(url: string, init?: { method?: string; body?: unknown 
     return { ok: res.ok, status: res.status, data }
   } catch {
     return { ok: false, status: 0, data: null }
+  }
+}
+
+/**
+ * Double-click guard: a ref flag set before the request and cleared in finally, so a second click that lands before
+ * React re-renders the disabled button is ignored. guard(fn) runs fn unless one is already in flight.
+ */
+export function useInFlight() {
+  const flying = useRef(false)
+  return async function guard<T>(fn: () => Promise<T>): Promise<T | undefined> {
+    if (flying.current) return undefined
+    flying.current = true
+    try {
+      return await fn()
+    } finally {
+      flying.current = false
+    }
   }
 }
 

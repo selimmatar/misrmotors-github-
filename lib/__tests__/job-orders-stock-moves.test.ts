@@ -452,3 +452,25 @@ test("UI: order page shows the panel, attention list shows the count check, even
     for (const f of walk(dir)) assert.doesNotMatch(read(f), /stock-moves/, f)
   }
 })
+
+test("return confirm: the transaction records the exact before/after it wrote, even if the row changes afterwards", async () => {
+  const db = make()
+  await takenThree(db)
+  const said = await sayStockMove(db, actor, 5, { reservationId: 1, kind: "return", quantity: 1 })
+  const id = (said as any).move.id
+  assert.equal(inv(db, 100), 7)
+  const realFrom = db.from.bind(db)
+  let bumped = false
+  db.from = (t: string) => {
+    if (t === "inventory" && !bumped && inv(db, 100) === 8) {
+      bumped = true
+      db.tables.inventory.find((r: any) => r.inventory_id === 100).quantity = 20
+    }
+    return realFrom(t)
+  }
+  const c = await confirmStockMove(db, actor, id)
+  assert.equal(c.ok, true, JSON.stringify(c))
+  const tx = db.tables.inventory_transactions[db.tables.inventory_transactions.length - 1]
+  assert.equal(Number(tx.quantity_before), 7)
+  assert.equal(Number(tx.quantity_after), 8)
+})

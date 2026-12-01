@@ -12,7 +12,7 @@ import { useI18n } from "@/lib/i18n-context"
 import type { QuotePanel } from "@/lib/job-orders/quote-panel"
 import { ownMarginFor } from "@/lib/job-orders/margin"
 import { canPriceJob } from "@/lib/job-orders/quote-rules"
-import { api, errorText } from "@/components/job-orders/shared"
+import { api, errorText, useInFlight } from "@/components/job-orders/shared"
 
 // Job orders A2a: the manager prices the parts the last visit needs, makes the customer's quotation (a normal sales
 // quotation), sends it and records the customer's answer. The server re-checks every price; this screen only previews.
@@ -64,6 +64,7 @@ const rowsFrom = (d: QuotePanel): Row[] =>
 export function PartsQuotePanel({ jobId, jobStatus, onChanged }: { jobId: number; jobStatus: string; onChanged: () => void }) {
   const { t, language } = useI18n()
   const { toast } = useToast()
+  const guard = useInFlight()
   const [data, setData] = useState<QuotePanel | null>(null)
   const [failed, setFailed] = useState(false)
   const [rows, setRows] = useState<Row[]>([])
@@ -127,7 +128,8 @@ export function PartsQuotePanel({ jobId, jobStatus, onChanged }: { jobId: number
     setSearchText("")
   }
 
-  const save = async () => {
+  const save = () => guard(saveNow)
+  const saveNow = async () => {
     if (margin === null) return toast({ title: t("jobs.quote.choose-margin"), variant: "destructive" })
     if (onQuote.length === 0) return toast({ title: t("jobs.quote.no-parts-on-quote"), variant: "destructive" })
     if (onQuote.some((r) => r.installed && r.ownMargin.trim() !== "" && !(Number(r.ownMargin) >= 0 && Number(r.ownMargin) <= 500))) return toast({ title: t("jobs.quote.choose-margin"), variant: "destructive" })
@@ -152,14 +154,16 @@ export function PartsQuotePanel({ jobId, jobStatus, onChanged }: { jobId: number
     if (!r.ok) return fail(r)
     after(t("jobs.quote.saved"))
   }
-  const send = async () => {
+  const send = () => guard(sendNow)
+  const sendNow = async () => {
     setSaving(true)
     const r = await api(`/api/job-orders/${jobId}/quote/send`, { method: "POST" })
     setSaving(false)
     if (!r.ok) return fail(r)
     after(t("jobs.quote.sent"))
   }
-  const answer = async (a: "approved" | "refused" | "other_price") => {
+  const answer = (a: "approved" | "refused" | "other_price") => guard(() => answerNow(a))
+  const answerNow = async (a: "approved" | "refused" | "other_price") => {
     setSaving(true)
     const r = await api(`/api/job-orders/${jobId}/quote/answer`, { method: "POST", body: { answer: a, note: note.trim() || undefined } })
     setSaving(false)

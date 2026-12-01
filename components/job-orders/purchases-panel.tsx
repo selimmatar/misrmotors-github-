@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast"
 import { useI18n } from "@/lib/i18n-context"
 import type { PurchaseRow, PurchasesPanel as PanelData } from "@/lib/job-orders/purchases"
-import { api, errorText } from "@/components/job-orders/shared"
+import { api, errorText, useInFlight } from "@/components/job-orders/shared"
 
 // Job orders A2b (manager): the job's purchase records PUR-<year>-0001. The manager records what a worker bought, with
 // the shop receipt, confirms each record («تأكيد»), or corrects it («تصحيح»: a new record replaces it, the old one is
@@ -53,6 +53,7 @@ const amount = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits:
 export function PurchasesPanel({ jobId, jobStatus, onChanged }: { jobId: number; jobStatus: string; onChanged: () => void }) {
   const { t, language } = useI18n()
   const { toast } = useToast()
+  const guard = useInFlight()
   const [data, setData] = useState<PanelData | null>(null)
   const [failed, setFailed] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -114,7 +115,8 @@ export function PurchasesPanel({ jobId, jobStatus, onChanged }: { jobId: number;
 
   const setLine = (i: number, patch: Partial<LineDraft>) => setDraft((d) => (d ? { ...d, lines: d.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) } : d))
 
-  const save = async () => {
+  const save = () => guard(saveNow)
+  const saveNow = async () => {
     if (!draft) return
     const body = {
       advanceId: draft.paidBy === "advance" && draft.advanceId ? Number(draft.advanceId) : null,
@@ -136,7 +138,8 @@ export function PurchasesPanel({ jobId, jobStatus, onChanged }: { jobId: number;
     refresh()
   }
 
-  const confirm = async (p: PurchaseRow) => {
+  const confirm = (p: PurchaseRow) => guard(() => confirmNow(p))
+  const confirmNow = async (p: PurchaseRow) => {
     setBusy(p.id)
     const r = await api(`/api/job-orders/purchases/${p.id}`, { method: "PATCH", body: { action: "confirm" } })
     setBusy(null)
@@ -155,7 +158,8 @@ export function PurchasesPanel({ jobId, jobStatus, onChanged }: { jobId: number;
     setSearchText("")
     setFound(null)
   }
-  const putInStock = async (purchaseId: number, lineId: number, productId: number) => {
+  const putInStock = (purchaseId: number, lineId: number, productId: number) => guard(() => putInStockNow(purchaseId, lineId, productId))
+  const putInStockNow = async (purchaseId: number, lineId: number, productId: number) => {
     setBusy(lineId)
     const r = await api(`/api/job-orders/purchases/${purchaseId}`, { method: "PATCH", body: { action: "put_in_stock", lineId, productId } })
     setBusy(null)
@@ -165,7 +169,8 @@ export function PurchasesPanel({ jobId, jobStatus, onChanged }: { jobId: number;
     refresh()
   }
 
-  const uploadReceipt = async (p: PurchaseRow, file: File | undefined) => {
+  const uploadReceipt = (p: PurchaseRow, file: File | undefined) => guard(() => uploadReceiptNow(p, file))
+  const uploadReceiptNow = async (p: PurchaseRow, file: File | undefined) => {
     if (!file) return
     const form = new FormData()
     form.append("file", file)

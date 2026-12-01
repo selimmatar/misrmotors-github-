@@ -27,7 +27,7 @@ export function JobCostPanel({ jobId, refreshKey }: { jobId: number; refreshKey?
     api(`/api/job-orders/${jobId}/cost`).then((r) => {
       if (!live) return
       setFailed(!r.ok)
-      if (r.ok) setData(r.data as JobCost)
+      setData(r.ok ? (r.data as JobCost) : null)
     })
     return () => {
       live = false
