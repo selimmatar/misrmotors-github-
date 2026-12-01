@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import useSWR from "swr"
-import { Hash, Loader2, TriangleAlert } from "lucide-react"
+import { ChevronDown, ChevronUp, Hash, Loader2, TriangleAlert } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
@@ -12,6 +12,9 @@ import { useI18n } from "@/lib/i18n-context"
 import type { OfficeNumbersView } from "@/lib/shared-invoice-numbers"
 
 const fetcher = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : null))
+
+// how many of the latest numbers show before «Show all»
+const RECENT_SHOWN = 3
 
 const TEXT = {
   en: {
@@ -35,6 +38,8 @@ const TEXT = {
     cancelled: (n: number) => `${n} cancelled. It is free again: the next invoice takes it.`,
     saved: "Shared numbering is on",
     empty: "No numbers handed out yet.",
+    showAll: (n: number) => `Show all (${n})`,
+    hide: "Hide",
     failed: "Something went wrong",
     loading: "Loading",
   },
@@ -59,6 +64,8 @@ const TEXT = {
     cancelled: (n: number) => `تم إلغاء ${n}. رجع فاضي والفاتورة الجاية هتاخده.`,
     saved: "الترقيم المشترك اشتغل",
     empty: "لسه مفيش أرقام اتصرفت.",
+    showAll: (n: number) => `عرض الكل (${n})`,
+    hide: "إخفاء",
     failed: "حصل خطأ",
     loading: "جارٍ التحميل",
   },
@@ -78,6 +85,7 @@ export function SharedInvoiceNumbers() {
   const { data, mutate, isLoading } = useSWR<OfficeNumbersView | null>("/api/maintenance/shared-numbers", fetcher, { refreshInterval: 30_000 })
   const [start, setStart] = useState("")
   const [busy, setBusy] = useState<string | null>(null)
+  const [showAll, setShowAll] = useState(false)
 
   const run = async (key: string, task: () => Promise<void>) => {
     setBusy(key)
@@ -164,8 +172,10 @@ export function SharedInvoiceNumbers() {
 
           {data.recent.length ? (
             <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
-              {data.recent.map((s) => {
+              {data.recent.map((s, i) => {
                 const held = s.kind === "maintenance" && s.status === "reserved" && !s.draft_id
+                // the latest 3 always show; older ones only when opened, except a held number that still needs a Cancel
+                if (!showAll && i >= RECENT_SHOWN && !held) return null
                 return (
                   <li key={s.number} className="flex min-h-11 items-center justify-between gap-3 px-3 py-2">
                     <div className="flex min-w-0 flex-col">
@@ -206,6 +216,12 @@ export function SharedInvoiceNumbers() {
           ) : (
             <p className="text-sm text-muted-foreground">{text.empty}</p>
           )}
+          {data.recent.length > RECENT_SHOWN ? (
+            <Button variant="ghost" size="sm" className="min-h-11 self-start" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)}>
+              {showAll ? <ChevronUp className="size-4" aria-hidden="true" /> : <ChevronDown className="size-4" aria-hidden="true" />}
+              {showAll ? text.hide : text.showAll(data.recent.length)}
+            </Button>
+          ) : null}
         </div>
       )}
     </section>

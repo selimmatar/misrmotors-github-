@@ -222,3 +222,15 @@ test("S4. shared: rejecting a photo before its invoice frees the number; the nex
   assert.equal(await takeWorkerNumber(db, 3), 1001)
   assert.equal(await takeWorkerNumber(db, 1), 1003)
 })
+
+test("shared numbers panel: the latest 3 show, the rest open with «عرض الكل», a held number always shows", () => {
+  const fs = require("node:fs") as typeof import("node:fs")
+  const path = require("node:path") as typeof import("node:path")
+  const REPO = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
+  const src = fs.readFileSync(path.join(REPO, "components/accounting/shared-invoice-numbers.tsx"), "utf8")
+  assert.match(src, /const RECENT_SHOWN = 3\b/)
+  assert.match(src, /if \(!showAll && i >= RECENT_SHOWN && !held\) return null/)
+  assert.match(src, /aria-expanded=\{showAll\}/)
+  assert.match(src, /عرض الكل/)
+  assert.match(src, /إخفاء/)
+})
