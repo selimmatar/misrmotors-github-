@@ -148,7 +148,9 @@ export async function advanceBalance(db: any, advanceId: number): Promise<Advanc
   return (await advanceBalances(db, [data]))!.get(Number(data.id))!
 }
 
-export type AdvanceRow = Advance & { workerName: string; jobNumbers: string[]; jobIds: number[]; balance: AdvanceBalance }
+/** One amount recorded on an advance, for the screen's history: who, when, what kind, how much, and the note. */
+export type AdvanceHistoryItem = { kind: string; amount: number; note: string | null; at: string; byName: string }
+export type AdvanceRow = Advance & { workerName: string; jobNumbers: string[]; jobIds: number[]; balance: AdvanceBalance; history: AdvanceHistoryItem[] }
 
 async function describe(db: any, advances: Advance[]): Promise<AdvanceRow[]> {
   if (advances.length === 0) return []
@@ -161,6 +163,15 @@ async function describe(db: any, advances: Advance[]): Promise<AdvanceRow[]> {
   const people = must<any>(await db.from("hr_employees").select("employee_id, full_name").in("employee_id", workerIds), "workers")
   const name = new Map<number, string>(people.map((p) => [Number(p.employee_id), String(p.full_name ?? "")]))
   const balances = await advanceBalances(db, advances)
+  const payments = must<any>(
+    await db.from("job_order_advance_payments").select("id, advance_id, kind, amount, note, created_at, made_by").in("advance_id", ids),
+    "advance payments",
+  )
+  // who recorded each amount: the signed-in user; a failed name read leaves the name blank, never the list
+  const userIds = [...new Set(payments.map((p) => Number(p.made_by)).filter((n) => Number.isInteger(n) && n > 0))]
+  const users = userIds.length ? await db.from("users").select("user_id, full_name").in("user_id", userIds) : { data: [], error: null }
+  if (users.error) console.error("job advances: could not read who recorded the payments", users.error?.message ?? users.error)
+  const userName = new Map<number, string>(((users.data || []) as any[]).map((u) => [Number(u.user_id), String(u.full_name ?? "")]))
   return advances.map((a) => {
     const mine = links.filter((l) => Number(l.advance_id) === Number(a.id)).map((l) => Number(l.job_id)).sort((x, y) => x - y)
     return {
@@ -169,6 +180,16 @@ async function describe(db: any, advances: Advance[]): Promise<AdvanceRow[]> {
       jobIds: mine,
       jobNumbers: mine.map((id) => jobNumber.get(id) ?? ""),
       balance: balances.get(Number(a.id))!,
+      history: payments
+        .filter((p) => Number(p.advance_id) === Number(a.id))
+        .sort((x, y) => String(x.created_at ?? "").localeCompare(String(y.created_at ?? "")) || Number(x.id) - Number(y.id))
+        .map((p) => ({
+          kind: String(p.kind),
+          amount: money(cents(p.amount)),
+          note: p.note ?? null,
+          at: String(p.created_at ?? ""),
+          byName: userName.get(Number(p.made_by)) ?? "",
+        })),
     }
   })
 }

@@ -610,3 +610,24 @@ test("the form's worker list: every active field worker, even with no open job; 
   assert.equal(byId.has(13), false)
   assert.deepEqual(byId.get(3)?.jobs.map((j: any) => j.id), [5, 6])
 })
+
+test("history: each advance lists its payments (kind, amount, note, date, who), oldest first; the screen shows them", async () => {
+  const db = make()
+  db.tables.users = [{ user_id: 9, full_name: "Mona Accountant" }]
+  const r: any = await makeAdvance(db, actor, { workerId: 4, jobIds: [], amount: 1000, reason: "other", note: "office" })
+  await recordAdvancePayment(db, actor, r.advance.id, { kind: "spent" as any, amount: 600, note: "printer ink" })
+  await recordAdvancePayment(db, actor, r.advance.id, { kind: "worker_returned", amount: 400 })
+  const [row]: any[] = await listAdvances(db, { state: "open" })
+  assert.equal(row.note, "office")
+  assert.deepEqual(
+    row.history.map((h: any) => [h.kind, h.amount, h.note, h.byName]),
+    [["spent", 600, "printer ink", "Mona Accountant"], ["worker_returned", 400, null, "Mona Accountant"]],
+  )
+  assert.ok(row.history.every((h: any) => typeof h.at === "string"))
+  const screen = read("components/job-orders/advances-screen.tsx")
+  assert.match(screen, /history/)
+  for (const k of ["advances.history", "advances.kind.spent", "advances.kind.worker_returned", "advances.kind.company_paid"]) {
+    assert.ok(EN_SRC.includes(`"${k}":`), `EN ${k}`)
+    assert.ok(AR_SRC.includes(`"${k}":`), `AR ${k}`)
+  }
+})

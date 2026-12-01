@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { Fragment, useCallback, useEffect, useState } from "react"
 import { Loader2, Plus, Printer } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -31,6 +31,42 @@ type Row = {
   reason: string
   state: string
   balance: { left: number; spent: number; spentNoJob?: number; owedToWorker: number }
+  note?: string | null
+  history?: { kind: string; amount: number; note: string | null; at: string; byName: string }[]
+}
+
+const KIND_KEY: Record<string, string> = {
+  spent: "advances.kind.spent",
+  worker_returned: "advances.kind.worker_returned",
+  company_paid: "advances.kind.company_paid",
+}
+
+/** Under each advance: its own note, then every amount recorded on it (oldest first) with its note. */
+function HistoryRow({ row, cols }: { row: Row; cols: number }) {
+  const { t } = useI18n()
+  const items = row.history ?? []
+  if (!row.note && items.length === 0) return null
+  return (
+    <tr className="border-b bg-muted/30">
+      <td colSpan={cols} className="p-2 text-xs">
+        <b>{t("advances.history")}</b>
+        <ul className="mt-1 flex flex-col gap-1">
+          {row.note && (
+            <li>
+              {t("advances.note")}: {row.note}
+            </li>
+          )}
+          {items.map((h, i) => (
+            <li key={i}>
+              <span dir="ltr">{h.at.slice(0, 10)}</span> · {t(KIND_KEY[h.kind] ?? "advances.kind.spent")}: <span dir="ltr">{money(h.amount)}</span>
+              {h.note ? ` · ${h.note}` : ""}
+              {h.byName ? ` · ${h.byName}` : ""}
+            </li>
+          ))}
+        </ul>
+      </td>
+    </tr>
+  )
 }
 
 const REASONS = ["parts", "transport", "parts_transport", "other"] as const
@@ -451,7 +487,8 @@ export function AdvancesScreen({ roles }: { roles: readonly string[] }) {
             </thead>
             <tbody>
               {rows.map((a) => (
-                <tr key={a.id} className="border-b">
+                <Fragment key={a.id}>
+                <tr className="border-b">
                   <td className="p-2" dir="ltr">{a.es_number}</td>
                   <td className="p-2" dir="ltr">{(a.created_at ?? "").slice(0, 10)}</td>
                   <td className="p-2">{a.workerName}</td>
@@ -472,6 +509,8 @@ export function AdvancesScreen({ roles }: { roles: readonly string[] }) {
                     </Button>
                   </td>
                 </tr>
+                <HistoryRow row={a} cols={mayMake && state === "open" ? 10 : 9} />
+                </Fragment>
               ))}
             </tbody>
           </table>
