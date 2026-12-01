@@ -5,6 +5,7 @@ import { nextMinvNumber } from "@/lib/maintenance-booklets"
 import { workerNumberState } from "@/lib/shared-invoice-numbers"
 import { workerSentList } from "@/lib/worker-sent-list"
 import { isJobOrdersLive } from "@/lib/job-orders/access"
+import { loadUploadLink, type UploadLinkKind } from "@/lib/upload-link-kind"
 import { WorkerUploadScreen } from "@/components/worker-upload/worker-upload-screen"
 import { WorkerLinkInactive } from "@/components/worker-upload/worker-link-inactive"
 
@@ -13,14 +14,15 @@ export const dynamic = "force-dynamic"
 
 type Props = { params: Promise<{ secret: string }> }
 
-async function findWorker(secret: string): Promise<{ id: number; name: string } | null> {
+async function findWorker(secret: string): Promise<{ id: number; name: string; kind: UploadLinkKind } | null> {
   if (!isSecretShape(secret)) return null
-  const { data } = await createAdminClient()
-    .from("maintenance_upload_links")
-    .select("id, worker_name, active")
-    .eq("secret_hash", hashSecret(secret))
-    .maybeSingle()
-  return data?.active ? { id: Number(data.id), name: data.worker_name } : null
+  try {
+    const loaded = await loadUploadLink(createAdminClient(), hashSecret(secret))
+    return loaded?.link.active ? { id: Number(loaded.link.id), name: loaded.link.worker_name, kind: loaded.kind } : null
+  } catch (error: any) {
+    console.error("[worker-page] link lookup:", error?.message || error)
+    return null
+  }
 }
 
 async function findNextNumber(linkId: number): Promise<string | null> {
@@ -58,15 +60,17 @@ export default async function WorkerPage({ params }: Props) {
   const { secret } = await params
   const worker = await findWorker(secret)
   if (!worker) return <WorkerLinkInactive />
-  const numbers = await workerNumberState(createAdminClient(), worker.id).catch((error: any) => {
+  // A job-slip link never shows invoice numbers or the invoice list.
+  const invoiceSide = worker.kind !== "slips"
+  const numbers = !invoiceSide ? null : await workerNumberState(createAdminClient(), worker.id).catch((error: any) => {
     console.error("[worker-page] shared numbers:", error?.message || error)
     return null
   })
-  const nextNumber = numbers?.enabled ? null : await findNextNumber(worker.id)
-  const sent = await workerSentList(createAdminClient(), worker.id).catch((error: any) => {
+  const nextNumber = !invoiceSide || numbers?.enabled ? null : await findNextNumber(worker.id)
+  const sent = !invoiceSide ? null : await workerSentList(createAdminClient(), worker.id).catch((error: any) => {
     console.error("[worker-page] sent list:", error?.message || error)
     return null
   })
   const jobSlips = await isJobOrdersLive(createAdminClient())
-  return <WorkerUploadScreen secret={secret} workerName={worker.name} nextNumber={nextNumber} numbers={numbers} sent={sent} jobSlips={jobSlips} />
+  return <WorkerUploadScreen secret={secret} workerName={worker.name} nextNumber={nextNumber} numbers={numbers} sent={sent} jobSlips={jobSlips} linkKind={worker.kind} />
 }

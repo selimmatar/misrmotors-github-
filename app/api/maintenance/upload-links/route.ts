@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { actorUserId } from "@/lib/auth/actor"
+import { cleanKind, isMissingKindColumn } from "@/lib/upload-link-kind"
 import { MAX_WORKER_NAME, hashSecret, newSecret } from "@/lib/maintenance-photos"
 
 // The maintenance workers' personal photo links (spec 2026-11-19, Part 2). Who may: admin and CEO only.
@@ -10,18 +11,30 @@ export const dynamic = "force-dynamic"
 const answer = (status: number, error: string) => NextResponse.json({ error }, { status })
 
 export async function GET() {
-  const { data, error } = await createAdminClient()
+  const db = createAdminClient()
+  let kindSupported = true
+  let { data, error }: { data: any[] | null; error: any } = await db
     .from("maintenance_upload_links")
-    .select("id, worker_name, active, created_at, last_used_at")
+    .select("id, worker_name, active, created_at, last_used_at, kind")
     .order("created_at", { ascending: false })
+  if (error && isMissingKindColumn(error)) {
+    // The SQL is not applied yet: list the links without the kind.
+    kindSupported = false
+    ;({ data, error } = await db
+      .from("maintenance_upload_links")
+      .select("id, worker_name, active, created_at, last_used_at")
+      .order("created_at", { ascending: false }))
+  }
   if (error) return answer(500, "Could not load the links")
   return NextResponse.json({
+    kindSupported,
     links: (data || []).map((l: any) => ({
       id: l.id,
       workerName: l.worker_name,
       active: l.active,
       createdAt: l.created_at,
       lastUsedAt: l.last_used_at,
+      kind: kindSupported ? (cleanKind(l.kind) ?? "invoices") : null,
     })),
   })
 }
@@ -47,9 +60,12 @@ export async function POST(request: Request) {
 
   const workerName = String(body?.workerName ?? "").trim().slice(0, MAX_WORKER_NAME)
   if (!workerName) return answer(400, "Enter the worker's name")
-  const { error } = await db
-    .from("maintenance_upload_links")
-    .insert({ worker_name: workerName, secret_hash: hashSecret(secret), created_by: actorUserId(request) })
+  const kind = body?.kind === undefined ? "invoices" : cleanKind(body.kind)
+  if (!kind) return answer(400, "Unknown link kind")
+  const row = { worker_name: workerName, secret_hash: hashSecret(secret), created_by: actorUserId(request) }
+  let { error } = await db.from("maintenance_upload_links").insert({ ...row, kind })
+  // The SQL is not applied yet: make the link without a kind (it then sends both, as links always did).
+  if (error && isMissingKindColumn(error)) ({ error } = await db.from("maintenance_upload_links").insert(row))
   if (error) return answer(500, "Could not make the link")
   return NextResponse.json({ secret })
 }

@@ -43,6 +43,7 @@ export function WorkerUploadScreen({
   numbers: initialNumbers,
   sent: initialSent = null,
   jobSlips = false,
+  linkKind = "both",
 }: {
   secret: string
   workerName: string
@@ -51,9 +52,12 @@ export function WorkerUploadScreen({
   sent?: SentItem[] | null
   /** True once the owner switched job orders on: the worker may then pick «ورقة شغل» as well as «فاتورة». */
   jobSlips?: boolean
+  /** What this link may send: invoices only (the manager), job slips only (a worker), or both (links made before the kind existed). */
+  linkKind?: "invoices" | "slips" | "both"
 }) {
-  const [kind, setKind] = useState<"invoice" | "job-slip">("invoice")
-  const slipMode = jobSlips && kind === "job-slip"
+  const [kind, setKind] = useState<"invoice" | "job-slip">(linkKind === "slips" ? "job-slip" : "invoice")
+  const slipMode = jobSlips && linkKind !== "invoices" && kind === "job-slip"
+  const slipsClosed = linkKind === "slips" && !jobSlips
   const [sent, setSent] = useState<SentItem[] | null>(initialSent)
   const [sentLoading, setSentLoading] = useState(false)
   const [sentFailed, setSentFailed] = useState(initialSent == null)
@@ -132,7 +136,7 @@ export function WorkerUploadScreen({
     </button>
   )
 
-  const kindChooser = jobSlips ? (
+  const kindChooser = jobSlips && linkKind === "both" ? (
     <div role="group" aria-label={text.kindTitle} className="flex w-full gap-3">
       {(["invoice", "job-slip"] as const).map((value) => (
         <button
@@ -170,7 +174,7 @@ export function WorkerUploadScreen({
         const data = await response.json().catch(() => null)
         setStage({ kind: "done" })
         if (slipMode) return
-        void refreshSent()
+        if (linkKind !== "slips") void refreshSent()
         if (shared) setNumbers({ ...shared, reserved: null, crossOut: [], undoable: null })
         // The server's next number (a freed number goes first, so it is not always +1); +1 when it has none.
         else setNextNumber(typeof data?.nextNumber === "string" && data.nextNumber && data.nextNumber !== nextNumber ? data.nextNumber : bumpMinv(nextNumber))
@@ -219,7 +223,9 @@ export function WorkerUploadScreen({
           onChange={send}
         />
 
-        {stage.kind === "done" ? (
+        {slipsClosed ? (
+          <p role="status" className="max-w-sm text-2xl font-bold leading-relaxed text-pretty">{text.slipsNotOpen}</p>
+        ) : stage.kind === "done" ? (
           <div role="status" className="flex w-full max-w-sm flex-col items-center gap-6">
             <div className="flex size-40 items-center justify-center rounded-full bg-success text-success-foreground">
               <Check className="size-24" strokeWidth={3} aria-hidden="true" />
@@ -294,7 +300,7 @@ export function WorkerUploadScreen({
           </div>
         )}
 
-        <WorkerSentList lang={lang} items={sent} loading={sentLoading} failed={sentFailed} onRefresh={refreshSent} />
+        {linkKind === "slips" ? null : <WorkerSentList lang={lang} items={sent} loading={sentLoading} failed={sentFailed} onRefresh={refreshSent} />}
       </main>
     </div>
   )

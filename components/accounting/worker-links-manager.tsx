@@ -18,6 +18,7 @@ interface WorkerLink {
   active: boolean
   createdAt: string
   lastUsedAt: string | null
+  kind: "invoices" | "slips" | null
 }
 
 // Only admin and CEO can load the links; for everyone else the request is refused and this section stays hidden.
@@ -40,6 +41,9 @@ const TEXT = {
     lastUsed: "Last photo",
     never: "never",
     failed: "Something went wrong",
+    kind: "Link type",
+    invoices: "Invoices",
+    slips: "Job slips",
   },
   ar: {
     title: "روابط صور مهندسي الصيانة",
@@ -57,6 +61,9 @@ const TEXT = {
     lastUsed: "آخر صورة",
     never: "لم يرسل بعد",
     failed: "حدث خطأ",
+    kind: "نوع الرابط",
+    invoices: "فواتير",
+    slips: "ورق شغل",
   },
 }
 
@@ -64,8 +71,9 @@ export function WorkerLinksManager() {
   const { language } = useI18n()
   const text = TEXT[language === "ar" ? "ar" : "en"]
   const { toast } = useToast()
-  const { data, mutate } = useSWR<{ links: WorkerLink[] } | null>("/api/maintenance/upload-links", fetcher)
+  const { data, mutate } = useSWR<{ links: WorkerLink[]; kindSupported?: boolean } | null>("/api/maintenance/upload-links", fetcher)
   const [name, setName] = useState("")
+  const [kind, setKind] = useState<"invoices" | "slips">("invoices")
   const [busy, setBusy] = useState<string | null>(null)
   const [shown, setShown] = useState<{ name: string; url: string } | null>(null)
   const [copied, setCopied] = useState(false)
@@ -123,13 +131,27 @@ export function WorkerLinksManager() {
           e.preventDefault()
           const worker = name.trim()
           if (!worker) return
-          if (await call("new", "POST", { workerName: worker }, worker)) setName("")
+          if (await call("new", "POST", { workerName: worker, ...(data.kindSupported ? { kind } : {}) }, worker)) setName("")
         }}
       >
         <div className="flex flex-1 flex-col gap-1">
           <Label htmlFor="worker-name">{text.name}</Label>
           <Input id="worker-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} className="min-h-11 text-base" />
         </div>
+        {data.kindSupported ? (
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="worker-kind">{text.kind}</Label>
+            <select
+              id="worker-kind"
+              value={kind}
+              onChange={(e) => setKind(e.target.value === "slips" ? "slips" : "invoices")}
+              className="min-h-11 rounded-md border border-input bg-background px-3 text-base"
+            >
+              <option value="invoices">{text.invoices}</option>
+              <option value="slips">{text.slips}</option>
+            </select>
+          </div>
+        ) : null}
         <Button type="submit" className="min-h-11" disabled={!name.trim() || busy === "new"}>
           {busy === "new" && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
           {text.make}
@@ -155,6 +177,7 @@ export function WorkerLinksManager() {
                 <span className="flex items-center gap-2 font-medium">
                   {l.workerName}
                   <Badge variant={l.active ? "default" : "secondary"}>{l.active ? text.on : text.off}</Badge>
+                  {l.kind ? <Badge variant="outline">{l.kind === "slips" ? text.slips : text.invoices}</Badge> : null}
                 </span>
                 <span className="text-xs text-muted-foreground">
                   {text.lastUsed}: {l.lastUsedAt ? formatDate(l.lastUsedAt, language) : text.never}
