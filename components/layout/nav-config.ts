@@ -31,6 +31,7 @@ import {
   ClipboardList,
   Gauge,
   HandCoins,
+  Link2,
   type LucideIcon,
 } from "lucide-react"
 import type { UserRole } from "@/lib/types"
@@ -50,7 +51,7 @@ export const ROLE_MODULES: Record<UserRole, NavItem[]> = {
     { id: "metrics-validation", label: "module.metrics-validation", icon: CheckSquare },
     { id: "system-health", label: "module.system-health", icon: Activity },
     { id: "e-invoice-settings", label: "module.e-invoice-settings", icon: Receipt },
-    { id: "maintenance-workers", label: "module.maintenance-workers", icon: Wrench },
+    { id: "maintenance-workers", label: "module.maintenance-workers", icon: Link2 },
   ],
   // The CEO sees every screen and may edit and approve everything (owner, 2026-11-01).
   ceo: [
@@ -79,12 +80,12 @@ export const ROLE_MODULES: Record<UserRole, NavItem[]> = {
     { id: "warehouse-delivery", label: "module.warehouse-delivery", icon: Package },
     { id: "shipment", label: "module.shipping", icon: Truck },
     { id: "operations-management", label: "module.operations-management", icon: Wrench },
-    { id: "maintenance-workers", label: "module.maintenance-workers", icon: Wrench },
     { id: "accounts-receivable", label: "module.accounts-receivable", icon: DollarSign },
     { id: "balance", label: "module.balance", icon: Wallet },
     { id: "finance-reports", label: "module.finance-reports", icon: FileSpreadsheet },
     { id: "e-invoice-settings", label: "module.e-invoice-settings", icon: Receipt },
     { id: "user-management", label: "module.user-management", icon: UsersIcon },
+    { id: "maintenance-workers", label: "module.maintenance-workers", icon: Link2 },
     { id: "metrics-validation", label: "module.metrics-validation", icon: CheckSquare },
     { id: "system-health", label: "module.system-health", icon: Activity },
   ],
@@ -163,8 +164,11 @@ export function withJobOrderItems(items: NavItem[], roles: readonly string[], li
   let out = items
   if (top || (live && roles.includes("maintenance"))) {
     const rest = out.filter((i) => !JOB_ORDER_ITEMS.some((j) => j.id === i.id))
-    // Next to the other maintenance screens: before the workers screen or the quick invoice, else at the end.
-    const at = rest.findIndex((i) => i.id === "maintenance-workers" || i.id === "maintenance-quick-invoice")
+    // Next to the other maintenance screens: before the quick invoice, else after operations, else at the end.
+    // (The upload-links screen sits with the admin screens since 2026-12-01, so it is no anchor.)
+    const quick = rest.findIndex((i) => i.id === "maintenance-quick-invoice")
+    const ops = rest.findIndex((i) => i.id === "operations-management")
+    const at = quick >= 0 ? quick : ops >= 0 ? ops + 1 : -1
     out = at < 0 ? [...rest, ...JOB_ORDER_ITEMS] : [...rest.slice(0, at), ...JOB_ORDER_ITEMS, ...rest.slice(at)]
   }
   if (top || (live && roles.includes("accountant"))) {

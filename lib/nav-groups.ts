@@ -37,7 +37,6 @@ export const MODULE_GROUP: Readonly<Record<string, GroupId>> = {
   "e-invoice-settings": "finance",
   "maintenance-invoices": "finance",
   "maintenance-quick-invoice": "finance",
-  "maintenance-workers": "finance",
   "job-advances": "finance",
   accountant: "finance",
   shipment: "operations",
@@ -49,6 +48,8 @@ export const MODULE_GROUP: Readonly<Record<string, GroupId>> = {
   "upcoming-orders": "operations",
   "previous-orders": "operations",
   "user-management": "admin",
+  // upload links: with the admin screens (owner, 2026-12-01), apart from the maintenance screens
+  "maintenance-workers": "admin",
   "hr-management": "admin",
   "metrics-validation": "admin",
   "system-health": "admin",

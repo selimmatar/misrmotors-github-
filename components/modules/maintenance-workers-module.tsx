@@ -3,18 +3,19 @@
 import { WorkerLinksManager } from "@/components/accounting/worker-links-manager"
 import { useI18n } from "@/lib/i18n-context"
 
-// Admin / CEO only (owner request 2026-11-19): worker photo links and carbon booklets live here, not in Receivables.
+// Admin / CEO only (owner request 2026-11-19): the upload links. Booklets are no longer shown here (owner, 2026-12-01:
+// not in use); the page sits with the admin screens, named «روابط الرفع» so it is not mixed up with the maintenance screens.
 export function MaintenanceWorkersModule() {
   const { language } = useI18n()
   const ar = language === "ar"
   return (
     <div className="flex flex-col gap-4 p-4 md:p-6">
       <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-bold text-balance">{ar ? "الصيانة" : "Maintenance"}</h1>
+        <h1 className="text-2xl font-bold text-balance">{ar ? "روابط الرفع" : "Upload links"}</h1>
         <p className="text-sm leading-relaxed text-muted-foreground text-pretty">
           {ar
-            ? "روابط تصوير الفواتير للفنيين ودفاتر الفواتير المرقمة."
-            : "Photo links for maintenance workers and numbered invoice booklets."}
+            ? "روابط رفع الصور: رابط الفواتير لمدير الصيانة، وروابط ورق الشغل للفنيين."
+            : "Photo upload links: the invoice link for the maintenance manager, and job-slip links for the workers."}
         </p>
       </div>
       <WorkerLinksManager />
