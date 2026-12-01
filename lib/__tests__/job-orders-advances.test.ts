@@ -6,7 +6,7 @@ import path from "node:path"
 import { FakeDb } from "./fake-db"
 import { useDb } from "./route-harness"
 import { esNumber, nextEsNumber } from "../job-orders/numbers"
-import { advanceBalance, listAdvances, makeAdvance, recordAdvancePayment, settleAdvance } from "../job-orders/advances"
+import { advanceBalance, listAdvances, makeAdvance, recordAdvancePayment, settleAdvance, workersWithOpenJobs } from "../job-orders/advances"
 import { confirmPurchase, correctPurchase, makePurchase } from "../job-orders/purchases"
 import { advancePrintHtml } from "../job-orders/advance-print-html"
 import { advancesStatus } from "../job-orders/advance-access"
@@ -97,7 +97,7 @@ test("makeAdvance: worker 3 on jobs 5 and 6 → ES-0001, two link rows, two even
   assert.equal(again.advance.es_number, "ES-0002")
 })
 
-test("makeAdvance refuses: closed job, job not assigned to the worker, amount 0, bad reason, no job", async () => {
+test("makeAdvance refuses: closed job, job not assigned to the worker, amount 0, bad reason", async () => {
   const db = make()
   const closed: any = await makeAdvance(db, actor, { ...good, jobIds: [5, 7] })
   assert.equal(closed.status, 409)
@@ -108,7 +108,6 @@ test("makeAdvance refuses: closed job, job not assigned to the worker, amount 0,
   assert.equal((await makeAdvance(db, actor, { ...good, amount: 0 }) as any).status, 400)
   assert.equal((await makeAdvance(db, actor, { ...good, amount: Number.NaN }) as any).status, 400)
   assert.equal((await makeAdvance(db, actor, { ...good, reason: "food" as any }) as any).status, 400)
-  assert.equal((await makeAdvance(db, actor, { ...good, jobIds: [] }) as any).status, 400)
   assert.ok(closed.errorAr && notHis.errorAr)
   // nothing was written by a refused advance
   assert.equal(db.tables.job_order_advances.length, 0)
@@ -118,7 +117,7 @@ test("makeAdvance refuses: closed job, job not assigned to the worker, amount 0,
 test("advanceBalance: no purchases → nothing spent, all left", async () => {
   const db = make()
   const r: any = await makeAdvance(db, actor, good)
-  assert.deepEqual(await advanceBalance(db, r.advance.id), { amount: 1500, spent: 0, returned: 0, companyPaid: 0, left: 1500, owedToWorker: 0 })
+  assert.deepEqual(await advanceBalance(db, r.advance.id), { amount: 1500, spent: 0, spentNoJob: 0, returned: 0, companyPaid: 0, left: 1500, owedToWorker: 0 })
 })
 
 test("listAdvances: worker name, job numbers and balance", async () => {
@@ -312,7 +311,7 @@ test("settle: advance 1000, confirmed purchases 1150 → owed 150; company_paid 
   assert.equal(Number(row.amount), 150)
   assert.equal(Number(row.made_by), 9)
   assert.equal(row.note, "cash")
-  assert.deepEqual(await advanceBalance(db, id), { amount: 1000, spent: 1150, returned: 0, companyPaid: 150, left: 0, owedToWorker: 0 })
+  assert.deepEqual(await advanceBalance(db, id), { amount: 1000, spent: 1150, spentNoJob: 0, returned: 0, companyPaid: 150, left: 0, owedToWorker: 0 })
   const s: any = await settleAdvance(db, actor, id)
   assert.equal(s.ok, true, JSON.stringify(s))
   const adv = db.tables.job_order_advances.find((a: any) => a.id === id)
@@ -347,7 +346,7 @@ test("settle: advance 1000, spent 700 → left 300; worker_returned 400 → 400 
   assert.equal(((await recordAdvancePayment(db, actor, id, { kind: "worker_returned", amount: 100 })) as any).ok, true)
   assert.equal((await advanceBalance(db, id)).left, 200)
   assert.equal(((await recordAdvancePayment(db, actor, id, { kind: "worker_returned", amount: 200 })) as any).ok, true)
-  assert.deepEqual(await advanceBalance(db, id), { amount: 1000, spent: 700, returned: 300, companyPaid: 0, left: 0, owedToWorker: 0 })
+  assert.deepEqual(await advanceBalance(db, id), { amount: 1000, spent: 700, spentNoJob: 0, returned: 300, companyPaid: 0, left: 0, owedToWorker: 0 })
   assert.equal(((await settleAdvance(db, actor, id)) as any).ok, true)
 })
 
@@ -504,7 +503,7 @@ test("fix 1: a confirmed purchase on a settled advance cannot be corrected (not 
   }
   assert.equal(db.tables.job_order_purchases.find((x: any) => x.id === p.id).state, "confirmed")
   assert.equal(db.tables.job_order_purchases.length, 1)
-  assert.deepEqual(await advanceBalance(db, id), { amount: 200, spent: 200, returned: 0, companyPaid: 0, left: 0, owedToWorker: 0 })
+  assert.deepEqual(await advanceBalance(db, id), { amount: 200, spent: 200, spentNoJob: 0, returned: 0, companyPaid: 0, left: 0, owedToWorker: 0 })
 })
 
 test("fix 2: settle re-check fails and the reopen update errors → 500 (state uncertain)", async () => {
@@ -532,4 +531,82 @@ test("fix 2: settle re-check fails and the reopen update errors → 500 (state u
   const r: any = await settleAdvance(db, actor, id)
   assert.equal(r.status, 500, JSON.stringify(r))
   assert.equal(db.tables.job_order_events.filter((e: any) => e.action === "advance_settled").length, 0)
+})
+
+// ---- Owner 2026-12-01: an إذن صرف without a job, closed by «مصروف» with a note; reason «قطع غيار ومواصلات» ----
+
+test("no job: makeAdvance with no jobs (or jobIds left out) → saved, no link rows, no job events; any worker", async () => {
+  const db = make()
+  const r: any = await makeAdvance(db, actor, { workerId: 4, jobIds: [], amount: 300, reason: "other", note: "office" })
+  assert.equal(r.ok, true, JSON.stringify(r))
+  assert.equal(r.advance.es_number, "ES-0001")
+  const r2: any = await makeAdvance(db, actor, { workerId: 3, amount: 200, reason: "transport" } as any)
+  assert.equal(r2.ok, true, JSON.stringify(r2))
+  assert.equal(db.tables.job_order_advance_jobs.length, 0)
+  assert.equal(db.tables.job_order_events.length, 0)
+  const rows: any[] = await listAdvances(db, { state: "open" })
+  assert.deepEqual(rows.map((x) => x.jobNumbers), [[], []])
+})
+
+test("reason «parts_transport» is accepted and prints as «قطع غيار ومواصلات»", async () => {
+  const db = make()
+  const r: any = await makeAdvance(db, actor, { ...good, reason: "parts_transport" as any })
+  assert.equal(r.ok, true, JSON.stringify(r))
+  assert.equal(r.advance.reason, "parts_transport")
+  const html = advancePrintHtml({
+    advance: { es_number: "ES-0001", amount: 100, reason: "parts_transport", note: null, created_at: null },
+    workerName: "Ahmed Ali",
+    jobNumbers: [],
+    logoDataUri: "",
+  })
+  assert.ok(html.includes("قطع غيار ومواصلات"))
+  assert.ok(html.includes("بدون أمر شغل"), "a slip with no job says so")
+  for (const k of ["advances.reason.parts_transport", "advances.no-job", "advances.spend", "advances.spent-no-job", "advances.spend-note"]) {
+    assert.ok(EN_SRC.includes(`"${k}":`), `EN ${k}`)
+    assert.ok(AR_SRC.includes(`"${k}":`), `AR ${k}`)
+  }
+  assert.ok(AR_SRC.includes(`"advances.reason.parts_transport": "قطع غيار ومواصلات"`))
+})
+
+test("no job: «spent» 600 with a note → left 900; spent needs a note and cannot pass what is left; then return 900 → settle OK", async () => {
+  const db = make()
+  const r: any = await makeAdvance(db, actor, { workerId: 4, jobIds: [], amount: 1500, reason: "other" })
+  const id = r.advance.id
+  const noNote: any = await recordAdvancePayment(db, actor, id, { kind: "spent" as any, amount: 600 })
+  assert.equal(noNote.status, 400)
+  assert.ok(noNote.errorAr)
+  const tooMuch: any = await recordAdvancePayment(db, actor, id, { kind: "spent" as any, amount: 1600, note: "x" })
+  assert.equal(tooMuch.status, 400)
+  const ok: any = await recordAdvancePayment(db, actor, id, { kind: "spent" as any, amount: 600, note: "office supplies" })
+  assert.equal(ok.ok, true, JSON.stringify(ok))
+  assert.deepEqual(ok.balance, { amount: 1500, spent: 0, spentNoJob: 600, returned: 0, companyPaid: 0, left: 900, owedToWorker: 0 })
+  assert.equal(db.tables.job_order_advance_payments[0].note, "office supplies")
+  assert.equal((await settleAdvance(db, actor, id) as any).status, 409)
+  assert.equal((await recordAdvancePayment(db, actor, id, { kind: "worker_returned", amount: 900 }) as any).ok, true)
+  assert.equal((await settleAdvance(db, actor, id) as any).ok, true)
+})
+
+test("«spent» is refused on an advance linked to a job: that spending goes in as receipts on the job", async () => {
+  const db = make()
+  const r: any = await makeAdvance(db, actor, good)
+  const res: any = await recordAdvancePayment(db, actor, r.advance.id, { kind: "spent" as any, amount: 100, note: "x" })
+  assert.equal(res.status, 409)
+  assert.ok(res.errorAr)
+  assert.equal(db.tables.job_order_advance_payments.length, 0)
+})
+
+test("the form's worker list: every active field worker, even with no open job; workers on open jobs keep their jobs", async () => {
+  const db = make()
+  db.tables.departments = [{ department_id: 1, department_name: "Operations" }, { department_id: 2, department_name: "Sales" }]
+  db.tables.hr_employees.push(
+    { employee_id: 11, full_name: "Karim Field", department_id: 1, employment_status: "active" },
+    { employee_id: 12, full_name: "Sara Sales", department_id: 2, employment_status: "active" },
+    { employee_id: 13, full_name: "Old Field", department_id: 1, employment_status: "terminated" },
+  )
+  const list: any[] = await workersWithOpenJobs(db)
+  const byId = new Map(list.map((w) => [w.id, w]))
+  assert.deepEqual(byId.get(11)?.jobs, [])
+  assert.equal(byId.has(12), false)
+  assert.equal(byId.has(13), false)
+  assert.deepEqual(byId.get(3)?.jobs.map((j: any) => j.id), [5, 6])
 })

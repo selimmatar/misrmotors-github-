@@ -19,6 +19,7 @@ import { api, errorText, useInFlight } from "@/components/job-orders/shared"
 // form for the worker to sign. CEO / admin / accountant make advances; the maintenance manager only looks.
 // Settling: each open advance shows what is left with the worker («متبقي مع الفني») or what the company owes him
 // («الشركة مدينة للفني»); «استلام الباقي» records money handed back, «صرف للفني» money paid to him, «تسوية» closes it.
+// An advance may be for no job (owner 2026-12-01): then «مصروف» records what it was spent on, with a note.
 type Worker = { id: number; name: string; jobs: { id: number; jobNumber: string }[] }
 type Row = {
   id: number
@@ -29,15 +30,20 @@ type Row = {
   amount: number
   reason: string
   state: string
-  balance: { left: number; spent: number; owedToWorker: number }
+  balance: { left: number; spent: number; spentNoJob?: number; owedToWorker: number }
 }
 
-const REASONS = ["parts", "transport", "other"] as const
-const REASON_KEY: Record<string, string> = { parts: "advances.reason.parts", transport: "advances.reason.transport", other: "advances.reason.other" }
+const REASONS = ["parts", "transport", "parts_transport", "other"] as const
+const REASON_KEY: Record<string, string> = {
+  parts: "advances.reason.parts",
+  transport: "advances.reason.transport",
+  parts_transport: "advances.reason.parts_transport",
+  other: "advances.reason.other",
+}
 const money = (n: number) => Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const printUrl = (id: number) => `/api/job-orders/advances/${id}/print`
 
-type Kind = "worker_returned" | "company_paid"
+type Kind = "worker_returned" | "company_paid" | "spent"
 
 /** The balance cell: left with the worker, owed to the worker, or nothing. */
 function BalanceCell({ b }: { b: Row["balance"] }) {
@@ -62,8 +68,10 @@ function SettleActions({ row, onChanged }: { row: Row; onChanged: () => void }) 
   const { toast } = useToast()
   const [kind, setKind] = useState<Kind | null>(null)
   const [amount, setAmount] = useState("")
+  const [note, setNote] = useState("")
   const [busy, setBusy] = useState(false)
   const b = row.balance
+  const noJob = row.jobNumbers.length === 0
 
   const guard = useInFlight()
   const send = (body: Record<string, unknown>, done: string) => guard(() => sendNow(body, done))
@@ -78,6 +86,7 @@ function SettleActions({ row, onChanged }: { row: Row; onChanged: () => void }) 
     toast({ title: done })
     setKind(null)
     setAmount("")
+    setNote("")
     onChanged()
   }
   const open = (k: Kind, full: number) => {
@@ -102,11 +111,31 @@ function SettleActions({ row, onChanged }: { row: Row; onChanged: () => void }) 
           onChange={(e) => setAmount(e.target.value)}
           className="w-28"
         />
+        {kind === "spent" && (
+          <>
+            <Label htmlFor={`adv-spend-note-${row.id}`} className="sr-only">
+              {t("advances.spend-note")}
+            </Label>
+            <Input
+              id={`adv-spend-note-${row.id}`}
+              value={note}
+              maxLength={500}
+              placeholder={t("advances.spend-note")}
+              onChange={(e) => setNote(e.target.value)}
+              className="w-48"
+            />
+          </>
+        )}
         <Button
           type="button"
           size="sm"
-          disabled={busy || !(Number.isFinite(value) && value > 0)}
-          onClick={() => send({ action: "payment", kind, amount: value }, t("advances.payment-saved"))}
+          disabled={busy || !(Number.isFinite(value) && value > 0) || (kind === "spent" && !note.trim())}
+          onClick={() =>
+            send(
+              { action: "payment", kind, amount: value, ...(kind === "spent" ? { note: note.trim() } : {}) },
+              kind === "spent" ? t("advances.spent-no-job") : t("advances.payment-saved"),
+            )
+          }
         >
           {busy && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
           {t("advances.payment-save")}
@@ -119,6 +148,11 @@ function SettleActions({ row, onChanged }: { row: Row; onChanged: () => void }) 
   }
   return (
     <div className="flex flex-wrap gap-2">
+      {noJob && b.left > 0 && (
+        <Button type="button" size="sm" variant="outline" onClick={() => open("spent", b.left)}>
+          {t("advances.spend")}
+        </Button>
+      )}
       {b.left > 0 && (
         <Button type="button" size="sm" variant="outline" onClick={() => open("worker_returned", b.left)}>
           {t("advances.take-back")}
@@ -165,7 +199,8 @@ function NewAdvance({ onDone }: { onDone: (id: number) => void }) {
 
   const worker = workers?.find((w) => String(w.id) === workerId)
   const value = Number(amount)
-  const ready = !!worker && jobIds.length > 0 && Number.isFinite(value) && value > 0 && !!reason
+  // no job ticked is allowed: an advance for no job
+  const ready = !!worker && Number.isFinite(value) && value > 0 && !!reason
 
   const guard = useInFlight()
   const confirm = () => guard(confirmNow)
@@ -194,7 +229,7 @@ function NewAdvance({ onDone }: { onDone: (id: number) => void }) {
             <b>{t("advances.worker")}:</b> {worker.name}
           </p>
           <p>
-            <b>{t("advances.jobs")}:</b> <span dir="ltr">{worker.jobs.filter((j) => jobIds.includes(j.id)).map((j) => j.jobNumber).join(", ")}</span>
+            <b>{t("advances.jobs")}:</b> {jobIds.length ? <span dir="ltr">{worker.jobs.filter((j) => jobIds.includes(j.id)).map((j) => j.jobNumber).join(", ")}</span> : t("advances.no-job")}
           </p>
           <p>
             <b>{t("advances.amount")}:</b> <span dir="ltr">{money(value)}</span> {t("advances.egp")}
@@ -257,6 +292,7 @@ function NewAdvance({ onDone }: { onDone: (id: number) => void }) {
             {worker && (
               <fieldset className="flex flex-col gap-2">
                 <legend className="text-sm font-medium">{t("advances.jobs")}</legend>
+                {jobIds.length === 0 && <p className="text-sm text-muted-foreground">{t("advances.no-job")}</p>}
                 {worker.jobs.map((j) => (
                   <div key={j.id} className="flex items-center gap-2">
                     <Checkbox
@@ -419,10 +455,10 @@ export function AdvancesScreen({ roles }: { roles: readonly string[] }) {
                   <td className="p-2" dir="ltr">{a.es_number}</td>
                   <td className="p-2" dir="ltr">{(a.created_at ?? "").slice(0, 10)}</td>
                   <td className="p-2">{a.workerName}</td>
-                  <td className="p-2" dir="ltr">{a.jobNumbers.join(", ")}</td>
+                  <td className="p-2" dir={a.jobNumbers.length ? "ltr" : undefined}>{a.jobNumbers.length ? a.jobNumbers.join(", ") : t("advances.no-job")}</td>
                   <td className="p-2">{t(REASON_KEY[a.reason] ?? "advances.reason.other")}</td>
                   <td className="p-2 text-end" dir="ltr">{money(a.amount)}</td>
-                  <td className="p-2 text-end" dir="ltr">{money(a.balance.spent)}</td>
+                  <td className="p-2 text-end" dir="ltr">{money(a.balance.spent + (a.balance.spentNoJob ?? 0))}</td>
                   <td className="p-2">
                     <BalanceCell b={a.balance} />
                   </td>

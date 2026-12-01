@@ -5,7 +5,8 @@ import { getAdvance, recordAdvancePayment, settleAdvance } from "@/lib/job-order
 import { badRequest, failResponse, idParam, notFound, readBody, serverError } from "@/lib/job-orders/route-helpers"
 
 // One إذن صرف with its worker, jobs and balance (job orders A2b). PATCH (CEO, admin, the accountant):
-// { action: "payment", kind: "worker_returned" | "company_paid", amount, note? } records money handed back or paid out;
+// { action: "payment", kind: "worker_returned" | "company_paid" | "spent", amount, note? } records money handed back,
+// paid out, or spent on an advance with no job (a note is required for «spent»);
 // { action: "settle" } closes it once nothing is left or owed. Both answer with the advance as it now stands.
 export const dynamic = "force-dynamic"
 

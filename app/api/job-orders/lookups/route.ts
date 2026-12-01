@@ -2,19 +2,13 @@ import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { badRequest, gate, serverError } from "@/lib/job-orders/route-helpers"
 import { parsePositiveId } from "@/lib/parse-id"
-import { isInactiveStatus } from "@/lib/hr/employee-rules"
+import { fieldWorkers } from "@/lib/job-orders/field-workers"
 import { stockFor } from "@/lib/job-orders/pricing"
 
 // Pick lists for the job-order screens: customers (search), a customer's sites, products (search, with free stock and
 // stock cost for pricing a job quotation), and the people who can be
 // sent on jobs. The HR employees route is for admin/CEO and carries pay, so the maintenance screens use this instead.
 export const dynamic = "force-dynamic"
-
-const FIELD_WORDS = ["operation", "shipping", "shipment", "تشغيل", "عمليات", "شحن"]
-const isFieldDepartment = (name: unknown) => {
-  const n = String(name ?? "").trim().toLowerCase()
-  return n !== "" && FIELD_WORDS.some((w) => n.includes(w))
-}
 
 export async function GET(request: Request) {
   const db = createAdminClient()
@@ -68,16 +62,12 @@ export async function GET(request: Request) {
 
   if (kind === "employees") {
     // only the people who go out on jobs: the operations and shipping departments (HR spells them loosely)
-    const deps = await db.from("departments").select("department_id, department_name")
-    if (deps.error) return serverError()
-    const fieldDeps = new Set(
-      ((deps.data || []) as any[]).filter((d) => isFieldDepartment(d.department_name)).map((d) => Number(d.department_id)),
-    )
-    const { data, error } = await db.from("hr_employees").select("employee_id, full_name, employment_status, department_id").order("full_name", { ascending: true })
-    if (error) return serverError()
-    const people = ((data || []) as any[])
-      .filter((e) => !isInactiveStatus(e.employment_status) && e.department_id != null && fieldDeps.has(Number(e.department_id)))
-      .map((e) => ({ id: Number(e.employee_id), name: String(e.full_name ?? "") }))
+    let people
+    try {
+      people = await fieldWorkers(db)
+    } catch {
+      return serverError()
+    }
     return NextResponse.json({ employees: people })
   }
 

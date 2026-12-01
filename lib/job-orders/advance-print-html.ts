@@ -3,7 +3,7 @@
 import { escapeHtml } from "../html-escape"
 import { COMPANY_NAME_AR } from "./slip-print-html"
 
-export const ADVANCE_REASON_AR: Record<string, string> = { parts: "قطع غيار", transport: "مواصلات", other: "أخرى" }
+export const ADVANCE_REASON_AR: Record<string, string> = { parts: "قطع غيار", transport: "مواصلات", parts_transport: "قطع غيار ومواصلات", other: "أخرى" }
 
 /** 1500 → "1,500.00" (Latin digits, two decimals), the same in every browser and on the server. */
 export function formatAmount(n: number): string {
@@ -59,7 +59,7 @@ export function advancePrintHtml(input: AdvancePrintInput): string {
   const a = input.advance
   const es = escapeHtml(a.es_number)
   const logo = input.logoDataUri.startsWith("data:image/") ? escapeHtml(input.logoDataUri) : ""
-  const jobs = input.jobNumbers.map((n) => `<span class="ltr">${escapeHtml(n)}</span>`).join("، ")
+  const jobs = input.jobNumbers.length ? input.jobNumbers.map((n) => `<span class="ltr">${escapeHtml(n)}</span>`).join("، ") : "بدون أمر شغل"
   const reason = ADVANCE_REASON_AR[a.reason] ?? escapeHtml(a.reason)
   const amount = formatAmount(a.amount)
   const made = input.madeByName ? `<tr><th>صُرف بمعرفة</th><td>${escapeHtml(input.madeByName)}</td></tr>` : ""

@@ -165,9 +165,9 @@ export interface Reservation {
 }
 
 // ---- Phase A2b: worker advances, purchases, stock moves ----
-export type AdvanceReason = "parts" | "transport" | "other"
+export type AdvanceReason = "parts" | "transport" | "parts_transport" | "other"
 export type AdvanceState = "open" | "settled"
-export type AdvancePaymentKind = "worker_returned" | "company_paid"
+export type AdvancePaymentKind = "worker_returned" | "company_paid" | "spent"
 export type PurchasePaidBy = "advance" | "transfer" | "company"
 export type PurchaseState = "to_check" | "confirmed" | "corrected"
 export type PurchaseLineKind = "part" | "transport"

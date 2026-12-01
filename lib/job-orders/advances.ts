@@ -1,13 +1,14 @@
 // إذن صرف (job orders A2b): the accountant hands a worker cash for one or more of their open jobs, under a numbered
-// slip ES-0001. The balance of an advance is worked out from the purchases paid from it and the payments made on it.
+// slip ES-0001 (or for no job at all: owner 2026-12-01). The balance of an advance is worked out from the purchases paid from it and the payments made on it.
 // No row is ever deleted here. Workers' pages never import this file (it carries amounts).
 import { insertWithNumber } from "../doc-number"
 import { logEvent } from "./events"
 import { nextEsNumber } from "./numbers"
 import type { Actor, Fail } from "./actions"
 import type { Advance, AdvanceReason, AdvanceState } from "./types"
+import { fieldWorkers } from "./field-workers"
 
-export const ADVANCE_REASONS: readonly AdvanceReason[] = ["parts", "transport", "other"]
+export const ADVANCE_REASONS: readonly AdvanceReason[] = ["parts", "transport", "parts_transport", "other"]
 const CLOSED_JOB = ["closed", "cancelled"]
 const MAX_NOTE = 500
 
@@ -23,7 +24,7 @@ const must = <T>(r: { data: T[] | null; error: any }, what: string): T[] => {
 const cents = (n: unknown) => Math.round(Number(n) * 100)
 const money = (c: number) => c / 100
 
-export type MakeAdvanceInput = { workerId: number; jobIds: number[]; amount: number; reason: AdvanceReason; note?: string }
+export type MakeAdvanceInput = { workerId: number; jobIds?: number[]; amount: number; reason: AdvanceReason; note?: string }
 
 /** Is the worker on the job? An assignment on that job that they did not decline. */
 const isOnJob = (a: { answer?: string | null }) => a.answer !== "declined"
@@ -34,10 +35,9 @@ export async function makeAdvance(db: any, actor: Actor, input: MakeAdvanceInput
   const raw = Array.isArray(input?.jobIds) ? input.jobIds.map(Number) : []
   if (raw.some((n) => !Number.isInteger(n) || n <= 0)) return fail(400, "Choose valid jobs.", "اختر أوامر شغل صحيحة.")
   const jobIds = [...new Set(raw)]
-  if (jobIds.length === 0) return fail(400, "Choose at least one job.", "اختر أمر شغل واحدًا على الأقل.")
   const amount = Number(input?.amount)
   if (!Number.isFinite(amount) || !(cents(amount) > 0)) return fail(400, "Enter an amount above zero.", "أدخل مبلغًا أكبر من صفر.")
-  if (!ADVANCE_REASONS.includes(input?.reason)) return fail(400, "Choose the reason: parts, transport or other.", "اختر سبب الصرف: قطع غيار أو مواصلات أو أخرى.")
+  if (!ADVANCE_REASONS.includes(input?.reason)) return fail(400, "Choose the reason: parts, transport, parts and transport, or other.", "اختر سبب الصرف: قطع غيار أو مواصلات أو قطع غيار ومواصلات أو أخرى.")
   const note = String(input?.note ?? "").trim()
   if (note.length > MAX_NOTE) return fail(400, `The note can be at most ${MAX_NOTE} characters.`, `الملاحظة لا تتجاوز ${MAX_NOTE} حرفًا.`)
   // made_by is required: an advance always names the person who handed out the cash
@@ -47,7 +47,8 @@ export async function makeAdvance(db: any, actor: Actor, input: MakeAdvanceInput
   if (wErr) return dbFail(wErr)
   if (!worker) return fail(404, "Worker not found.", "العامل غير موجود.")
 
-  const { data: jobs, error: jErr } = await db.from("job_orders").select("id, job_number, status").in("id", jobIds)
+  // no job ticked: an advance for no job (owner 2026-12-01), closed later by «مصروف» with a note
+  const { data: jobs, error: jErr } = jobIds.length ? await db.from("job_orders").select("id, job_number, status").in("id", jobIds) : { data: [], error: null }
   if (jErr) return dbFail(jErr)
   const byId = new Map<number, { job_number: string; status: string }>(((jobs || []) as any[]).map((j) => [Number(j.id), j]))
   for (const id of jobIds) {
@@ -57,7 +58,9 @@ export async function makeAdvance(db: any, actor: Actor, input: MakeAdvanceInput
       return fail(409, `${job.job_number} is closed or cancelled: no advance can be made on it.`, `أمر الشغل ${job.job_number} مغلق أو ملغى: لا يمكن الصرف عليه.`)
     }
   }
-  const { data: assigned, error: aErr } = await db.from("job_order_assignments").select("job_id, employee_id, answer").eq("employee_id", workerId).in("job_id", jobIds)
+  const { data: assigned, error: aErr } = jobIds.length
+    ? await db.from("job_order_assignments").select("job_id, employee_id, answer").eq("employee_id", workerId).in("job_id", jobIds)
+    : { data: [], error: null }
   if (aErr) return dbFail(aErr)
   const onJobs = new Set(((assigned || []) as any[]).filter(isOnJob).map((a) => Number(a.job_id)))
   for (const id of jobIds) {
@@ -84,7 +87,7 @@ export async function makeAdvance(db: any, actor: Actor, input: MakeAdvanceInput
   }
   if (!made.ok) return dbFail(made.reason === "error" ? made.error : null)
   const advance = made.data
-  const { error: lErr } = await db.from("job_order_advance_jobs").insert(jobIds.map((job_id) => ({ advance_id: advance.id, job_id })))
+  const { error: lErr } = jobIds.length ? await db.from("job_order_advance_jobs").insert(jobIds.map((job_id) => ({ advance_id: advance.id, job_id }))) : { error: null }
   if (lErr) {
     // rows are never deleted: the advance stays, without its jobs, and the log says which one
     console.error(`job advances: ${advance.es_number} saved but its jobs were not linked`, lErr?.message ?? lErr)
@@ -96,7 +99,7 @@ export async function makeAdvance(db: any, actor: Actor, input: MakeAdvanceInput
   return { ok: true, advance }
 }
 
-export type AdvanceBalance = { amount: number; spent: number; returned: number; companyPaid: number; left: number; owedToWorker: number }
+export type AdvanceBalance = { amount: number; spent: number; spentNoJob: number; returned: number; companyPaid: number; left: number; owedToWorker: number }
 
 /** The balances of several advances at once (each id gets an entry). A failed read throws. */
 export async function advanceBalances(db: any, advances: { id: number; amount: number }[]): Promise<Map<number, AdvanceBalance>> {
@@ -123,13 +126,16 @@ export async function advanceBalances(db: any, advances: { id: number; amount: n
     const s = spent.get(id) ?? 0
     const returned = sum(id, "worker_returned")
     const companyPaid = sum(id, "company_paid")
+    // «مصروف» on an advance with no job: what the worker spent, written by the accountant with a note
+    const noJob = sum(id, "spent")
     out.set(id, {
       amount: money(amount),
       spent: money(s),
+      spentNoJob: money(noJob),
       returned: money(returned),
       companyPaid: money(companyPaid),
-      left: money(Math.max(0, amount - s - returned + companyPaid)),
-      owedToWorker: money(Math.max(0, s - amount - companyPaid + returned)),
+      left: money(Math.max(0, amount - s - noJob - returned + companyPaid)),
+      owedToWorker: money(Math.max(0, s + noJob - amount - companyPaid + returned)),
     })
   }
   return out
@@ -183,15 +189,20 @@ export async function getAdvance(db: any, id: number): Promise<AdvanceRow | null
   return (await describe(db, [data as Advance]))[0]
 }
 
-/** For the «إذن صرف» form: every worker who is on at least one open job, with those jobs. A failed read throws. */
+/**
+ * For the «إذن صرف» form: every active field worker (an advance may be for no job), and anyone on an open job, each
+ * with their open jobs. A failed read throws.
+ */
 export async function workersWithOpenJobs(db: any): Promise<{ id: number; name: string; jobs: { id: number; jobNumber: string; status: string }[] }[]> {
   const jobs = must<any>(await db.from("job_orders").select("id, job_number, status").not("status", "in", "(closed,cancelled)"), "open jobs").filter(
     (j) => !CLOSED_JOB.includes(j.status),
   )
-  if (jobs.length === 0) return []
   const open = new Map<number, any>(jobs.map((j) => [Number(j.id), j]))
-  const assigned = must<any>(await db.from("job_order_assignments").select("job_id, employee_id, answer").in("job_id", [...open.keys()]), "assignments").filter(isOnJob)
+  const assigned = jobs.length
+    ? must<any>(await db.from("job_order_assignments").select("job_id, employee_id, answer").in("job_id", [...open.keys()]), "assignments").filter(isOnJob)
+    : []
   const byWorker = new Map<number, Set<number>>()
+  for (const w of await fieldWorkers(db)) byWorker.set(w.id, new Set())
   for (const a of assigned) {
     const w = Number(a.employee_id)
     if (!byWorker.has(w)) byWorker.set(w, new Set())
@@ -211,8 +222,8 @@ export async function workersWithOpenJobs(db: any): Promise<{ id: number; name: 
 
 // ---- Settling (Task 5): the worker gives back what is left, or the company pays what it owes him, then «تسوية». ----
 
-export type AdvancePaymentKind = "worker_returned" | "company_paid"
-export const PAYMENT_KINDS: readonly AdvancePaymentKind[] = ["worker_returned", "company_paid"]
+export type AdvancePaymentKind = "worker_returned" | "company_paid" | "spent"
+export const PAYMENT_KINDS: readonly AdvancePaymentKind[] = ["worker_returned", "company_paid", "spent"]
 export type AdvancePaymentInput = { kind: AdvancePaymentKind; amount: number; note?: string }
 
 const settledFail = (es: string) => fail(409, `${es} is settled: nothing more can be recorded on it.`, `إذن الصرف ${es} مُسوّى: لا يمكن تسجيل أي مبلغ عليه.`)
@@ -245,11 +256,20 @@ export async function recordAdvancePayment(
   if (!Number.isFinite(amount) || !(cents(amount) > 0)) return fail(400, "Enter an amount above zero.", "أدخل مبلغًا أكبر من صفر.")
   const note = String(input?.note ?? "").trim()
   if (note.length > MAX_NOTE) return fail(400, `The note can be at most ${MAX_NOTE} characters.`, `الملاحظة لا تتجاوز ${MAX_NOTE} حرفًا.`)
+  if (input.kind === "spent" && !note) return fail(400, "Write what the money was spent on.", "اكتب فيمَ صُرف المبلغ.")
 
   const { data: adv, error } = await db.from("job_order_advances").select("id, es_number, amount, state").eq("id", advanceId).maybeSingle()
   if (error) return dbFail(error)
   if (!adv) return fail(404, "Advance not found.", "إذن الصرف غير موجود.")
   if (adv.state !== "open") return settledFail(adv.es_number)
+  if (input.kind === "spent") {
+    // on a job, spending goes in as receipts (they reach the job's cost); «مصروف» is only for an advance with no job
+    const { data: links, error: lErr } = await db.from("job_order_advance_jobs").select("id").eq("advance_id", adv.id)
+    if (lErr) return dbFail(lErr)
+    if ((links || []).length > 0) {
+      return fail(409, `${adv.es_number} is for a job: record what was bought as receipts on the job.`, `إذن الصرف ${adv.es_number} على أمر شغل: سجّل المشتريات كفواتير على أمر الشغل.`)
+    }
+  }
   // made_by is required: a payment always names the person who handed over or took the cash
   if (actor.id === null) return fail(403, "Sign in to record a payment.", "يجب تسجيل الدخول لتسجيل المبلغ.")
 
@@ -260,7 +280,7 @@ export async function recordAdvancePayment(
     return dbFail(e)
   }
   const c = cents(amount)
-  if (input.kind === "worker_returned" && c > cents(balance.left)) {
+  if ((input.kind === "worker_returned" || input.kind === "spent") && c > cents(balance.left)) {
     return fail(400, "The amount is more than the worker still holds.", "المبلغ أكبر من المتبقي مع الفني")
   }
   if (input.kind === "company_paid" && c > cents(balance.owedToWorker)) {
