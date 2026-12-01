@@ -1,4 +1,4 @@
--- WRITTEN, NOT APPLIED. Apply only on the owner's go.
+-- APPLIED 2026-12-01 (migration advance_no_job), on the owner's go.
 -- إذن صرف (owner 2026-12-01): a new reason «قطع غيار ومواصلات» (parts_transport), and a new payment kind «spent» for
 -- an advance made for no job (the accountant writes what it was spent on). Only the two allowed-value lists grow:
 -- no row, column or table is changed or removed. Safe to run twice.
