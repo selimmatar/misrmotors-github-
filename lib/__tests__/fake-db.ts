@@ -100,6 +100,8 @@ export class FakeDb {
   failCode: Record<string, string> = {}
   /** "table:op" -> number of calls that still succeed before the failure in failOn starts */
   failAfter: Record<string, number> = {}
+  /** table -> columns that do not exist yet (SQL not applied): a select naming one, or a write carrying one, fails with 42703 */
+  missingColumns: Record<string, string[]> = {}
   seq: Record<string, number> = {}
   jitter = true
   clock = Date.parse("2026-10-08T10:00:00Z")
@@ -203,8 +205,10 @@ class Query {
   /** `child_table(*)` embeds are joined on the parent's primary-key column name (e.g. purchase_orders.po_id = purchase_order_items.po_id) */
   /** `select(cols, { count: "exact" })`: the result also carries `count` (the matched rows before limit/range) */
   wantCount = false
+  selected = ""
   select(columns?: string, opts: { count?: string; head?: boolean } = {}) {
     this.wantRows = true
+    this.selected = String(columns || "")
     if (opts.count) this.wantCount = true
     for (const m of String(columns || "").matchAll(/(\w+)\(\*\)/g)) this.embeds.push(m[1])
     return this
@@ -253,6 +257,15 @@ class Query {
   }
 
   private injected() {
+    const absent = this.db.missingColumns[this.table]
+    if (absent?.length) {
+      const writes = this.op === "insert" || this.op === "update" || this.op === "upsert"
+      const named = writes
+        ? (Array.isArray(this.payload) ? this.payload : [this.payload]).flatMap((p: any) => Object.keys(p || {}))
+        : this.selected.split(",").map((c) => c.trim())
+      const gone = absent.find((c) => named.includes(c))
+      if (gone) return { data: null, error: { message: `column ${this.table}.${gone} does not exist`, code: "42703" } }
+    }
     const key = `${this.table}:${this.op}`
     this.db.calls[key] = (this.db.calls[key] || 0) + 1
     const message = this.db.failOn[key]

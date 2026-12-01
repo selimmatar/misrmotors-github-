@@ -13,6 +13,7 @@ import {
 import { attachPhotoToReservation, loadSharedStart, workerHoldsNumber } from "@/lib/shared-invoice-numbers"
 import { nextMinvNumber } from "@/lib/maintenance-booklets"
 import { cleanMinvNumber, invoiceYear2, parseMinvNumber } from "@/lib/invoice-codes"
+import { KIND_REFUSAL, loadUploadLink } from "@/lib/upload-link-kind"
 import { isJobOrdersLive } from "@/lib/job-orders/access"
 import { receiveSlipPhoto } from "@/lib/job-orders/actions"
 import { readSlipDraft } from "@/lib/job-orders/slip-read"
@@ -23,6 +24,7 @@ export const dynamic = "force-dynamic"
 export const maxDuration = 120
 
 const refuse = (status: number, code: string) => NextResponse.json({ error: code }, { status })
+const refuseKind = (message: string) => NextResponse.json({ error: "wrong_kind", message }, { status: 403 })
 
 /** The MINV number the page showed, kept only when it is of this year and not on an invoice or another photo. */
 async function usableShownNumber(db: any, raw: unknown): Promise<string | null> {
@@ -41,16 +43,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ sec
   if (!isSecretShape(secret)) return refuse(404, "inactive")
 
   const db = createAdminClient()
-  const { data: link, error: linkError } = await db
-    .from("maintenance_upload_links")
-    .select("id, active")
-    .eq("secret_hash", hashSecret(secret))
-    .maybeSingle()
-  if (linkError) {
-    console.error("[worker-upload] link lookup:", linkError.message)
+  let loaded
+  try {
+    loaded = await loadUploadLink(db, hashSecret(secret))
+  } catch (error: any) {
+    console.error("[worker-upload] link lookup:", error?.message || error)
     return refuse(500, "failed")
   }
-  if (!link || !link.active) return refuse(404, "inactive")
+  const link = loaded?.link
+  if (!loaded || !link || !link.active) return refuse(404, "inactive")
 
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
   const { count } = await db
@@ -72,8 +73,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ sec
   if (!PHOTO_TYPES.includes(photo.type)) return refuse(415, "not_photo")
   if (photo.size > MAX_PHOTO_BYTES) return refuse(413, "too_big")
 
+  // The link's kind (2026-12-01): a manager link sends invoices only, a worker link job slips only.
+  const wantsSlip = form?.get("kind") === "job-slip"
+  if (wantsSlip && loaded.kind === "invoices") return refuseKind(KIND_REFUSAL.invoices)
+  if (!wantsSlip && loaded.kind === "slips") return refuseKind(KIND_REFUSAL.slips)
+
   // Job slip (phase A1): its own draft table, no invoice number, and only while the owner has switched it on.
-  if (form?.get("kind") === "job-slip") {
+  if (wantsSlip) {
     if (!(await isJobOrdersLive(db))) return refuse(404, "inactive")
     try {
       const bytes = Buffer.from(await photo.arrayBuffer())
