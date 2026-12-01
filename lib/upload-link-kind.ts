@@ -8,10 +8,12 @@ export const KIND_REFUSAL = {
   slips: "هذا الرابط لإرسال ورق الشغل فقط",
 } as const
 
-/** Postgres "undefined column" (42703), or a PostgREST message naming the kind column. */
+/** The `kind` column does not exist yet: Postgres 42703, PostgREST PGRST204, or a message naming both "column" and "kind". */
 export function isMissingKindColumn(error: { code?: string; message?: string } | null | undefined): boolean {
   if (!error) return false
-  return error.code === "42703" || /\bkind\b/i.test(String(error.message || ""))
+  if (error.code === "42703" || error.code === "PGRST204") return true
+  const message = String(error.message || "")
+  return /\bcolumn\b/i.test(message) && /\bkind\b/i.test(message)
 }
 
 export const cleanKind = (value: unknown): "invoices" | "slips" | null => (value === "invoices" || value === "slips" ? value : null)

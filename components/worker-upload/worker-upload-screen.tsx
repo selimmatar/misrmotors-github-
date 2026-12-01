@@ -174,7 +174,7 @@ export function WorkerUploadScreen({
         const data = await response.json().catch(() => null)
         setStage({ kind: "done" })
         if (slipMode) return
-        void refreshSent()
+        if (linkKind !== "slips") void refreshSent()
         if (shared) setNumbers({ ...shared, reserved: null, crossOut: [], undoable: null })
         // The server's next number (a freed number goes first, so it is not always +1); +1 when it has none.
         else setNextNumber(typeof data?.nextNumber === "string" && data.nextNumber && data.nextNumber !== nextNumber ? data.nextNumber : bumpMinv(nextNumber))

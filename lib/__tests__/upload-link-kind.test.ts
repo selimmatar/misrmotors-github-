@@ -5,9 +5,12 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { FakeDb, type Row } from "./fake-db"
 import { useDb } from "./route-harness"
+import { isMissingKindColumn } from "../upload-link-kind"
 import { hashSecret } from "../maintenance-photos"
 import * as uploadRoute from "../../app/api/worker-upload/[secret]/route"
 import * as linksRoute from "../../app/api/maintenance/upload-links/route"
+import * as numberRoute from "../../app/api/worker-upload/[secret]/number/route"
+import * as sentRoute from "../../app/api/worker-upload/[secret]/sent/route"
 
 const SECRET = "A".repeat(32)
 
@@ -108,4 +111,33 @@ test("the list shows the kind, and says when it is not supported", async () => {
   assert.equal(res.kindSupported, false)
   assert.equal(res.links.length, 1)
   assert.equal(res.links[0].kind, null)
+})
+
+test("number and sent refuse a slips link, and still serve the other kinds", async () => {
+  for (const [kind, status] of [["slips", 403], ["invoices", 200], [undefined, 200]] as const) {
+    const db = makeDb(kind)
+    useDb(db)
+    const params = { params: Promise.resolve({ secret: SECRET }) }
+    const sent = await sentRoute.GET(new Request("http://test.local/x"), params)
+    assert.equal(sent.status, status, `sent ${kind}`)
+    if (status === 403) assert.equal(((await sent.json()) as any).message, "هذا الرابط لإرسال ورق الشغل فقط")
+    const number = await numberRoute.POST(new Request("http://test.local/x", { method: "POST", body: JSON.stringify({ action: "take" }) }), params)
+    if (status === 403) assert.equal(number.status, 403, "number slips")
+    else assert.notEqual(number.status, 403, `number ${kind}`)
+  }
+})
+
+test("an unrelated error mentioning kind is not taken for a missing column", async () => {
+  const db = makeDb("invoices")
+  db.failOn["maintenance_upload_links:select"] = "unknown kind of failure"
+  const r = await upload(db)
+  assert.equal(r.status, 500)
+  const create = makeDb("invoices")
+  create.failOn["maintenance_upload_links:insert"] = "kind of a broken insert"
+  const made = await createLink(create, { workerName: "Omar", kind: "slips" })
+  assert.equal(made.status, 500)
+  assert.equal(create.calls["maintenance_upload_links:insert"], 1)
+  assert.equal(isMissingKindColumn({ message: "column maintenance_upload_links.kind does not exist" }), true)
+  assert.equal(isMissingKindColumn({ code: "PGRST204", message: "x" }), true)
+  assert.equal(isMissingKindColumn({ message: "unknown kind of failure" }), false)
 })
