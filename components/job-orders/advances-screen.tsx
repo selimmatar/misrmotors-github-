@@ -1,7 +1,7 @@
 "use client"
 
 import { Fragment, useCallback, useEffect, useState } from "react"
-import { Loader2, Plus, Printer } from "lucide-react"
+import { ChevronDown, ChevronUp, Loader2, Plus, Printer } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -41,7 +41,7 @@ const KIND_KEY: Record<string, string> = {
   company_paid: "advances.kind.company_paid",
 }
 
-/** Under each advance: its own note, then every amount recorded on it (oldest first) with its note. */
+/** Under an advance, once «التفاصيل» is pressed: its own note, then every amount recorded on it (oldest first). */
 function HistoryRow({ row, cols }: { row: Row; cols: number }) {
   const { t } = useI18n()
   const items = row.history ?? []
@@ -387,6 +387,15 @@ export function AdvancesScreen({ roles }: { roles: readonly string[] }) {
   const [failed, setFailed] = useState<{ data: any } | null>(null)
   const [creating, setCreating] = useState(false)
   const [justMade, setJustMade] = useState<number | null>(null)
+  // the advances whose details («التفاصيل») are open; all closed at first so the list stays short
+  const [openDetails, setOpenDetails] = useState<Set<number>>(new Set())
+  const toggleDetails = (id: number) =>
+    setOpenDetails((s) => {
+      const next = new Set(s)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
 
   const load = useCallback(async () => {
     setRows(null)
@@ -503,13 +512,27 @@ export function AdvancesScreen({ roles }: { roles: readonly string[] }) {
                     <td className="p-2">{a.state === "open" && <SettleActions row={a} onChanged={load} />}</td>
                   )}
                   <td className="p-2">
-                    <Button type="button" variant="outline" size="sm" onClick={() => window.open(printUrl(a.id), "_blank", "noopener")}>
-                      <Printer className="me-2 h-4 w-4" />
-                      {t("advances.print")}
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                      {(a.note || (a.history ?? []).length > 0) && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          aria-expanded={openDetails.has(a.id)}
+                          onClick={() => toggleDetails(a.id)}
+                        >
+                          {openDetails.has(a.id) ? <ChevronUp className="me-2 h-4 w-4" /> : <ChevronDown className="me-2 h-4 w-4" />}
+                          {t("advances.details")}
+                        </Button>
+                      )}
+                      <Button type="button" variant="outline" size="sm" onClick={() => window.open(printUrl(a.id), "_blank", "noopener")}>
+                        <Printer className="me-2 h-4 w-4" />
+                        {t("advances.print")}
+                      </Button>
+                    </div>
                   </td>
                 </tr>
-                <HistoryRow row={a} cols={mayMake && state === "open" ? 10 : 9} />
+                {openDetails.has(a.id) && <HistoryRow row={a} cols={mayMake && state === "open" ? 10 : 9} />}
                 </Fragment>
               ))}
             </tbody>

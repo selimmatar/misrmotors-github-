@@ -626,7 +626,9 @@ test("history: each advance lists its payments (kind, amount, note, date, who), 
   assert.ok(row.history.every((h: any) => typeof h.at === "string"))
   const screen = read("components/job-orders/advances-screen.tsx")
   assert.match(screen, /history/)
-  for (const k of ["advances.history", "advances.kind.spent", "advances.kind.worker_returned", "advances.kind.company_paid"]) {
+  // hidden until «التفاصيل» is pressed (owner 2026-12-01: the notes under every row crowded the list)
+  assert.match(screen, /openDetails\.has\(a\.id\) && <HistoryRow/)
+  for (const k of ["advances.history", "advances.details", "advances.kind.spent", "advances.kind.worker_returned", "advances.kind.company_paid"]) {
     assert.ok(EN_SRC.includes(`"${k}":`), `EN ${k}`)
     assert.ok(AR_SRC.includes(`"${k}":`), `AR ${k}`)
   }
