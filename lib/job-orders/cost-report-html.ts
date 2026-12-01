@@ -15,7 +15,7 @@ const STYLE = `
   .a5{width:148mm;min-height:210mm;padding:8mm 10mm;background:#fff;color:#111;direction:rtl;font-size:9pt;line-height:1.5;display:flex;flex-direction:column;gap:3mm;margin:12px auto;box-shadow:0 1px 3px rgba(0,0,0,.2)}
   .hd{display:flex;justify-content:space-between;align-items:center;border-bottom:.5mm solid #111;padding-bottom:2mm}
   .br{display:flex;align-items:center;gap:2mm;font-weight:700;font-size:12pt}
-  .logo{width:12mm;height:12mm;object-fit:contain}
+  .logo{height:18mm;width:auto;object-fit:contain}
   .br small{display:block;font-size:9pt;font-weight:600;color:#333}
   .sn{font:700 13pt Inter,Arial,sans-serif;direction:ltr;color:#0f7a5c;border:.5mm solid #0f7a5c;border-radius:1mm;padding:0 3mm}
   h1{margin:0;text-align:center;font-size:16pt}

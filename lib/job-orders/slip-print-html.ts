@@ -24,7 +24,7 @@ const STYLE = `
   .a5 .perf{height:5mm;display:flex;align-items:center;justify-content:center;color:#999;font-size:6pt;white-space:nowrap;overflow:hidden;border-bottom:1px dashed #999;flex:none}
   .a5 .hd{display:flex;justify-content:space-between;align-items:center;border-bottom:.5mm solid #111;padding-bottom:1.2mm;flex:none}
   .a5 .br{display:flex;align-items:center;gap:2mm;font-weight:700;font-size:9.5pt}
-  .a5 .logo{width:9mm;height:9mm;object-fit:contain}
+  .a5 .logo{height:13mm;width:auto;object-fit:contain}
   .a5 .br small{display:block;font-size:7pt;font-weight:600;color:#333}
   .a5 .sr{display:flex;align-items:center;gap:2mm}
   .a5 .q{width:8mm;height:8mm;border:.4mm solid #111;background:repeating-linear-gradient(90deg,#111 0 .8mm,transparent .8mm 1.6mm),repeating-linear-gradient(0deg,#111 0 .8mm,transparent .8mm 1.6mm);opacity:.75}
