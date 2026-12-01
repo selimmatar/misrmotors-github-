@@ -43,6 +43,9 @@ export function OrderPage({ jobId, onBack }: { jobId: number; onBack: () => void
   // Close / cancel (owner, 2026-11-30): a reason is required and the person confirms first.
   const [ending, setEnding] = useState<"closed" | "cancelled" | null>(null)
   const [reason, setReason] = useState("")
+  // The worker's answer, recorded by the office from a phone call (owner, 2026-12-02: a way that works without WhatsApp).
+  const [declining, setDeclining] = useState<number | null>(null)
+  const [declineWhy, setDeclineWhy] = useState("")
   const BackIcon = language === "ar" ? ArrowRight : ArrowLeft
 
   const load = useCallback(async () => {
@@ -66,6 +69,18 @@ export function OrderPage({ jobId, onBack }: { jobId: number; onBack: () => void
     if (!r.ok) return toast({ title: t("message.error"), description: errorText(r.data, language, t("jobs.save-failed")), variant: "destructive" })
     toast({ title: t("jobs.assigned") })
     setPicked([])
+    load()
+  }
+
+  const answerFor = async (assignmentId: number, answer: "accepted" | "declined") => {
+    if (answer === "declined" && !declineWhy.trim()) return
+    setSaving(true)
+    const r = await api(`/api/job-orders/assignments/${assignmentId}`, { method: "PATCH", body: { answer, reason: answer === "declined" ? declineWhy.trim() : undefined } })
+    setSaving(false)
+    if (!r.ok) return toast({ title: t("message.error"), description: errorText(r.data, language, t("jobs.save-failed")), variant: "destructive" })
+    toast({ title: t("jobs.answer.saved") })
+    setDeclining(null)
+    setDeclineWhy("")
     load()
   }
 
@@ -201,11 +216,34 @@ export function OrderPage({ jobId, onBack }: { jobId: number; onBack: () => void
           {page.assignments.length > 0 && (
             <ul className="flex flex-col gap-1 border-t pt-3 text-sm">
               {page.assignments.map((a) => (
-                <li key={a.id} className="flex flex-wrap gap-2">
-                  <span className="font-semibold">{name(a.employee_id)}</span>
-                  <span>{a.visit_date}</span>
-                  <span className="text-muted-foreground">{t(ANSWER_KEY[a.answer] ?? "jobs.answer.pending")}</span>
-                  {a.answer === "declined" && a.decline_reason && <span>{a.decline_reason}</span>}
+                <li key={a.id} className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold">{name(a.employee_id)}</span>
+                    <span>{a.visit_date}</span>
+                    <span className="text-muted-foreground">{t(ANSWER_KEY[a.answer] ?? "jobs.answer.pending")}</span>
+                    {a.answer === "declined" && a.decline_reason && <span>{a.decline_reason}</span>}
+                    {!ended && a.answer !== "accepted" && (
+                      <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => answerFor(a.id, "accepted")}>
+                        {t("jobs.answer.mark-accepted")}
+                      </Button>
+                    )}
+                    {!ended && a.answer !== "declined" && declining !== a.id && (
+                      <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => { setDeclining(a.id); setDeclineWhy("") }}>
+                        {t("jobs.answer.mark-declined")}
+                      </Button>
+                    )}
+                  </div>
+                  {declining === a.id && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Input value={declineWhy} onChange={(e) => setDeclineWhy(e.target.value)} placeholder={t("jobs.answer.reason")} aria-label={t("jobs.answer.reason")} className="max-w-xs" autoFocus />
+                      <Button type="button" size="sm" disabled={saving || !declineWhy.trim()} onClick={() => answerFor(a.id, "declined")}>
+                        {t("jobs.answer.save")}
+                      </Button>
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setDeclining(null)}>
+                        {t("jobs.answer.cancel")}
+                      </Button>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

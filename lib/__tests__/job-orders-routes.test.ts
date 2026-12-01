@@ -226,3 +226,17 @@ test("owner A: the order page has Close job and Cancel job, each with a required
   assert.match(src, /AlertDialog/, "confirm step")
   assert.match(src, /reason\.trim\(\)/, "the confirm button needs a reason")
 })
+
+test("job page: the office can record a worker's answer (accepted / can't go with a reason) without WhatsApp", async () => {
+  const fs = await import("node:fs")
+  const src = fs.readFileSync(`${process.env.REPO_ROOT}/components/job-orders/order-page.tsx`, "utf8")
+  assert.ok(src.includes("/api/job-orders/assignments/${assignmentId}"))
+  assert.ok(/method: "PATCH", body: \{ answer, reason/.test(src))
+  assert.ok(src.includes('answer === "declined" && !declineWhy.trim()'), "no decline without a reason")
+  assert.ok(src.includes("!ended && a.answer"), "hidden on closed / cancelled jobs")
+  useDb(make())
+  const r = await load()
+  const answer = withCtx(r.answer.PATCH, "1")
+  assert.equal((await call(answer, "PATCH", { answer: "declined" })).status, 400)
+  assert.equal((await call(answer, "PATCH", { answer: "accepted" })).status, 200)
+})
