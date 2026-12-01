@@ -81,11 +81,15 @@ test("route: refused (404) while the module is dark", async () => {
   assert.equal((await get("?from=1&to=2", "maintenance")).status, 404)
 })
 
-test("module header: button for CEO/admin only", async () => {
+test("booklet print form: on the upload links page (CEO/admin only), not on the job orders screen", async () => {
   const fs = await import("node:fs")
-  const src = fs.readFileSync(`${process.env.REPO_ROOT}/components/modules/job-orders-module.tsx`, "utf8")
-  assert.ok(src.includes("/api/job-orders/booklets/print?from="))
-  assert.ok(/mayFlip && <BookletPrint/.test(src))
+  const read = (f: string) => fs.readFileSync(`${process.env.REPO_ROOT}/${f}`, "utf8")
+  assert.ok(read("components/job-orders/booklet-print.tsx").includes("/api/job-orders/booklets/print?from="))
+  assert.ok(read("components/modules/maintenance-workers-module.tsx").includes("<BookletPrint />"))
+  assert.ok(!read("components/modules/job-orders-module.tsx").includes("BookletPrint"))
+  const { ROLE_MODULES } = await import("../../components/layout/nav-config")
+  const who = Object.entries(ROLE_MODULES).filter(([, items]) => items.some((i) => i.id === "maintenance-workers")).map(([r]) => r).sort()
+  assert.deepEqual(who, ["admin", "ceo"])
 })
 
 test("final fix 7: the job number box is left to right, JOB- first and the blank line after it", () => {
@@ -113,7 +117,7 @@ test("route: initials are 1 to 4 English letters, upper-cased; anything else is 
 
 test("print form: has an initials box that is sent as prefix", async () => {
   const fs = await import("node:fs")
-  const src = fs.readFileSync(`${process.env.REPO_ROOT}/components/modules/job-orders-module.tsx`, "utf8")
+  const src = fs.readFileSync(`${process.env.REPO_ROOT}/components/job-orders/booklet-print.tsx`, "utf8")
   assert.ok(src.includes("&prefix="))
   assert.ok(src.includes('t("jobs.booklet-prefix")'))
 })
