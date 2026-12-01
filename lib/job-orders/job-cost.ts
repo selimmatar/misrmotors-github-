@@ -1,7 +1,8 @@
 // What a job really cost and what it earned (job orders A2b, manager only): stock parts taken less returned (at the
 // stock cost on the move), bought parts and transport from confirmed purchase records, against the approved quote.
-// Purchases still «to check» and «corrected» (replaced) records never count. Transport shows here and on the cost
-// report only, never on anything the customer sees. Workers' pages never import this file (it carries costs).
+// Purchases still «to check», «corrected» (replaced) records and bought parts put back in stock never count. Transport
+// shows here and on the cost report only, never on anything the customer sees. Workers' pages never import this file
+// (it carries costs).
 import { readOptional } from "./a2-read"
 import type { Advance, AdvanceJob, JobQuote, JobQuoteLine, JobStockMove, Purchase, PurchaseLine } from "./types"
 
@@ -60,12 +61,14 @@ export async function jobCost(db: any, jobId: number): Promise<JobCost> {
       const total = money(lineCents(l, "unit_price"))
       const esNumber = p.advance_id != null ? (esOf.get(Number(p.advance_id)) ?? null) : null
       if (l.kind === "transport") transport.push({ purNumber: p.pur_number, esNumber, name: l.name, total })
+      // a part put back in stock (after a cancel) is company stock again, not job cost
+      else if (l.put_in_stock_at) continue
       else boughtParts.push({ purNumber: p.pur_number, esNumber, name: l.name, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), total })
     }
   }
 
-  const costCents =
-    stockParts.reduce((s, p) => s + cents(p.total), 0) + boughtParts.reduce((s, p) => s + cents(p.total), 0) + transport.reduce((s, p) => s + cents(p.total), 0)
+  const partsCents = stockParts.reduce((s, p) => s + cents(p.total), 0) + boughtParts.reduce((s, p) => s + cents(p.total), 0)
+  const costCents = partsCents + transport.reduce((s, p) => s + cents(p.total), 0)
 
   // the latest approved quote of the job (before VAT: the VAT is the customer's, not profit)
   const quotes = (await readOptional<JobQuote>(db.from("job_order_quotes").select("*").eq("job_id", jobId))).filter((q) => q.status === "approved")
@@ -79,7 +82,8 @@ export async function jobCost(db: any, jobId: number): Promise<JobCost> {
   }
 
   const warnings: JobCostWarning[] = []
-  if (approved && costCents > quotedCostCents) warnings.push("cost_above_quote")
+  // parts against the quoted parts cost: transport is never quoted (it lowers quotedProfit instead)
+  if (approved && partsCents > quotedCostCents) warnings.push("cost_above_quote")
   if (purchases.some((p) => p.state === "to_check")) warnings.push("unconfirmed_purchases")
   const links = await readOptional<AdvanceJob>(db.from("job_order_advance_jobs").select("*").eq("job_id", jobId))
   if (links.length) {

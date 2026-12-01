@@ -7,7 +7,7 @@ import { FakeDb } from "./fake-db"
 import { useDb } from "./route-harness"
 import { jobCost } from "../job-orders/job-cost"
 import { costReportHtml } from "../job-orders/cost-report-html"
-import { confirmPurchase, correctPurchase, makePurchase } from "../job-orders/purchases"
+import { confirmPurchase, correctPurchase, makePurchase, putLineInStock } from "../job-orders/purchases"
 
 const REPO = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
 const read = (f: string) => fs.readFileSync(path.join(REPO, f), "utf8")
@@ -85,15 +85,52 @@ test("jobCost: stock take less return, confirmed purchases only, quote and profi
 
 test("jobCost: cost_above_quote when the real cost passes the quoted cost; no quote, no quoted profit", async () => {
   const db = await seeded()
-  db.tables.job_order_quote_lines[1].unit_cost = 10 // quoted cost 300 + 10 = 310 vs real 280: not above
+  // real parts cost: stock 200 + valve 50 = 250 (the 30 taxi is not a part and is never quoted)
+  db.tables.job_order_quote_lines[1].unit_cost = 10 // quoted cost 300 + 10 = 310 vs parts 250: not above
   assert.ok(!(await jobCost(db, 5)).warnings.includes("cost_above_quote"))
-  db.tables.job_order_quote_lines[0].unit_cost = 80 // quoted cost 240 + 10 = 250 < 280
+  db.tables.job_order_quote_lines[0].unit_cost = 80 // quoted cost 240 + 10 = 250 = parts 250: not above
+  assert.ok(!(await jobCost(db, 5)).warnings.includes("cost_above_quote"))
+  db.tables.job_order_quote_lines[0].unit_cost = 70 // quoted cost 210 + 10 = 220 < parts 250
   assert.ok((await jobCost(db, 5)).warnings.includes("cost_above_quote"))
   db.tables.job_order_quotes[0].status = "sent"
   const n = await jobCost(db, 5)
   assert.equal(n.quoted, null)
   assert.equal(n.quotedProfit, null)
   assert.ok(!n.warnings.includes("cost_above_quote"))
+})
+
+test("jobCost: parts used exactly as quoted plus a taxi → no cost_above_quote; transport still lowers the quoted profit (I-4)", async () => {
+  const db = make()
+  db.tables.job_order_stock_moves = [move(1, "take", 3)] // 3 belts at 100, as quoted
+  const a: any = await makePurchase(db, actor, 5, buy([valve, taxi])) // the valve at 50, as quoted, and a 30 taxi
+  assert.ok((await confirmPurchase(db, actor, a.purchase.id)).ok)
+  const c = await jobCost(db, 5)
+  assert.equal(c.cost, 380)
+  assert.equal(c.quoted, 600)
+  assert.equal(c.quotedProfit, 220)
+  assert.ok(!c.warnings.includes("cost_above_quote"), JSON.stringify(c.warnings))
+  // one more belt than quoted: the parts now cost more than the quote
+  db.tables.job_order_stock_moves.push(move(6, "take", 1))
+  assert.ok((await jobCost(db, 5)).warnings.includes("cost_above_quote"))
+})
+
+test("jobCost: a bought part put back in stock after cancel is not job cost; its transport still is (I-3)", async () => {
+  const db = make()
+  db.tables.job_order_stock_moves = []
+  db.tables.inventory = [{ inventory_id: 100, product_id: 7, warehouse_id: 1, quantity: 10, unit_cost: 100, is_returned: false }]
+  db.tables.inventory_transactions = []
+  const a: any = await makePurchase(db, actor, 6, buy([{ kind: "part", name: "Belt", quantity: 2, unitPrice: 100 }, taxi], { paidBy: "company", advanceId: null }))
+  assert.equal(a.ok, true, JSON.stringify(a))
+  assert.ok((await confirmPurchase(db, actor, a.purchase.id)).ok)
+  assert.equal((await jobCost(db, 6)).cost, 230)
+  db.tables.job_orders.find((j: any) => j.id === 6).status = "cancelled"
+  const part = db.tables.job_order_purchase_lines.find((l: any) => l.purchase_id === a.purchase.id && l.kind === "part")
+  const put: any = await putLineInStock(db, actor, part.id, 7)
+  assert.equal(put.ok, true, JSON.stringify(put))
+  const c = await jobCost(db, 6)
+  assert.deepEqual(c.boughtParts, [])
+  assert.deepEqual(c.transport.map((t) => [t.name, t.total]), [["Taxi", 30]])
+  assert.equal(c.cost, 30)
 })
 
 test("jobCost: a job with nothing is all zero; a settled advance is not a warning", async () => {
