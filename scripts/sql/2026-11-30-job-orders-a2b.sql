@@ -1,5 +1,6 @@
 -- WRITTEN, NOT APPLIED. Maintenance job orders, phase A2b (worker advances, purchases with receipts, stock moves).
--- Additive only: six new tables and their indexes, nothing existing is changed. Safe to run twice.
+-- Additive only: six new tables, their indexes and a settled-advance guard trigger on two of them (end of file, needs
+-- owner approval); nothing existing is changed. Safe to run twice.
 -- Row level security is on with no policies: the tables are reached only through the server routes (service role).
 -- Apply BEFORE the A2b code is merged (the job orders area is live).
 
@@ -105,3 +106,45 @@ alter table public.job_order_advance_payments enable row level security;
 alter table public.job_order_purchases enable row level security;
 alter table public.job_order_purchase_lines enable row level security;
 alter table public.job_order_stock_moves enable row level security;
+
+-- needs owner approval before apply.
+-- Settled advance guard (final review I-2): no payment, no purchase paid from it and no purchase confirmed on it once the
+-- advance is not 'open'. The advance row is locked (select ... for update) so a settle running at the same time waits
+-- for this row, or this row waits for the settle and then sees it settled. Marking a purchase 'corrected' and saving a
+-- receipt are not touched: the update trigger fires only when the state becomes 'confirmed'.
+create or replace function public.job_order_advance_must_be_open()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+declare
+  adv_state text;
+  adv_number text;
+begin
+  if new.advance_id is null then
+    return new;
+  end if;
+  select state, es_number into adv_state, adv_number from public.job_order_advances where id = new.advance_id for update;
+  if adv_state is distinct from 'open' then
+    raise exception 'advance % is not open', coalesce(adv_number, new.advance_id::text) using errcode = 'P0001';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists job_order_advance_payments_open_advance on public.job_order_advance_payments;
+create trigger job_order_advance_payments_open_advance
+  before insert on public.job_order_advance_payments
+  for each row execute function public.job_order_advance_must_be_open();
+
+drop trigger if exists job_order_purchases_open_advance_insert on public.job_order_purchases;
+create trigger job_order_purchases_open_advance_insert
+  before insert on public.job_order_purchases
+  for each row when (new.advance_id is not null)
+  execute function public.job_order_advance_must_be_open();
+
+drop trigger if exists job_order_purchases_open_advance_confirm on public.job_order_purchases;
+create trigger job_order_purchases_open_advance_confirm
+  before update of state on public.job_order_purchases
+  for each row when (new.state = 'confirmed' and old.state is distinct from 'confirmed' and new.advance_id is not null)
+  execute function public.job_order_advance_must_be_open();

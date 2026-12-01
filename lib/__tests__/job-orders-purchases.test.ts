@@ -193,6 +193,54 @@ test("confirmPurchase: once; the second time is 409", async () => {
   assert.equal(db.tables.job_order_events.filter((e: any) => e.action === "purchase_confirmed").length, 1)
 })
 
+// I-2: the advance was settled between makePurchase's check and its insert (the race), leaving a to_check record on it
+async function toCheckOnSettled(db: any) {
+  const r: any = await makePurchase(db, actor, 5, good)
+  assert.equal(r.ok, true, JSON.stringify(r))
+  db.tables.job_order_advances.find((a: any) => a.id === 1).state = "settled"
+  return r.purchase
+}
+
+test("confirmPurchase: refused 409 when its advance is settled; the record stays to check, no event (I-2)", async () => {
+  const db = make()
+  const p = await toCheckOnSettled(db)
+  const c: any = await confirmPurchase(db, actor, p.id)
+  assert.equal(c.ok, false)
+  assert.equal(c.status, 409)
+  assert.match(c.errorAr, /ES-0001/)
+  assert.equal(db.tables.job_order_purchases.find((x: any) => x.id === p.id).state, "to_check")
+  assert.equal((await advanceBalance(db, 1)).spent, 0)
+  assert.equal(db.tables.job_order_events.filter((e: any) => e.action === "purchase_confirmed").length, 0)
+})
+
+test("correctPurchase: a to_check record on a settled advance can be moved to paid by the company, not kept on the ES (I-2)", async () => {
+  const db = make()
+  const p = await toCheckOnSettled(db)
+  // kept on the settled ES: refused, nothing inserted
+  const keep: any = await correctPurchase(db, actor, p.id, goodCorrection)
+  assert.equal(keep.status, 409, JSON.stringify(keep))
+  assert.equal(db.tables.job_order_purchases.length, 1)
+  // moved to the company: the old record is corrected, the new one has no advance and can be confirmed
+  const fixed: any = await correctPurchase(db, actor, p.id, { ...goodCorrection, paidBy: "company", advanceId: null } as any)
+  assert.equal(fixed.ok, true, JSON.stringify(fixed))
+  assert.equal(db.tables.job_order_purchases.find((x: any) => x.id === p.id).state, "corrected")
+  assert.equal(fixed.purchase.advance_id ?? null, null)
+  assert.equal(fixed.purchase.paid_by, "company")
+  assert.equal(db.tables.job_order_events.filter((e: any) => e.action === "purchase_corrected").length, 1)
+  assert.equal(((await confirmPurchase(db, actor, fixed.purchase.id)) as any).ok, true)
+  assert.equal((await advanceBalance(db, 1)).spent, 0)
+})
+
+test("correctPurchase: a confirmed record on a settled advance still cannot be corrected (I-2 keeps fix 1)", async () => {
+  const db = make()
+  const r: any = await makePurchase(db, actor, 5, good)
+  assert.equal(((await confirmPurchase(db, actor, r.purchase.id)) as any).ok, true)
+  db.tables.job_order_advances.find((a: any) => a.id === 1).state = "settled"
+  const c: any = await correctPurchase(db, actor, r.purchase.id, { ...goodCorrection, paidBy: "company", advanceId: null } as any)
+  assert.equal(c.status, 409)
+  assert.equal(db.tables.job_order_purchases.length, 1)
+})
+
 test("correctPurchase: a confirmed one → old corrected, new to_check with corrects_id; the advance never double counts", async () => {
   const db = make()
   const r: any = await makePurchase(db, actor, 5, good)

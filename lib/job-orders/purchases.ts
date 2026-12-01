@@ -181,9 +181,22 @@ export async function makePurchase(db: any, actor: Actor, jobId: number, input: 
 }
 
 export async function confirmPurchase(db: any, actor: Actor, purchaseId: number): Promise<{ ok: true; purchase: Purchase } | Fail> {
-  const { data: row, error } = await db.from("job_order_purchases").select("id, job_id, pur_number, state").eq("id", purchaseId).maybeSingle()
+  const { data: row, error } = await db.from("job_order_purchases").select("id, job_id, pur_number, state, advance_id").eq("id", purchaseId).maybeSingle()
   if (error) return dbFail(error)
   if (!row) return fail(404, "Purchase not found.", "سجل المشتريات غير موجود.")
+  // paid from an advance that was settled meanwhile: confirming would add spending to a closed balance. The record can
+  // still be corrected (to paid by the company or by transfer). The SQL trigger closes the race with settle.
+  if (row.advance_id !== null && row.advance_id !== undefined) {
+    const { data: adv, error: aErr } = await db.from("job_order_advances").select("id, es_number, state").eq("id", row.advance_id).maybeSingle()
+    if (aErr) return dbFail(aErr)
+    if (adv && adv.state !== "open") {
+      return fail(
+        409,
+        `${adv.es_number} is settled: ${row.pur_number} cannot be confirmed on it. Correct it to paid by the company or by transfer.`,
+        `إذن الصرف ${adv.es_number} مُسوّى: لا يمكن اعتماد سجل المشتريات ${row.pur_number} عليه. صحّحه إلى دفع الشركة أو التحويل.`,
+      )
+    }
+  }
   const { data: updated, error: uErr } = await db
     .from("job_order_purchases")
     .update({ state: "confirmed", confirmed_by: actor.id, confirmed_at: new Date().toISOString() })
@@ -206,8 +219,9 @@ export async function correctPurchase(db: any, actor: Actor, purchaseId: number,
   if (!old) return fail(404, "Purchase not found.", "سجل المشتريات غير موجود.")
   const busy = fail(409, `${old.pur_number} was already corrected.`, `تم تصحيح سجل المشتريات ${old.pur_number} بالفعل.`)
   if (!CORRECTABLE.includes(old.state)) return busy
-  // a purchase paid from an advance that is now settled stays as it is: correcting it would reopen a closed balance
-  if (old.advance_id !== null && old.advance_id !== undefined) {
+  // a confirmed purchase paid from an advance that is now settled stays as it is: correcting it would reopen a closed
+  // balance. A «to check» one never counted on the advance, so it may be corrected (check() refuses keeping it on the ES).
+  if (old.state === "confirmed" && old.advance_id !== null && old.advance_id !== undefined) {
     const { data: adv, error: aErr } = await db.from("job_order_advances").select("id, es_number, state").eq("id", old.advance_id).maybeSingle()
     if (aErr) return dbFail(aErr)
     if (adv && adv.state !== "open") {

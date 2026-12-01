@@ -20,7 +20,8 @@ test("creates the six tables, each with row level security", () => {
 })
 
 test("is additive: no drop, no delete, no change to reservations or inventory", () => {
-  const s = sql()
+  // the only drops allowed are the guard triggers' own "drop trigger if exists" (idempotent re-create)
+  const s = sql().replace(/^drop trigger if exists job_order_(?:advance_payments_open_advance|purchases_open_advance_insert|purchases_open_advance_confirm) on public\.job_order_(?:advance_payments|purchases);$/gm, "")
   assert.ok(!/\bdrop\s/i.test(s), "no drop")
   assert.ok(!/delete\s+from/i.test(s), "no delete from")
   assert.ok(!/alter table\s+(?:if exists\s+)?public\.job_order_reservations/i.test(s))
@@ -56,4 +57,27 @@ test("worker_id is bigint (employees) in advances and purchases", () => {
     const body = s.slice(s.indexOf(`create table if not exists public.${t} (`)).split(");")[0]
     assert.ok(/worker_id bigint not null/.test(body), `${t}.worker_id bigint`)
   }
+})
+
+test("settled-advance guard (final review I-2): one function, three triggers, row lock, confirm-only update; needs owner approval", () => {
+  const raw = sql()
+  const s = raw.replace(/\s+/g, " ")
+  const has = (frag: string) => assert.ok(s.includes(frag), frag)
+  assert.ok(raw.includes("-- needs owner approval before apply."))
+  assert.ok(raw.indexOf("-- needs owner approval before apply.") < raw.indexOf("create or replace function public.job_order_advance_must_be_open()"))
+  has("create or replace function public.job_order_advance_must_be_open() returns trigger language plpgsql set search_path = public")
+  has("from public.job_order_advances where id = new.advance_id for update;")
+  has("if adv_state is distinct from 'open' then raise exception")
+  for (const [name, table] of [
+    ["job_order_advance_payments_open_advance", "job_order_advance_payments"],
+    ["job_order_purchases_open_advance_insert", "job_order_purchases"],
+    ["job_order_purchases_open_advance_confirm", "job_order_purchases"],
+  ]) {
+    has(`drop trigger if exists ${name} on public.${table};`)
+    assert.ok(s.indexOf(`drop trigger if exists ${name} `) < s.indexOf(`create trigger ${name} `), `${name}: drop before create`)
+  }
+  has("create trigger job_order_advance_payments_open_advance before insert on public.job_order_advance_payments for each row execute function public.job_order_advance_must_be_open();")
+  has("create trigger job_order_purchases_open_advance_insert before insert on public.job_order_purchases for each row when (new.advance_id is not null) execute function public.job_order_advance_must_be_open();")
+  // only the move to confirmed: marking corrected and saving a receipt are untouched
+  has("create trigger job_order_purchases_open_advance_confirm before update of state on public.job_order_purchases for each row when (new.state = 'confirmed' and old.state is distinct from 'confirmed' and new.advance_id is not null) execute function public.job_order_advance_must_be_open();")
 })
