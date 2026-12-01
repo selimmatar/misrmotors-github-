@@ -56,7 +56,8 @@ export async function POST(request: NextRequest) {
     const manual = cleanManualNumber(body.manualNumber)
     if (!manual.ok) return badNumberResponse(manual.error)
     const nextQuotationNumber = async () => {
-      const { data: numberData, error: numberError } = await supabase.rpc("generate_quotation_number")
+      // the counters table is server-only (RLS on, no policies), so the number comes through the server key
+      const { data: numberData, error: numberError } = await createAdminClient().rpc("generate_quotation_number")
       if (numberError) console.error("Generate quotation number error:", numberError)
       return numberError ? null : ((numberData as string) || null)
     }
