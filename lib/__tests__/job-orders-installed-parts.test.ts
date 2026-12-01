@@ -9,6 +9,7 @@ import { useDb, call } from "./route-harness"
 import { neededPartsForPricing } from "../job-orders/pricing"
 import { makeJobQuote, sendJobQuote, answerJobQuote } from "../job-orders/quote-actions"
 import { confirmStockMove } from "../job-orders/stock-moves"
+import { closeJob } from "../job-orders/actions"
 import { quotePanel } from "../job-orders/quote-panel"
 import { editJobQuote } from "../job-orders/quote-actions"
 import { ownMarginFor } from "../job-orders/margin"
@@ -133,8 +134,11 @@ test("round trip: a free installed part stays free after re-opening and saving t
   assert.equal(m.ok, true)
   const line = db.tables.job_order_quote_lines.find((l: any) => l.part_id === 12)
   const own = ownMarginFor(Number(line.unit_cost), Number(line.unit_price), 15)
+  // the re-opened form sends the part's own margin back only when it has one (as the editor does)
+  const fuseAgain: { marginPct?: number } = { ...fuse, ...(own !== "" ? { marginPct: Number(own) } : {}) }
   assert.equal(own, "0")
-  const e: any = await editJobQuote(db, actor, m.quote.id, { marginPct: 15, labour: 0, parts: [belt, { ...fuse, ...(own !== "" ? { marginPct: Number(own) } : {}) }] } as any)
+  assert.equal(fuseAgain.marginPct, 0)
+  const e: any = await editJobQuote(db, actor, m.quote.id, { marginPct: 15, labour: 0, parts: [belt, fuseAgain] } as any)
   assert.equal(e.ok, true, JSON.stringify(e))
   const again = db.tables.job_order_quote_lines.find((l: any) => l.part_id === 12)
   assert.equal(again.unit_price, again.unit_cost)
@@ -202,4 +206,23 @@ test("a job number on the slip keeps the old behaviour", async () => {
   const s = await suggest(slipDb([job(1, 1, "assigned"), job(2, 2, "open")], "Other Co", "JOB-2026-0001"))
   assert.deepEqual(s.suggestedJob, { id: 1, job_number: "JOB-2026-0001" })
   assert.equal(s.suggestedBy, "number")
+})
+
+test("approve with an installed part, then close or cancel before its take is checked → 409, reservation still reserved (I-1)", async () => {
+  for (const to of ["closed", "cancelled"] as const) {
+    const db = make()
+    const id = await sent(db, [belt, fuse])
+    assert.equal(((await answerJobQuote(db, actor, id, "approved")) as any).ok, true)
+    const take = db.tables.job_order_stock_moves.find((m: any) => m.kind === "take" && m.state === "to_check")
+    assert.ok(take, "approval made a to_check take")
+    const r: any = await closeJob(db, actor, 5, { to, reason: "x" })
+    assert.equal(r.status, 409)
+    assert.equal(r.errorAr, "راجع حركات المخزن المعلقة على الأمر أولاً")
+    assert.ok(db.tables.job_order_reservations.every((x: any) => x.state === "reserved"))
+    // once the take is confirmed the job closes, and the part has left stock
+    assert.equal(((await confirmStockMove(db, actor, take.id)) as any).ok, true)
+    const ok: any = await closeJob(db, actor, 5, { to, reason: "x" })
+    assert.equal(ok.ok, true, JSON.stringify(ok))
+    assert.equal(db.tables.inventory.find((i: any) => i.product_id === 8).quantity, 3)
+  }
 })

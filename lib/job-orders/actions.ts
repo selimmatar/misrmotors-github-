@@ -477,7 +477,8 @@ export async function rejectSlip(db: any, actor: Actor, draftId: number, reason:
 const MAX_CLOSE_REASON = 500
 
 /**
- * A job cannot be closed or cancelled while an open advance (إذن صرف) covers it, or a purchase on it is still «to check».
+ * A job cannot be closed or cancelled while an open advance (إذن صرف) covers it, or a purchase or a stock move on it is
+ * still «to check».
  * Runs before anything is released. A missing A2b table reads as nothing open (the money screens are not live yet).
  */
 async function openMoneyOnJob(db: any, jobId: number): Promise<Fail | null> {
@@ -495,6 +496,9 @@ async function openMoneyOnJob(db: any, jobId: number): Promise<Fail | null> {
     }
     const toCheck = await readOptional<{ id: number }>(db.from("job_order_purchases").select("id").eq("job_id", jobId).eq("state", "to_check"))
     if (toCheck.length > 0) return fail(409, "Check the job's purchases first.", "راجع مشتريات الأمر أولاً")
+    // a take, return or missing move still «to check» needs its reservation: releasing it would strand the move
+    const moves = await readOptional<{ id: number }>(db.from("job_order_stock_moves").select("id").eq("job_id", jobId).eq("state", "to_check"))
+    if (moves.length > 0) return fail(409, "Check the job's pending stock moves first.", "راجع حركات المخزن المعلقة على الأمر أولاً")
   } catch (e) {
     return dbFail(e)
   }

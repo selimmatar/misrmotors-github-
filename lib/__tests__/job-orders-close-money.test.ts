@@ -90,6 +90,35 @@ test("close and cancel: an open advance on the job → 409 naming the ES; reserv
   }
 })
 
+test("close and cancel: a stock move waiting to be checked (take, return or missing) → 409; reservations untouched (I-1)", async () => {
+  for (const kind of ["take", "return", "missing"] as const) {
+    for (const to of ["closed", "cancelled"] as const) {
+      const db = make()
+      db.tables.job_order_stock_moves = [{ id: 1, job_id: 5, reservation_id: 1, product_id: 88, quantity: 2, kind, state: "to_check", said_by: 9 }]
+      const r: any = await closeJob(db, actor, 5, { to, reason: "done" })
+      assert.equal(r.ok, false, `${kind} ${to}`)
+      assert.equal(r.status, 409)
+      assert.equal(r.errorAr, "راجع حركات المخزن المعلقة على الأمر أولاً")
+      assert.equal(jobStatus(db), "assigned")
+      assert.equal(resState(db), "reserved")
+      assert.equal(inv(db, 200), 5)
+      assert.equal(events(db, to).length, 0)
+    }
+  }
+})
+
+test("close: checked stock moves (confirmed, refused) and moves on another job do not block", async () => {
+  const db = make()
+  db.tables.job_order_stock_moves = [
+    { id: 1, job_id: 5, reservation_id: 1, product_id: 88, quantity: 2, kind: "take", state: "refused", said_by: 9 },
+    { id: 2, job_id: 5, reservation_id: 1, product_id: 88, quantity: 1, kind: "missing", state: "confirmed", said_by: 9 },
+    { id: 3, job_id: 6, reservation_id: null, product_id: 88, quantity: 1, kind: "take", state: "to_check", said_by: 9 },
+  ]
+  const r: any = await closeJob(db, actor, 5, { to: "closed", reason: "x" })
+  assert.equal(r.ok, true, JSON.stringify(r))
+  assert.equal(resState(db), "released")
+})
+
 test("close: two open advances are both named", async () => {
   const db = make()
   await makeAdvance(db, actor, { workerId: 3, jobIds: [5], amount: 500, reason: "parts" })
