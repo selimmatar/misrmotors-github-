@@ -24,6 +24,7 @@ type Slip = {
   read: SlipRead | null
   photoUrl: string
   suggestedJob: { id: number; job_number: string } | null
+  suggestedBy?: "number" | "customer" | null
 }
 type JobRow = { id: number; job_number: string; machine: string | null; status: string }
 type PartRow = { name: string; quantity: string; state: "needed" | "installed" }
@@ -170,6 +171,7 @@ function SlipCard({ slip, jobs, people, onDone }: { slip: Slip; jobs: JobRow[]; 
                 ))}
               </SelectContent>
             </Select>
+            {slip.suggestedBy === "customer" && slip.suggestedJob && jobId === String(slip.suggestedJob.id) && <p className="text-xs text-muted-foreground">{t("jobs.suggested-by-customer")}</p>}
             {read.job_number && <p className="text-xs text-muted-foreground">{t("jobs.read-job-number")} {read.job_number}</p>}
           </div>
 

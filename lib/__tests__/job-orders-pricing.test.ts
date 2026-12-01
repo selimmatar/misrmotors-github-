@@ -71,7 +71,10 @@ test("needed parts come from the latest visit only", async () => {
     ],
   }) as any
   const parts = await neededPartsForPricing(db, 5)
-  assert.deepEqual(parts, [{ partId: 11, name: "Belt", quantity: 2, productId: 7 }])
+  assert.deepEqual(parts, [
+    { partId: 11, name: "Belt", quantity: 2, productId: 7, installed: false },
+    { partId: 12, name: "Fuse", quantity: 1, productId: null, installed: true },
+  ])
   assert.deepEqual(await neededPartsForPricing(db, 99), [])
 })
 

@@ -30,6 +30,11 @@ type Row = {
   available: number | null
   stockCost: number
   buyCost: string
+  installed: boolean
+  /** installed parts only: leave it off the quote (given free) */
+  off: boolean
+  /** installed parts only: this part's own margin; empty = the quote's margin */
+  ownMargin: string
 }
 type Found = { id: number; name: string; available: number; unitCost: number }
 
@@ -49,6 +54,9 @@ const rowsFrom = (d: QuotePanel): Row[] =>
       available: kind === "stock" && s ? s.available : null,
       stockCost: kind === "stock" && s ? s.unitCost : 0,
       buyCost: line && line.kind === "buy" ? String(line.unit_cost) : "",
+      installed: p.installed,
+      off: p.installed && !!d.quote && EDITABLE.includes(d.quote.status) && !line,
+      ownMargin: "",
     }
   })
 
@@ -101,7 +109,9 @@ export function PartsQuotePanel({ jobId, jobStatus, onChanged }: { jobId: number
   const setRow = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)))
   const costOf = (r: Row) => (r.kind === "stock" ? r.stockCost : Number(r.buyCost) || 0)
   const labourNum = Number(labour) || 0
-  const total = margin === null ? null : round2(rows.reduce((sum, r) => sum + r.quantity * priceOf(costOf(r), margin), 0) + labourNum)
+  const marginOf = (r: Row) => (r.installed && r.ownMargin.trim() !== "" ? Number(r.ownMargin) : margin)
+  const onQuote = rows.filter((r) => !r.off)
+  const total = margin === null ? null : round2(onQuote.reduce((sum, r) => sum + r.quantity * priceOf(costOf(r), marginOf(r) ?? margin), 0) + labourNum)
 
   const search = async (i: number) => {
     setSearchRow(i)
@@ -118,13 +128,16 @@ export function PartsQuotePanel({ jobId, jobStatus, onChanged }: { jobId: number
 
   const save = async () => {
     if (margin === null) return toast({ title: t("jobs.quote.choose-margin"), variant: "destructive" })
-    if (rows.some((r) => r.kind === "stock" && r.productId === null)) return toast({ title: t("jobs.quote.pick-product"), variant: "destructive" })
-    if (rows.some((r) => r.kind === "buy" && !(Number(r.buyCost) > 0))) return toast({ title: t("jobs.quote.need-price"), variant: "destructive" })
+    if (onQuote.length === 0) return toast({ title: t("jobs.quote.no-parts-on-quote"), variant: "destructive" })
+    if (onQuote.some((r) => r.installed && r.ownMargin.trim() !== "" && !(Number(r.ownMargin) >= 0 && Number(r.ownMargin) <= 500))) return toast({ title: t("jobs.quote.choose-margin"), variant: "destructive" })
+    if (rows.some((r) => !r.off && r.kind === "stock" && r.productId === null)) return toast({ title: t("jobs.quote.pick-product"), variant: "destructive" })
+    if (rows.some((r) => !r.off && r.kind === "buy" && !(Number(r.buyCost) > 0))) return toast({ title: t("jobs.quote.need-price"), variant: "destructive" })
     const body = {
       marginPct: margin,
       labour: labourNum,
-      parts: rows.map((r) => ({
+      parts: onQuote.map((r) => ({
         partId: r.partId,
+        ...(r.installed && r.ownMargin.trim() !== "" ? { marginPct: Number(r.ownMargin) } : {}),
         kind: r.kind,
         productId: r.kind === "stock" ? r.productId : null,
         name: r.kind === "stock" ? r.productName || r.name : r.name,
@@ -180,7 +193,23 @@ export function PartsQuotePanel({ jobId, jobStatus, onChanged }: { jobId: number
                     <span className="text-muted-foreground">
                       {t("jobs.quote.qty")}: {r.quantity}
                     </span>
+                    {r.installed && <span className="rounded bg-muted px-2 py-0.5 text-xs">{t("jobs.quote.installed")}</span>}
                   </div>
+                  {r.installed && (
+                    <div className="flex flex-wrap items-end gap-3">
+                      <label className="flex items-center gap-2">
+                        <input type="checkbox" checked={!r.off} onChange={(e) => setRow(i, { off: !e.target.checked })} />
+                        {t("jobs.quote.on-quote")}
+                      </label>
+                      {!r.off && (
+                        <div className="flex flex-col gap-1">
+                          <Label htmlFor={`own-${r.partId}`}>{t("jobs.quote.own-margin")}</Label>
+                          <Input id={`own-${r.partId}`} className="w-24" type="number" inputMode="decimal" min="0" max="500" dir="ltr" placeholder={margin === null ? "" : String(margin)} value={r.ownMargin} onChange={(e) => setRow(i, { ownMargin: e.target.value })} />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {r.off && <p className="text-muted-foreground">{t("jobs.quote.free-part")}</p>}
                   <div className="flex flex-wrap gap-2" role="group" aria-label={r.name}>
                     <Button type="button" size="sm" variant={r.kind === "stock" ? "default" : "outline"} aria-pressed={r.kind === "stock"} onClick={() => setRow(i, { kind: "stock" })}>
                       {t("jobs.quote.from-stock")}
@@ -248,9 +277,9 @@ export function PartsQuotePanel({ jobId, jobStatus, onChanged }: { jobId: number
                       <Input id={`buy-${r.partId}`} type="number" inputMode="decimal" min="0" step="0.01" dir="ltr" value={r.buyCost} onChange={(e) => setRow(i, { buyCost: e.target.value })} />
                     </div>
                   )}
-                  {margin !== null && (
+                  {margin !== null && !r.off && (
                     <span className="text-muted-foreground">
-                      {t("jobs.quote.price")}: {priceOf(costOf(r), margin)}
+                      {t("jobs.quote.price")}: {priceOf(costOf(r), marginOf(r) ?? margin)}
                     </span>
                   )}
                 </li>

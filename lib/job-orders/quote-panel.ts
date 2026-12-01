@@ -1,13 +1,13 @@
 // Job orders A2a: what the order page's «قطع الغيار وعرض السعر» panel shows. Read-only; the live order-page loader
 // (order-page.ts) is left as it is, so a missing A2 table only empties this panel.
 import { readOptional } from "./a2-read"
-import { neededPartsForPricing, stockFor } from "./pricing"
+import { neededPartsForPricing, stockFor, type JobPricingPart } from "./pricing"
 import type { JobQuote, JobQuoteLine, Reservation } from "./types"
 
 export type PanelQuote = JobQuote & { quotation_number: string | null }
 export type NameQty = { name: string; quantity: number }
 export type QuotePanel = {
-  neededParts: { partId: number; name: string; quantity: number; productId: number | null }[]
+  neededParts: JobPricingPart[]
   stock: Record<number, { available: number; unitCost: number }>
   quote: PanelQuote | null
   lines: JobQuoteLine[]

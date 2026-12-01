@@ -5,6 +5,7 @@ import { readOptional, isMissingTable } from "./a2-read"
 import { logEvent } from "./events"
 import { buildQuoteLines, stockFor, type PricingPart, type QuoteLineDraft } from "./pricing"
 import { loadAvailability } from "../stock-hold"
+import { sayStockMove } from "./stock-moves"
 import { createSalesQuotation, quotationLineRows, quotationTotals, type NewQuotationItem } from "../sales-quotations/create"
 import type { JobQuote, QuoteStatus } from "./types"
 
@@ -281,6 +282,7 @@ export async function answerJobQuote(
       return dbFail(e)
     }
     const rows: any[] = []
+    let madeRows: any[] = []
     for (const l of all) {
       if (l.kind === "labour") continue
       if (l.kind === "buy" || l.product_id == null) {
@@ -295,11 +297,12 @@ export async function answerJobQuote(
       if (want - take > 0) toBuy.push({ name: String(l.name), quantity: want - take })
     }
     if (rows.length > 0) {
-      const { error: rErr } = await db.from("job_order_reservations").insert(rows)
+      const { data: made, error: rErr } = await db.from("job_order_reservations").insert(rows).select("id, quote_line_id, quantity")
       if (rErr) {
         await undoClaim()
         return dbFail(rErr)
       }
+      madeRows = (made || []) as any[]
     }
     reserved = rows.map((r) => ({ product_id: r.product_id, quantity: r.quantity }))
     // The job may have been closed or cancelled while this answer was saved: its close released nothing yet, so the
@@ -310,6 +313,7 @@ export async function answerJobQuote(
       await undoClaim()
       return fail(409, "This job was closed meanwhile.", "تم إغلاق هذا الأمر في هذه الأثناء.")
     }
+    await sayInstalledTakes(db, actor, q.quote.job_id, all, madeRows)
   }
   if (answer === "refused") {
     const { error } = await db.from("sales_quotations").update({ status: "rejected", updated_at: at }).eq("id", q.quote.quotation_id)
@@ -319,6 +323,26 @@ export async function answerJobQuote(
   if (jErr) console.error("job quotes: job status not moved", jErr.message || jErr)
   await logEvent(db, { jobId: q.quote.job_id, actor, action: `quote_${answer}`, details: { quotation_id: q.quote.quotation_id, note: cleanNote, reserved, toBuy } })
   return { ok: true, quote: claimed[0] as JobQuote, toBuy }
+}
+
+/**
+ * Parts the worker installed that went on the quote as stock lines: after the reservation, say the take («خدته») for
+ * the reserved quantity so the manager's confirm in the stock-moves panel takes it out of stock. Never confirmed here.
+ * A failure is logged and left to the manager (the reservation stands); it does not undo the customer's answer.
+ */
+async function sayInstalledTakes(db: any, actor: Actor, jobId: number, lines: any[], reservations: any[]) {
+  const partIds = [...new Set(lines.filter((l) => l.kind === "stock" && l.part_id != null).map((l) => Number(l.part_id)))]
+  if (partIds.length === 0 || reservations.length === 0) return
+  const { data, error } = await db.from("job_order_parts").select("id, state").eq("job_id", jobId).in("id", partIds)
+  if (error) return console.error("job quotes: could not read installed parts", error.message || error)
+  const installed = new Set((data || []).filter((p: any) => p.state === "installed").map((p: any) => Number(p.id)))
+  const partOfLine = new Map<number, number>(lines.filter((l) => l.part_id != null).map((l) => [Number(l.id), Number(l.part_id)]))
+  for (const r of reservations) {
+    const partId = partOfLine.get(Number(r.quote_line_id))
+    if (partId === undefined || !installed.has(partId)) continue
+    const said = await sayStockMove(db, actor, jobId, { reservationId: Number(r.id), kind: "take", quantity: Number(r.quantity) })
+    if (!said.ok) console.error("job quotes: take move not said for an installed part", said.error)
+  }
 }
 
 /** Stock reserved for the job goes back to free stock (close / cancel). Returns the released row ids, for undo. */

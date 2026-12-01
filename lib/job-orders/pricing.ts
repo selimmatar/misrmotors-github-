@@ -21,6 +21,8 @@ export type PricingPart = {
   name: string
   quantity: number
   unitCost: number
+  /** Optional margin for this part alone (an installed part given free uses 0); the quote's margin when left out. */
+  marginPct?: number | null
 }
 
 export type QuoteLineDraft = {
@@ -49,6 +51,8 @@ export function buildQuoteLines(input: { marginPct: number; labour: number; part
     if (!name) return fail("Every part needs a name.", "كل قطعة يجب أن يكون لها اسم.")
     if (!Number.isFinite(quantity) || quantity <= 0) return fail(`Check the quantity of ${name}.`, `راجع كمية ${name}.`)
     if (!Number.isFinite(cost) || cost < 0) return fail(`Check the cost of ${name}.`, `راجع تكلفة ${name}.`)
+    const own = p.marginPct == null ? margin : Number(p.marginPct)
+    if (!Number.isFinite(own) || own < 0 || own > 500) return fail(`Check the margin of ${name}.`, `راجع نسبة ربح ${name}.`)
     if (p.kind === "stock") {
       if (p.productId == null || !Number.isInteger(Number(p.productId))) return fail(`Choose the stock item for ${name}.`, `اختر الصنف من المخزن لـ ${name}.`)
       if (!Number.isInteger(quantity)) return fail(`Stock quantity of ${name} must be a whole number.`, `كمية ${name} من المخزن يجب أن تكون عددًا صحيحًا.`)
@@ -62,7 +66,7 @@ export function buildQuoteLines(input: { marginPct: number; labour: number; part
       name,
       quantity,
       unitCost: cost,
-      unitPrice: unitPrice(cost, margin),
+      unitPrice: unitPrice(cost, own),
     })
   }
   if (labour > 0) lines.push({ partId: null, kind: "labour", productId: null, name: LABOUR_LINE_NAME, quantity: 1, unitCost: 0, unitPrice: round2(labour) })
@@ -75,16 +79,21 @@ const must = (r: { data: any; error: any }) => {
   return (r.data || []) as any[]
 }
 
-/** The needed parts of the job's latest visit (the same order A1 uses: visit date, arrival time, id). */
-export async function neededPartsForPricing(db: any, jobId: number): Promise<{ partId: number; name: string; quantity: number; productId: number | null }[]> {
+export type JobPricingPart = { partId: number; name: string; quantity: number; productId: number | null; installed: boolean }
+
+/**
+ * The needed and installed («رُكِّبت») parts of the job's latest visit (the same order A1 uses: visit date, arrival
+ * time, id; parts by id). Callers that want only needed parts filter on `installed === false`.
+ */
+export async function neededPartsForPricing(db: any, jobId: number): Promise<JobPricingPart[]> {
   const visits = must(await db.from("job_order_visits").select("id, visit_date, arrived_at, result").eq("job_id", jobId))
   const latest = latestVisit(visits as any[])
   if (!latest) return []
   const parts = must(await db.from("job_order_parts").select("id, name, quantity, state, product_id").eq("job_id", jobId).eq("visit_id", latest.id))
   return parts
-    .filter((p) => p.state === "needed")
+    .filter((p) => p.state === "needed" || p.state === "installed")
     .sort((a, b) => Number(a.id) - Number(b.id))
-    .map((p) => ({ partId: Number(p.id), name: String(p.name ?? ""), quantity: Number(p.quantity), productId: p.product_id == null ? null : Number(p.product_id) }))
+    .map((p) => ({ partId: Number(p.id), name: String(p.name ?? ""), quantity: Number(p.quantity), productId: p.product_id == null ? null : Number(p.product_id), installed: p.state === "installed" }))
 }
 
 /** Free stock and cost per product: available after holds; cost = unit_cost of the non-returned row with the most stock. */
