@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
 import { useI18n } from "@/lib/i18n-context"
 import type { QuotePanel } from "@/lib/job-orders/quote-panel"
+import { ownMarginFor } from "@/lib/job-orders/margin"
 import { canPriceJob } from "@/lib/job-orders/quote-rules"
 import { api, errorText } from "@/components/job-orders/shared"
 
@@ -56,7 +57,7 @@ const rowsFrom = (d: QuotePanel): Row[] =>
       buyCost: line && line.kind === "buy" ? String(line.unit_cost) : "",
       installed: p.installed,
       off: p.installed && !!d.quote && EDITABLE.includes(d.quote.status) && !line,
-      ownMargin: "",
+      ownMargin: line && p.installed && line.kind === "stock" ? ownMarginFor(Number(line.unit_cost), Number(line.unit_price), Number(d.quote!.margin_pct)) : "",
     }
   })
 

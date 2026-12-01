@@ -341,7 +341,11 @@ async function sayInstalledTakes(db: any, actor: Actor, jobId: number, lines: an
     const partId = partOfLine.get(Number(r.quote_line_id))
     if (partId === undefined || !installed.has(partId)) continue
     const said = await sayStockMove(db, actor, jobId, { reservationId: Number(r.id), kind: "take", quantity: Number(r.quantity) })
-    if (!said.ok) console.error("job quotes: take move not said for an installed part", said.error)
+    if (!said.ok) {
+      console.error("job quotes: take move not said for an installed part", said.error)
+      const line = lines.find((l) => Number(l.id) === Number(r.quote_line_id))
+      await logEvent(db, { jobId, actor, action: "installed_take_failed", details: { name: String(line?.name ?? ""), part_id: partId, reason: said.error } })
+    }
   }
 }
 

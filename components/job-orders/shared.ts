@@ -80,6 +80,7 @@ export const EVENT_KEY: Record<string, string> = {
   purchase_receipt: "jobs.event.purchase_receipt",
   purchase_line_in_stock: "jobs.event.purchase_line_in_stock",
   stock_take_said: "jobs.event.stock_take_said",
+  installed_take_failed: "jobs.event.installed_take_failed",
   stock_take_confirmed: "jobs.event.stock_take_confirmed",
   stock_return_confirmed: "jobs.event.stock_return_confirmed",
   stock_missing_confirmed: "jobs.event.stock_missing_confirmed",

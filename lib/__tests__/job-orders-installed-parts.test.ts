@@ -10,6 +10,8 @@ import { neededPartsForPricing } from "../job-orders/pricing"
 import { makeJobQuote, sendJobQuote, answerJobQuote } from "../job-orders/quote-actions"
 import { confirmStockMove } from "../job-orders/stock-moves"
 import { quotePanel } from "../job-orders/quote-panel"
+import { editJobQuote } from "../job-orders/quote-actions"
+import { ownMarginFor } from "../job-orders/margin"
 
 const actor = { id: 1, name: "Sara" }
 const make = (stockQty = 10) => {
@@ -117,12 +119,44 @@ test("installed part without a product cannot go on the quote as stock", async (
   assert.equal(r.status, 400)
 })
 
+test("ownMarginFor: derives a part's own margin from its stored line", () => {
+  assert.equal(ownMarginFor(20, 20, 15), "0")
+  assert.equal(ownMarginFor(20, 23, 15), "")
+  assert.equal(ownMarginFor(20, 25, 15), "25")
+  assert.equal(ownMarginFor(0, 0, 15), "")
+  assert.equal(ownMarginFor(20, 23.4, 15), "17")
+})
+
+test("round trip: a free installed part stays free after re-opening and saving the draft", async () => {
+  const db = make()
+  const m: any = await makeJobQuote(db, actor, 5, { marginPct: 15, labour: 0, parts: [belt, { ...fuse, marginPct: 0 }] } as any)
+  assert.equal(m.ok, true)
+  const line = db.tables.job_order_quote_lines.find((l: any) => l.part_id === 12)
+  const own = ownMarginFor(Number(line.unit_cost), Number(line.unit_price), 15)
+  assert.equal(own, "0")
+  const e: any = await editJobQuote(db, actor, m.quote.id, { marginPct: 15, labour: 0, parts: [belt, { ...fuse, ...(own !== "" ? { marginPct: Number(own) } : {}) }] } as any)
+  assert.equal(e.ok, true, JSON.stringify(e))
+  const again = db.tables.job_order_quote_lines.find((l: any) => l.part_id === 12)
+  assert.equal(again.unit_price, again.unit_cost)
+})
+
+test("a failed take move for an installed part writes a job event naming the part", async () => {
+  const db = make()
+  db.tables.job_order_stock_moves.push({ id: 99, job_id: 5, reservation_id: 1, product_id: 8, quantity: 2, kind: "take", state: "to_check" })
+  const id = await sent(db, [fuse])
+  const r: any = await answerJobQuote(db, actor, id, "approved")
+  assert.equal(r.ok, true)
+  const ev = db.tables.job_order_events.filter((e: any) => e.action === "installed_take_failed")
+  assert.equal(ev.length, 1)
+  assert.equal(ev[0].details.name, "Fuse")
+})
+
 test("worker files import nothing new from pricing, quotes or stock moves", () => {
   const root = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
-  const files = ["components/worker-upload"].flatMap((d) => {
-    const dir = path.join(root, d)
-    return fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => path.join(dir, f)) : []
-  })
+  const walk = (dir: string): string[] =>
+    !fs.existsSync(dir) ? [] : fs.readdirSync(dir).flatMap((f) => (fs.statSync(path.join(dir, f)).isDirectory() ? walk(path.join(dir, f)) : [path.join(dir, f)]))
+  const files = [...walk(path.join(root, "components/worker-upload")), ...walk(path.join(root, "app/m/[secret]"))]
+  assert.ok(files.length > 0)
   for (const f of files) {
     if (!fs.statSync(f).isFile()) continue
     assert.doesNotMatch(fs.readFileSync(f, "utf8"), /job-orders\/(pricing|quote|stock-moves|job-cost|advances|purchases)/, f)
