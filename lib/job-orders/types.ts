@@ -168,7 +168,7 @@ export interface Reservation {
 export type AdvanceReason = "parts" | "transport" | "parts_transport" | "other"
 export type AdvanceState = "open" | "settled"
 export type AdvancePaymentKind = "worker_returned" | "company_paid" | "spent"
-export type PurchasePaidBy = "advance" | "transfer" | "company"
+export type PurchasePaidBy = "advance" | "transfer" | "company" | "worker"
 export type PurchaseState = "to_check" | "confirmed" | "corrected"
 export type PurchaseLineKind = "part" | "transport"
 export type StockMoveKind = "take" | "return" | "missing"
@@ -222,6 +222,9 @@ export interface Purchase {
   corrects_id: number | null
   made_by: number
   note: string | null
+  /** «من جيبه»: when and by whom the worker was paid back (only for paid_by "worker"). */
+  repaid_at?: string | null
+  repaid_by?: number | null
 }
 
 export interface PurchaseLine {

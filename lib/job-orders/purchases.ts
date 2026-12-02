@@ -9,7 +9,7 @@ import { nextPurNumber } from "./numbers"
 import type { Actor, Fail } from "./actions"
 import type { Purchase, PurchaseLine, PurchaseLineKind, PurchasePaidBy, PurchaseState } from "./types"
 
-export const PAID_BY: readonly PurchasePaidBy[] = ["advance", "transfer", "company"]
+export const PAID_BY: readonly PurchasePaidBy[] = ["advance", "transfer", "company", "worker"]
 export const LINE_KINDS: readonly PurchaseLineKind[] = ["part", "transport"]
 const CLOSED_JOB = ["closed", "cancelled"]
 const CORRECTABLE: PurchaseState[] = ["to_check", "confirmed"]
@@ -66,7 +66,7 @@ type Checked = { ok: true; header: Header; lines: LineRow[] }
 
 /** Everything that can be checked without the database: 400 on any bad field. */
 function checkFields(input: CorrectPurchaseInput): Checked | Fail {
-  if (!PAID_BY.includes(input?.paidBy)) return fail(400, "Choose how it was paid: advance, transfer or company.", "اختر طريقة الدفع: إذن صرف أو تحويل أو الشركة.")
+  if (!PAID_BY.includes(input?.paidBy)) return fail(400, "Choose how it was paid: advance, transfer, company or the worker's own money.", "اختر طريقة الدفع: إذن صرف أو تحويل أو الشركة أو من جيب الفني.")
   const advanceId = optionalId(input.advanceId)
   if (advanceId === "bad") return fail(400, "Choose a valid advance.", "اختر إذن صرف صحيحًا.")
   if (input.paidBy === "advance" && advanceId === null) return fail(400, "Choose the advance (إذن صرف) it was paid from.", "اختر إذن الصرف الذي تم الدفع منه.")
@@ -219,6 +219,8 @@ export async function correctPurchase(db: any, actor: Actor, purchaseId: number,
   if (!old) return fail(404, "Purchase not found.", "سجل المشتريات غير موجود.")
   const busy = fail(409, `${old.pur_number} was already corrected.`, `تم تصحيح سجل المشتريات ${old.pur_number} بالفعل.`)
   if (!CORRECTABLE.includes(old.state)) return busy
+  // the worker was already paid back for it: changing the amount now would leave what he got and the record disagreeing
+  if (old.repaid_at) return fail(409, `${old.pur_number} was already paid back to the worker: it cannot be corrected.`, `سجل المشتريات ${old.pur_number} اتصرف للفني بالفعل: لا يمكن تصحيحه.`)
   // a confirmed purchase paid from an advance that is now settled stays as it is: correcting it would reopen a closed
   // balance. A «to check» one never counted on the advance, so it may be corrected (check() refuses keeping it on the ES).
   if (old.state === "confirmed" && old.advance_id !== null && old.advance_id !== undefined) {
@@ -419,4 +421,52 @@ export async function purchasesPanel(db: any, jobId: number): Promise<PurchasesP
         .sort((a, b) => a.id - b.id)
     : []
   return { purchases, workers, advances }
+}
+
+export type OwedRow = { id: number; pur_number: string; job_id: number; jobNumber: string; worker_id: number; workerName: string; bought_on: string; total: number }
+
+/** «مستحق للفنيين»: confirmed purchases a worker paid for with his own money and was not yet paid back. A failed read throws. */
+export async function listOwedToWorkers(db: any): Promise<OwedRow[]> {
+  const rows = must<Purchase>(
+    await db.from("job_order_purchases").select("*").eq("paid_by", "worker").eq("state", "confirmed").is("repaid_at", null).order("id", { ascending: true }),
+    "purchases",
+  )
+  if (rows.length === 0) return []
+  const lines = must<PurchaseLine>(await db.from("job_order_purchase_lines").select("purchase_id, quantity, unit_price").in("purchase_id", rows.map((p) => p.id)), "purchase lines")
+  const jobs = must<any>(await db.from("job_orders").select("id, job_number").in("id", [...new Set(rows.map((p) => Number(p.job_id)))]), "jobs")
+  const people = must<any>(await db.from("hr_employees").select("employee_id, full_name").in("employee_id", [...new Set(rows.map((p) => Number(p.worker_id)))]), "workers")
+  const job = new Map<number, string>(jobs.map((j) => [Number(j.id), String(j.job_number ?? "")]))
+  const name = new Map<number, string>(people.map((p) => [Number(p.employee_id), String(p.full_name ?? "")]))
+  return rows.map((p) => ({
+    id: Number(p.id),
+    pur_number: p.pur_number,
+    job_id: Number(p.job_id),
+    jobNumber: job.get(Number(p.job_id)) ?? "",
+    worker_id: Number(p.worker_id),
+    workerName: name.get(Number(p.worker_id)) ?? "",
+    bought_on: p.bought_on,
+    total: money(lines.filter((l) => Number(l.purchase_id) === Number(p.id)).reduce((s, l) => s + lineCents(l), 0)),
+  }))
+}
+
+/** «تم الصرف»: the accountant paid the worker back for a confirmed purchase he paid himself. Once only. */
+export async function repayWorker(db: any, actor: Actor, purchaseId: number): Promise<{ ok: true; purchase: Purchase } | Fail> {
+  if (actor.id === null) return fail(403, "Sign in to record this.", "يجب تسجيل الدخول للتسجيل.")
+  const { data: row, error } = await db.from("job_order_purchases").select("id, job_id, pur_number, paid_by, state, repaid_at").eq("id", purchaseId).maybeSingle()
+  if (error) return dbFail(error)
+  if (!row) return fail(404, "Purchase not found.", "سجل المشتريات غير موجود.")
+  if (row.paid_by !== "worker") return fail(409, `${row.pur_number} was not paid by the worker.`, `سجل المشتريات ${row.pur_number} لم يدفعه الفني من جيبه.`)
+  if (row.repaid_at) return fail(409, `${row.pur_number} was already paid back.`, `سجل المشتريات ${row.pur_number} اتصرف للفني بالفعل.`)
+  if (row.state !== "confirmed") return fail(409, `${row.pur_number} must be confirmed by the manager first.`, `سجل المشتريات ${row.pur_number} لازم يتأكد من المدير الأول.`)
+  const { data: updated, error: uErr } = await db
+    .from("job_order_purchases")
+    .update({ repaid_at: new Date().toISOString(), repaid_by: actor.id })
+    .eq("id", purchaseId)
+    .eq("state", "confirmed")
+    .is("repaid_at", null)
+    .select("*")
+  if (uErr) return dbFail(uErr)
+  if (!updated || updated.length === 0) return fail(409, `${row.pur_number} was already paid back or changed. Reload.`, `سجل المشتريات ${row.pur_number} اتصرف أو اتغير. حدّث الصفحة.`)
+  await logEvent(db, { jobId: Number(row.job_id), actor, action: "purchase_repaid", details: { pur_number: row.pur_number } })
+  return { ok: true, purchase: updated[0] as Purchase }
 }

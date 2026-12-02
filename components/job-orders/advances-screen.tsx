@@ -378,6 +378,99 @@ function NewAdvance({ onDone }: { onDone: (id: number) => void }) {
   )
 }
 
+type Owed = { id: number; pur_number: string; jobNumber: string; workerName: string; bought_on: string; total: number }
+
+/** «مستحق للفنيين»: purchases a worker paid with his own money; «تم الصرف» records that he was paid back. */
+function OwedToWorkers({ mayPay }: { mayPay: boolean }) {
+  const { t, language } = useI18n()
+  const { toast } = useToast()
+  const [rows, setRows] = useState<Owed[] | null>(null)
+  const [failed, setFailed] = useState<{ data: any } | null>(null)
+  const [busy, setBusy] = useState<number | null>(null)
+  const guard = useInFlight()
+  const load = useCallback(async () => {
+    const r = await api("/api/job-orders/owed-to-workers")
+    if (r.ok) {
+      setFailed(null)
+      setRows(r.data?.owed ?? [])
+    } else {
+      setFailed({ data: r.data })
+      setRows([])
+    }
+  }, [])
+  useEffect(() => {
+    load()
+  }, [load])
+  const pay = (row: Owed) =>
+    guard(async () => {
+      if (!window.confirm(`${t("owed.paid-confirm")} ${row.workerName} — ${money(row.total)}`)) return
+      setBusy(row.id)
+      const r = await api("/api/job-orders/owed-to-workers", { method: "POST", body: { purchaseId: row.id } })
+      setBusy(null)
+      if (!r.ok) {
+        toast({ title: errorText(r.data, language, t("owed.failed")), variant: "destructive" })
+        return
+      }
+      toast({ title: `${t("owed.paid-ok")} ${row.pur_number}` })
+      load()
+    })
+  // nothing owed and nothing wrong: keep the screen short
+  if (rows !== null && rows.length === 0 && !failed) return null
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("owed.title")}</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3 text-sm">
+        <p className="text-muted-foreground">{t("owed.hint")}</p>
+        {failed ? (
+          <p className="text-destructive">{errorText(failed.data, language, t("owed.load-failed"))}</p>
+        ) : rows === null ? (
+          <Loader2 className="h-5 w-5 animate-spin" aria-label={t("jobs.loading")} />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b">
+                  <th className="p-2 text-start">{t("advances.worker")}</th>
+                  <th className="p-2 text-start">{t("owed.purchase")}</th>
+                  <th className="p-2 text-start">{t("owed.job")}</th>
+                  <th className="p-2 text-start">{t("advances.date")}</th>
+                  <th className="p-2 text-end">{t("advances.amount")}</th>
+                  {mayPay && (
+                    <th className="p-2">
+                      <span className="sr-only">{t("owed.paid")}</span>
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((o) => (
+                  <tr key={o.id} className="border-b">
+                    <td className="p-2">{o.workerName}</td>
+                    <td className="p-2" dir="ltr">{o.pur_number}</td>
+                    <td className="p-2" dir="ltr">{o.jobNumber}</td>
+                    <td className="p-2" dir="ltr">{String(o.bought_on).slice(0, 10)}</td>
+                    <td className="p-2 text-end" dir="ltr">{money(o.total)}</td>
+                    {mayPay && (
+                      <td className="p-2">
+                        <Button type="button" size="sm" onClick={() => pay(o)} disabled={busy !== null}>
+                          {busy === o.id && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
+                          {t("owed.paid")}
+                        </Button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 export function AdvancesScreen({ roles }: { roles: readonly string[] }) {
   const { t, language } = useI18n()
   const mayMake = roles.includes("ceo") || roles.includes("admin") || roles.includes("accountant")
@@ -455,6 +548,8 @@ export function AdvancesScreen({ roles }: { roles: readonly string[] }) {
           </div>
         </div>
       )}
+
+      <OwedToWorkers mayPay={mayMake} />
 
       <div className="flex gap-2" role="group" aria-label={t("advances.filter")}>
         <Button type="button" variant={state === "open" ? "default" : "outline"} aria-pressed={state === "open"} onClick={() => setState("open")}>

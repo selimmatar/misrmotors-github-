@@ -496,6 +496,13 @@ async function openMoneyOnJob(db: any, jobId: number): Promise<Fail | null> {
     }
     const toCheck = await readOptional<{ id: number }>(db.from("job_order_purchases").select("id").eq("job_id", jobId).eq("state", "to_check"))
     if (toCheck.length > 0) return fail(409, "Check the job's purchases first.", "راجع مشتريات الأمر أولاً")
+    // «من جيبه»: the company still owes a worker for a purchase on this job
+    const owed = (await readOptional<{ id: number; pur_number: string; repaid_at: string | null }>(
+      db.from("job_order_purchases").select("*").eq("job_id", jobId).eq("paid_by", "worker").eq("state", "confirmed"),
+    )).filter((p) => !p.repaid_at).map((p) => String(p.pur_number))
+    if (owed.length > 0) {
+      return fail(409, `The worker must be paid back first: ${owed.join(", ")}`, `لازم الفني ياخد فلوسه الأول (مستحق للفنيين): ${owed.join("، ")}`)
+    }
     // a take, return or missing move still «to check» needs its reservation: releasing it would strand the move
     const moves = await readOptional<{ id: number }>(db.from("job_order_stock_moves").select("id").eq("job_id", jobId).eq("state", "to_check"))
     if (moves.length > 0) return fail(409, "Check the job's pending stock moves first.", "راجع حركات المخزن المعلقة على الأمر أولاً")

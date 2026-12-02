@@ -15,7 +15,7 @@ import { api, errorText, useInFlight } from "@/components/job-orders/shared"
 // Job orders A2b (manager): the job's purchase records PUR-<year>-0001. The manager records what a worker bought, with
 // the shop receipt, confirms each record («تأكيد»), or corrects it («تصحيح»: a new record replaces it, the old one is
 // kept). Workers never see this panel (it carries prices).
-type PaidBy = "advance" | "transfer" | "company"
+type PaidBy = "advance" | "transfer" | "company" | "worker"
 type LineKind = "part" | "transport"
 type LineDraft = { kind: LineKind; name: string; quantity: string; unitPrice: string; partId: number | null; productId: number | null }
 type Draft = {
@@ -40,7 +40,7 @@ const STATE_TONE: Record<string, string> = {
   confirmed: "bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-100",
   corrected: "bg-muted text-muted-foreground line-through",
 }
-const PAID_KEY: Record<PaidBy, string> = { advance: "purchases.paid.advance", transfer: "purchases.paid.transfer", company: "purchases.paid.company" }
+const PAID_KEY: Record<PaidBy, string> = { advance: "purchases.paid.advance", transfer: "purchases.paid.transfer", company: "purchases.paid.company", worker: "purchases.paid.worker" }
 // HEIC does not show in <img> outside Safari: those fall back to a link.
 const IMAGE = /\.(jpe?g|png|gif|webp)$/i
 const receiptUrl = (p: PurchaseRow) => `/api/job-orders/purchases/${p.id}/receipt?v=${encodeURIComponent(p.receipt_path ?? "")}`
@@ -192,14 +192,18 @@ export function PurchasesPanel({ jobId, jobStatus, onChanged }: { jobId: number;
 
   const total = draft ? draft.lines.reduce((s, l) => s + lineCents(l), 0) / 100 : 0
   const advancesFor = draft ? (data?.advances || []).filter((a) => String(a.worker_id) === draft.workerId) : []
-  const canSave =
-    !!draft &&
-    !saving &&
-    (draft.correcting !== null || draft.workerId !== "") &&
-    (draft.paidBy !== "advance" || draft.advanceId !== "") &&
-    !!draft.boughtOn &&
-    draft.lines.length > 0 &&
-    draft.lines.every((l) => l.name.trim() && Number(l.quantity) > 0 && l.unitPrice !== "" && Number(l.unitPrice) >= 0)
+  // what still stops «حفظ», said in words so the greyed-out button is never a mystery
+  const missing: string[] = !draft
+    ? []
+    : [
+        ...(draft.correcting === null && draft.workerId === "" ? ["purchases.missing.worker"] : []),
+        ...(draft.paidBy === "advance" && draft.advanceId === "" ? ["purchases.missing.advance"] : []),
+        ...(!draft.boughtOn ? ["purchases.missing.date"] : []),
+        ...(draft.lines.length === 0 || !draft.lines.every((l) => l.name.trim() && Number(l.quantity) > 0 && l.unitPrice !== "" && Number(l.unitPrice) >= 0)
+          ? ["purchases.missing.lines"]
+          : []),
+      ]
+  const canSave = !!draft && !saving && missing.length === 0
 
   return (
     <Card>
@@ -347,6 +351,13 @@ export function PurchasesPanel({ jobId, jobStatus, onChanged }: { jobId: number;
                 {t("purchases.cancel")}
               </Button>
             </div>
+            {missing.length > 0 && (
+              <ul className="list-disc ps-5 text-xs text-muted-foreground" aria-live="polite">
+                {missing.map((k) => (
+                  <li key={k}>{t(k)}</li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
@@ -375,6 +386,11 @@ export function PurchasesPanel({ jobId, jobStatus, onChanged }: { jobId: number;
                         {" "}
                         <span dir="ltr">{p.esNumber}</span>
                       </>
+                    )}
+                    {p.paid_by === "worker" && p.state === "confirmed" && (
+                      <span className={`ms-2 rounded px-2 py-0.5 text-xs ${p.repaid_at ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-100" : "bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-100"}`}>
+                        {p.repaid_at ? `${t("purchases.repaid")} ${String(p.repaid_at).slice(0, 10)}` : t("purchases.owed")}
+                      </span>
                     )}
                   </span>
                   <span className="font-semibold">

@@ -101,6 +101,8 @@ export const RULES: Rule[] = [
   // إذن صرف (job orders A2b): the accountant makes worker cash advances; the maintenance manager may look. The route
   // also checks the job-orders switch (advancesAccess). Must come before the /api/job-orders rule.
   rule("/api/job-orders/advances", ACCOUNTANT_AND_JOBS, ACCOUNTANT),
+  // «مستحق للفنيين» (owner 2026-12-02): same people as إذن صرف — the accountant pays a worker back for «من جيبه»
+  rule("/api/job-orders/owed-to-workers", ACCOUNTANT_AND_JOBS, ACCOUNTANT),
   // Job orders (owner D7): CEO, admin, maintenance
   rule("/api/job-orders", JOBS, JOBS),
   // Reports
