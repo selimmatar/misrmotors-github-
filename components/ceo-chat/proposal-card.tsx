@@ -3,7 +3,7 @@
 // A card for an action the CEO chat proposes (owner request, 2026-11-14). Nothing is saved until Confirm:
 // it posts the card to /api/ai/ceo-chat/confirm, which runs the normal screen route with the person's login.
 import { useState } from "react"
-import { Check, Loader2, StickyNote, ShoppingCart, FileText, Mail, X, ThumbsUp, ThumbsDown } from "lucide-react"
+import { Check, Loader2, StickyNote, ShoppingCart, FileText, Mail, X, ThumbsUp, ThumbsDown, Banknote, Paperclip } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Money } from "@/components/erp/money"
 import { useI18n } from "@/lib/i18n-context"
@@ -22,8 +22,14 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
     else if (s.kind === "failed") onOutcome?.({ state: "failed", message: s.message })
     else if (s.kind === "cancelled") onOutcome?.({ state: "cancelled", message: "" })
   }
+  // a payment card needs the receipt (as on the payment screens); it is uploaded once and reused on Retry
+  const needsReceipt = proposal.kind === "payment"
+  const [receiptFile, setReceiptFile] = useState<File | null>(null)
+  const [receiptUrl, setReceiptUrl] = useState<string | null>(null)
   const Icon =
-    proposal.kind === "note"
+    proposal.kind === "payment" || proposal.kind === "po_advance"
+      ? Banknote
+      : proposal.kind === "note"
       ? StickyNote
       : proposal.kind === "purchase_order"
         ? ShoppingCart
@@ -36,9 +42,27 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
             : FileText
 
   const confirm = async () => {
+    if (needsReceipt && !receiptFile && !receiptUrl) {
+      setState({ kind: "failed", message: t("ceo.card-receipt-needed") })
+      return
+    }
     setState({ kind: "saving" })
     try {
-      const res = await fetch("/api/ai/ceo-chat/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proposal }) })
+      let url = receiptUrl
+      if (needsReceipt && !url && receiptFile) {
+        const form = new FormData()
+        form.append("file", receiptFile)
+        form.append("folder", "payment-receipts")
+        const up = await fetch("/api/upload", { method: "POST", body: form })
+        const upBody = await up.json().catch(() => ({}))
+        if (!up.ok || !upBody.url) {
+          setState({ kind: "failed", message: upBody.error || t("ceo.card-receipt-failed") })
+          return
+        }
+        url = upBody.url as string
+        setReceiptUrl(url)
+      }
+      const res = await fetch("/api/ai/ceo-chat/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proposal, ...(url ? { receiptUrl: url } : {}) }) })
       const body = await res.json().catch(() => ({}))
       if (!res.ok || !body.ok) setState({ kind: "failed", message: body.error || t("message.error") })
       else setState({ kind: "done", message: body.message || t("ceo.card-done") })
@@ -147,6 +171,63 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
           {t("ceo.card-email-to")} <span dir="ltr" className="font-medium">{proposal.to.join(", ")}</span>
           <span className="block text-muted-foreground">{t("ceo.card-email-pdf")}</span>
         </p>
+      )}
+
+
+      {proposal.kind === "payment" && (
+        <div className="space-y-1">
+          <p>
+            {proposal.party} · <span dir="ltr">{proposal.invoiceNumber}</span>
+          </p>
+          <p className="font-semibold">
+            {t("ceo.card-pay-amount")} <Money value={proposal.amount} />
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {t("ceo.card-still-owed")} <Money value={proposal.balance} /> → <Money value={Math.round((proposal.balance - proposal.amount) * 100) / 100} />
+          </p>
+          {proposal.side === "supplier" && <p className="text-xs">{t("ceo.card-method")} {t(`ceo.method-${proposal.method}`)}</p>}
+          {proposal.reference && (
+            <p className="text-xs">
+              {t("ceo.card-reference")} <span dir="ltr">{proposal.reference}</span>
+            </p>
+          )}
+          {state.kind === "open" || state.kind === "failed" ? (
+            <label className="flex flex-wrap items-center gap-2 text-xs">
+              <Paperclip className="w-3.5 h-3.5" aria-hidden="true" /> {t("ceo.card-receipt")}
+              <input
+                type="file"
+                accept="image/*,application/pdf"
+                className="max-w-full text-xs"
+                onChange={(e) => {
+                  setReceiptFile(e.target.files?.[0] || null)
+                  setReceiptUrl(null)
+                }}
+              />
+            </label>
+          ) : null}
+        </div>
+      )}
+
+      {proposal.kind === "po_advance" && (
+        <div className="space-y-1">
+          <p>
+            {proposal.supplier} · <span dir="ltr">{proposal.poNumber}</span> · {t("ceo.card-po-total")} <Money value={proposal.poTotal} />
+          </p>
+          <p className="font-semibold">
+            {t("ceo.card-advance")} <Money value={proposal.amount} />
+          </p>
+          {proposal.reservedBefore > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {t("ceo.card-advanced-before")} <Money value={proposal.reservedBefore} />
+            </p>
+          )}
+          <p className="text-xs">{t("ceo.card-method")} {t(`ceo.method-${proposal.method}`)}</p>
+          {proposal.reference && (
+            <p className="text-xs">
+              {t("ceo.card-reference")} <span dir="ltr">{proposal.reference}</span>
+            </p>
+          )}
+        </div>
       )}
 
       {state.kind === "open" || state.kind === "saving" ? (

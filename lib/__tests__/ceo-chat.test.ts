@@ -344,3 +344,67 @@ test("C11. the model is told what happened to each card; a chat answer prints to
   assert.match(src, /\[Card: <title> \| <what happened>\]/)
   assert.match(src, /Never say you cannot make a PDF/)
 })
+
+test("C12. money cards: customer / supplier payment with a receipt, a PO advance; never twice, never stale, never over", async () => {
+  const db = seed()
+  db.tables.accounts_receivable.push({ invoice_id: 3, invoice_number: "INV-3", customer_id: 5, so_id: 4, amount: 1000, collected_amount: 200, months_paid: 0, status: "partially_paid" })
+  db.tables.accounts_payable.push({ invoice_id: 8, invoice_number: "APINV-8", po_id: 99, supplier_id: 9, amount: 3000, paid_amount: 0, months_paid: 0, status: "pending" })
+  Object.assign(db.tables, { supplier_payments: [], idempotency_log: [], payment_schedules: [], customer_credits: [] })
+  const receipt = "https://abc123.public.blob.vercel-storage.com/1700-receipt.jpg"
+  const confirm = (proposal: any, receiptUrl?: string) => call(confirmRoute.POST as any, "POST", { proposal, ...(receiptUrl ? { receiptUrl } : {}) })
+
+  // refused before a card is made
+  assert.match(((await runTool(db as any, "propose_customer_payment", { invoice_number: "INV-3", amount: 900 }, ceo)).result as any).error, /more than what is still owed.*800/)
+  assert.match(((await runTool(db as any, "propose_customer_payment", { invoice_number: "INV-2", amount: 10 }, ceo)).result as any).error, /"paid"/)
+  assert.match(((await runTool(db as any, "propose_supplier_payment", { invoice_number: "APINV-8", amount: 10 }, ceo)).result as any).error, /cash, cheque or bank_transfer/)
+
+  // customer payment
+  const cp: any = (await runTool(db as any, "propose_customer_payment", { invoice_number: "INV-3", amount: 300, reference: "TRX-1" }, ceo)).proposal
+  assert.equal(cp.kind, "payment")
+  assert.equal(cp.balance, 800)
+  assert.equal((await confirm(cp)).status, 400, "no receipt, no payment")
+  assert.equal((await confirm(cp, "https://evil.example.com/x.jpg")).status, 400, "only our own uploads count as a receipt")
+  const ok = await confirm(cp, receipt)
+  assert.equal(ok.status, 200, JSON.stringify(ok.body))
+  assert.equal(db.tables.accounts_receivable.find((r: any) => r.invoice_id === 3)!.collected_amount, 500)
+  assert.equal(db.tables.customer_payments.length, 1)
+  const again = await confirm(cp, receipt)
+  assert.equal(again.status, 200)
+  assert.match((again.body as any).message, /already recorded/)
+  assert.equal(db.tables.customer_payments.length, 1, "the same card confirmed twice records the money once")
+  const stale: any = { ...cp, key: "chat-other-card-1" }
+  assert.equal((await confirm(stale, receipt)).status, 409, "a card made before another payment is refused")
+
+  // supplier payment
+  const sp: any = (await runTool(db as any, "propose_supplier_payment", { invoice_number: "APINV-8", amount: 1000, method: "cash" }, ceo)).proposal
+  const sOk = await confirm(sp, receipt)
+  assert.equal(sOk.status, 200, JSON.stringify(sOk.body))
+  assert.equal(db.tables.accounts_payable.find((r: any) => r.invoice_id === 8)!.paid_amount, 1000)
+  assert.equal(db.tables.supplier_payments.length, 1)
+  assert.equal(db.tables.supplier_payments[0].payment_method, "cash")
+  assert.equal(((await confirm(sp, receipt)).body as any).message.includes("already recorded"), true)
+  assert.equal(db.tables.supplier_payments.length, 1)
+
+  // PO advance
+  const adv: any = (await runTool(db as any, "propose_po_advance", { po_number: "PO-2026-801226", amount: 5000, method: "bank_transfer" }, ceo)).proposal
+  assert.equal(adv.kind, "po_advance")
+  assert.equal(adv.reservedBefore, 0)
+  const aOk = await confirm(adv)
+  assert.equal(aOk.status, 200, JSON.stringify(aOk.body))
+  assert.equal(db.tables.supplier_credits.length, 1)
+  assert.equal((await confirm(adv)).status, 409, "a second Confirm of the same advance card is refused")
+  assert.equal(db.tables.supplier_credits.length, 1)
+  assert.match(((await runTool(db as any, "propose_po_advance", { po_number: "PO-2026-801226", amount: 41000, method: "cash" }, ceo)).result as any).error, /more than its total/)
+
+  // payments due
+  db.tables.payment_schedules.push(
+    { schedule_id: 1, invoice_id: 3, installment_number: 1, due_date: "2026-01-05", amount: 500, paid_amount: 0, status: "pending", schedule_type: "AR" },
+    { schedule_id: 2, invoice_id: 8, installment_number: 1, due_date: "2026-01-06", amount: 2000, paid_amount: 0, status: "pending", schedule_type: "payable" },
+    { schedule_id: 3, invoice_id: 3, installment_number: 2, due_date: "2026-01-07", amount: 500, paid_amount: 500, status: "paid", schedule_type: "AR" },
+  )
+  const due: any = (await runTool(db as any, "payments_due", {}, ceo)).result
+  assert.equal(due.customers_owe_us, 500)
+  assert.equal(due.we_owe_suppliers, 2000)
+  assert.equal(due.installments[0].party, "Bostanji ")
+  assert.equal(due.installments[0].overdue, true)
+})
