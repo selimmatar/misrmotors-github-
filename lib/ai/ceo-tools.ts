@@ -354,7 +354,7 @@ async function proposeQuotation(db: Db, args: any): Promise<Proposal | { error: 
     const product = found.find((p: any) => norm(p.product_name) === norm(name)) || (found.length === 1 ? found[0] : null)
     const unitPrice = w?.unit_price != null && num(w.unit_price) >= 0 ? num(w.unit_price) : num(product?.unit_price)
     const supplier = String(w?.supplier || "").trim().slice(0, 200) || null
-    lines.push({ productId: product ? Number(product.product_id) : null, name: product?.product_name || name, quantity, unitPrice, itemType: product ? ("inventory" as const) : ("outsourced" as const), supplier })
+    lines.push({ productId: product ? Number(product.product_id) : null, name: product?.product_name || name, quantity, unitPrice, itemType: product ? ("inventory" as const) : ("outsourced" as const), ...(supplier ? { supplier } : {}) })
   }
   const total = money(lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0))
   let sendTo: string[] = []
