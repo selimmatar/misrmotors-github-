@@ -311,3 +311,33 @@ test("C10. the same offer for the same customer within 24 hours is not made agai
   const cfg = require("node:fs").readFileSync(require("node:path").join(process.env.REPO_ROOT || process.cwd(), "next.config.mjs"), "utf8")
   assert.match(cfg, /"\/api\/ai\/ceo-chat\/confirm": \[\s*"\.\/node_modules\/@sparticuz\/chromium\/bin\/\*\*"/, "the PDF maker is packed with the chat's Confirm")
 })
+
+test("C11. the model is told what happened to each card; a chat answer prints to a safe PDF page", async () => {
+  const { withCardNotes } = await import("../ai/card-notes")
+  const { reportHtml } = await import("../ai/report-html")
+  const q: any = { kind: "quotation", title: "Quotation for Bostanji" }
+  const e: any = { kind: "email", title: "E-mail QT-1" }
+  assert.equal(withCardNotes("hi", undefined, undefined), "hi")
+  const sent = withCardNotes("Here it is", [q, e], [{ state: "confirmed", message: "Quotation QT-2026-137615 created and e-mailed" }])
+  assert.match(sent, /\[Card: Quotation for Bostanji \| CONFIRMED by the user and done: Quotation QT-2026-137615 created and e-mailed\]/)
+  assert.match(sent, /\[Card: E-mail QT-1 \| shown, NOT confirmed yet/)
+  assert.match(withCardNotes("", [q], [{ state: "cancelled", message: "" }]), /^\[Card: .*cancelled/)
+  assert.match(withCardNotes("x", [q], [{ state: "failed", message: "No address" }]), /FAILED: No address/)
+
+  const html = reportHtml("### Sales\n| Customer | Total |\n|---|---:|\n| **Bostanji** <script>alert(1)</script> | 1,000.00 |", "4 Dec 2026")
+  assert.match(html, /<table>/)
+  assert.match(html, /<b>Bostanji<\/b>/)
+  assert.ok(!html.includes("<script>"), "the model's text never becomes HTML")
+  assert.match(html, /&lt;script&gt;/)
+  assert.match(html, /dir="ltr"/)
+  assert.match(reportHtml("مبيعات نوفمبر", "x"), /dir="rtl"/)
+  assert.match(reportHtml("Sales by customer: بستانجي and SN Automotive", "x"), /dir="ltr"/, "an English report with an Arabic name stays left-to-right")
+
+  const res = await call((await import("../../app/api/ai/ceo-chat/pdf/route")).POST, "POST", { text: "" })
+  assert.equal(res.status, 400)
+  const cfg = require("node:fs").readFileSync(require("node:path").join(process.env.REPO_ROOT || process.cwd(), "next.config.mjs"), "utf8")
+  assert.match(cfg, /"\/api\/ai\/ceo-chat\/pdf": \[\s*"\.\/node_modules\/@sparticuz\/chromium\/bin\/\*\*"/, "the PDF maker is packed with Download PDF")
+  const src = require("node:fs").readFileSync(require("node:path").join(process.env.REPO_ROOT || process.cwd(), "app/api/ai/ceo-chat/route.ts"), "utf8")
+  assert.match(src, /\[Card: <title> \| <what happened>\]/)
+  assert.match(src, /Never say you cannot make a PDF/)
+})

@@ -24,6 +24,8 @@ import { useI18n, type TranslationKey } from "@/lib/i18n-context"
 import { PageHeader } from "@/components/erp/page-header"
 import { ChatText } from "@/components/ceo-chat/chat-text"
 import { ProposalCard } from "@/components/ceo-chat/proposal-card"
+import { PdfButton } from "@/components/ceo-chat/pdf-button"
+import { withCardNotes, type CardOutcome } from "@/lib/ai/card-notes"
 import type { Proposal } from "@/lib/ai/ceo-tools"
 
 interface Message {
@@ -32,6 +34,8 @@ interface Message {
   content: string
   /** actions the assistant proposes; each is saved only when the person presses Confirm on its card */
   proposals?: Proposal[]
+  /** what happened to each card (same order as proposals); sent back to the model with the history */
+  outcomes?: (CardOutcome | undefined)[]
 }
 
 export function CEOChatAssistant() {
@@ -115,7 +119,7 @@ export function CEOChatAssistant() {
         body: JSON.stringify({
           messages: [...messages, userMessage].map((m) => ({
             role: m.role,
-            content: m.content,
+            content: m.role === "assistant" ? withCardNotes(m.content, m.proposals, m.outcomes) : m.content,
           })),
         }),
       })
@@ -342,11 +346,29 @@ export function CEOChatAssistant() {
                   {message.content ? (
                     <>
                       {message.role === "assistant" ? (
-                        <ChatText text={message.content} />
+                        <>
+                          <ChatText text={message.content} />
+                          {!(isLoading && message.id === messages[messages.length - 1]?.id) && <PdfButton text={message.content} />}
+                        </>
                       ) : (
                         <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">{message.content}</p>
                       )}
-                      {message.proposals?.map((proposal, i) => <ProposalCard key={i} proposal={proposal} />)}
+                      {message.proposals?.map((proposal, i) => (
+                        <ProposalCard
+                          key={i}
+                          proposal={proposal}
+                          onOutcome={(o) =>
+                            setMessages((prev) =>
+                              prev.map((m) => {
+                                if (m.id !== message.id) return m
+                                const outcomes = [...(m.outcomes || [])]
+                                outcomes[i] = o
+                                return { ...m, outcomes }
+                              }),
+                            )
+                          }
+                        />
+                      ))}
                     </>
                   ) : (
                     message.role === "assistant" &&

@@ -8,12 +8,20 @@ import { Button } from "@/components/ui/button"
 import { Money } from "@/components/erp/money"
 import { useI18n } from "@/lib/i18n-context"
 import type { Proposal } from "@/lib/ai/ceo-tools"
+import type { CardOutcome } from "@/lib/ai/card-notes"
 
 type State = { kind: "open" } | { kind: "saving" } | { kind: "done"; message: string } | { kind: "cancelled" } | { kind: "failed"; message: string }
 
-export function ProposalCard({ proposal }: { proposal: Proposal }) {
+export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOutcome?: (o: CardOutcome) => void }) {
   const { t } = useI18n()
-  const [state, setState] = useState<State>({ kind: "open" })
+  const [state, setStateRaw] = useState<State>({ kind: "open" })
+  // tell the chat what happened, so the next question is answered knowing the card was saved, cancelled or failed
+  const setState = (s: State) => {
+    setStateRaw(s)
+    if (s.kind === "done") onOutcome?.({ state: "confirmed", message: s.message })
+    else if (s.kind === "failed") onOutcome?.({ state: "failed", message: s.message })
+    else if (s.kind === "cancelled") onOutcome?.({ state: "cancelled", message: "" })
+  }
   const Icon =
     proposal.kind === "note"
       ? StickyNote

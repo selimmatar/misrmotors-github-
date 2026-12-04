@@ -33,3 +33,17 @@ export const urlToPdf: UrlToPdf = async (url) => {
     await browser.close().catch(() => undefined)
   }
 }
+
+/** A ready HTML page (built by the app, never by a user) as an A4 PDF: the chat's "Download PDF" (2026-12-04). */
+export async function htmlToPdf(html: string): Promise<Buffer> {
+  const browser = await launch()
+  try {
+    const page = await browser.newPage()
+    await page.setContent(html, { waitUntil: "load", timeout: 30_000 })
+    await page.evaluate(() => (document as any).fonts?.ready)
+    const pdf = await page.pdf({ format: "A4", printBackground: true, preferCSSPageSize: true })
+    return Buffer.from(pdf)
+  } finally {
+    await browser.close().catch(() => undefined)
+  }
+}
