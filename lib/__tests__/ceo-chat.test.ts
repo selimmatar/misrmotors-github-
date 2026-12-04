@@ -153,3 +153,83 @@ test("C5. Confirm saves through the normal routes: note, linked pending PO (mark
     assert.equal((await confirm(bad)).status, 400)
   }
 })
+
+// Owner, 2026-12-04: "how much did we sell product X last time to customer Y and who was the supplier", then a new
+// offer at that price, e-mailed to the customer after Confirm.
+function historySeed() {
+  const db = seed()
+  db.tables.customers[0].email = "info@bostanji.com"
+  db.tables.sales_orders.push(
+    { so_id: 5, so_number: "SO-2026-100001", customer_id: 5, order_date: "2026-06-01", status: "completed", fulfillment_status: "DELIVERED" },
+    { so_id: 6, so_number: "SO-2026-100002", customer_id: 5, order_date: "2026-09-15", status: "completed", fulfillment_status: "DELIVERED" },
+    { so_id: 8, so_number: "SO-2026-100003", customer_id: 6, order_date: "2026-10-20", status: "completed", fulfillment_status: "DELIVERED" },
+  )
+  db.tables.sales_order_items.push(
+    { so_item_id: 61, so_id: 5, product_id: 7, item_type: "inventory", quantity: 2, unit_price: 1400, supplier_id: null },
+    { so_item_id: 62, so_id: 6, product_id: null, item_type: "outsourced", outsourced_name: "Drill 20V special", quantity: 3, unit_price: 1650, supplier_id: null, cost_estimate: 1200 },
+    { so_item_id: 63, so_id: 8, product_id: 7, item_type: "inventory", quantity: 1, unit_price: 1700, supplier_id: null },
+  )
+  db.tables.purchase_orders.push({ po_id: 8, po_number: "PO-2026-900001", supplier_id: 10, status: "received" })
+  db.tables.purchase_order_items.push({ po_item_id: 1, po_id: 8, source_so_item_id: 62, unit_price: 1100, landed_cost: 1150, item_landed_cost: null })
+  return db
+}
+
+test("C6. sales_history: last price to a customer, who supplied it and its PO; newest first; cost only for CEO/admin", async () => {
+  const db = historySeed()
+  const r2: any = (await runTool(db as any, "sales_history", { product: "drill", customer: "bostanji" }, ceo)).result
+  assert.equal(r2.found, 2)
+  const [last, older] = r2.newest_first
+  assert.deepEqual([last.so_number, last.selling_price_per_unit, last.quantity, last.supplier, last.po_number, last.our_cost_per_unit], ["SO-2026-100002", 1650, 3, "AMA", "PO-2026-900001", 1150])
+  assert.deepEqual([older.so_number, older.selling_price_per_unit, older.supplier], ["SO-2026-100001", 1400, "from our stock"])
+  const all: any = (await runTool(db as any, "sales_history", { product: "drill" }, { seesProfit: false })).result
+  assert.equal(all.found, 3)
+  assert.equal(all.newest_first[0].customer, "افاتار")
+  assert.ok(!("our_cost_per_unit" in all.newest_first[0]), "cost hidden")
+  assert.equal(((await runTool(db as any, "sales_history", { product: "hammer" }, ceo)).result as any).found, 0)
+})
+
+test("C7. a new offer at the last price with its supplier, e-mailed after Confirm; an e-mail card; bad addresses refused", async () => {
+  const db = historySeed()
+  db.tables.document_email_log = []
+  const sent: any[] = []
+  const { docEmailDefaults } = await import("../email/document-email")
+  Object.assign(docEmailDefaults, {
+    env: { EMAIL_SMTP_USER: "erp@example.com", EMAIL_SMTP_PASS: "abcd efgh ijkl mnop", DOC_LINK_SECRET: "s".repeat(32), APP_BASE_URL: "https://erp.example.com" },
+    transport: { send: async (m: any) => (sent.push(m), { messageId: "<m@t>" }) },
+    toPdf: async () => Buffer.from("%PDF"),
+    loadLogo: async () => null,
+  })
+  try {
+    const { proposal } = await runTool(db as any, "propose_quotation", { customer: "bostanji", email_to_customer: true, lines: [{ product: "Drill 20V", quantity: 3, unit_price: 1650, supplier: "AMA" }] }, ceo)
+    const p: any = proposal
+    assert.deepEqual([p.kind, p.sendTo, p.lines[0].supplier, p.total], ["quotation", ["info@bostanji.com"], "AMA", 4950])
+    const quotationsBefore = db.tables.sales_quotations.length
+    assert.equal(db.tables.sales_quotations.length, quotationsBefore, "nothing written by the proposal")
+
+    const ok = await call(confirmRoute.POST as any, "POST", { proposal: p })
+    assert.equal(ok.status, 200, JSON.stringify(ok.body))
+    assert.match(ok.body.message, /e-mailed to info@bostanji\.com/)
+    const q = db.tables.sales_quotations.at(-1)!
+    assert.equal(q.quotation_number, "QT-AI-1")
+    assert.equal(db.tables.sales_quotation_items.at(-1)!.supplier_name, "AMA")
+    assert.equal(sent.length, 1)
+    assert.deepEqual(sent[0].to, ["info@bostanji.com"])
+
+    const none: any = (await runTool(db as any, "propose_quotation", { customer: "افاتار", email_to_customer: true, lines: [{ product: "Drill 20V", quantity: 1 }] }, ceo)).result
+    assert.match(none.error, /No e-mail address/)
+
+    const card: any = (await runTool(db as any, "propose_email", { document: "quotation", number: "QT-AI-1", email_to: "buyer@bostanji.com" }, ceo)).proposal
+    assert.deepEqual([card.kind, card.docKind, card.id, card.to], ["email", "quotation", q.id, ["buyer@bostanji.com"]])
+    const mailed = await call(confirmRoute.POST as any, "POST", { proposal: card })
+    assert.equal(mailed.status, 200, JSON.stringify(mailed.body))
+    assert.equal(sent.length, 2)
+
+    for (const to of [["not-an-address"], [], Array.from({ length: 11 }, (_, i) => `a${i}@x.com`)]) {
+      assert.equal((await call(confirmRoute.POST as any, "POST", { proposal: { ...card, to } })).status, 400)
+    }
+    assert.equal((await call(confirmRoute.POST as any, "POST", { proposal: { ...p, sendTo: ["bad"] } })).status, 400)
+    assert.equal(sent.length, 2, "nothing sent for bad cards")
+  } finally {
+    for (const k of Object.keys(docEmailDefaults)) delete (docEmailDefaults as any)[k]
+  }
+})

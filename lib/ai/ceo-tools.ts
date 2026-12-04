@@ -9,6 +9,8 @@ import { buildSoOverview, soProfit } from "../so-overview"
 import { excludeReplaced } from "../ar-live"
 import { loadSalesOrdersNeedingPo } from "../notifications/waiting"
 import { loadDismissed } from "../notifications/dismissed"
+import { emailList, MAX_RECIPIENTS } from "../eta/invoice-email"
+import { docEmailView, type DocKind } from "../email/document-email"
 
 type Db = any
 const must = (result: any, what: string): any => {
@@ -219,6 +221,61 @@ async function ordersNeedingPo(db: Db) {
   return list.filter((o) => !o.hidden).map((o) => ({ so_number: o.so_number, customer: o.customer_name, items: o.items }))
 }
 
+/** Every time we SOLD an item (sales order lines, newest first): to whom, how many, at what price, and who supplied it
+ *  (the purchase order linked to that line, else the supplier written on the line). Our cost only for CEO / admin.
+ *  Owner, 2026-12-04: "how much did we sell product X last time to customer Y, and who was the supplier". */
+async function salesHistory(db: Db, args: any, ctx: ToolContext) {
+  const q = String(args?.product || "").trim()
+  const who = String(args?.customer || "").trim()
+  if (!q) return { error: "Say which product or item" }
+  const products = must(await db.from("products").select("product_id, product_name, sku"), "products")
+  const productName = new Map<number, string>(products.map((p: any) => [Number(p.product_id), p.product_name]))
+  const productIds = new Set(products.filter((p: any) => matches(`${p.product_name} ${p.sku || ""}`, q)).map((p: any) => Number(p.product_id)))
+  const items = must(
+    await db.from("sales_order_items").select("so_item_id, so_id, product_id, quantity, unit_price, outsourced_name, outsourced_description, supplier_id, cost_estimate"),
+    "sales order lines",
+  ).filter((i: any) => (i.product_id ? productIds.has(Number(i.product_id)) : matches(`${i.outsourced_name || ""} ${i.outsourced_description || ""}`, q)))
+  if (!items.length) return { found: 0, note: `Nothing sold matching "${q}". Try another spelling, or find_products.` }
+  const orders = must(
+    await db.from("sales_orders").select("so_id, so_number, customer_id, order_date, created_at, status, fulfillment_status").in("so_id", [...new Set(items.map((i: any) => i.so_id))]),
+    "sales orders",
+  )
+  const orderOf = new Map<number, any>(orders.map((o: any) => [Number(o.so_id), o]))
+  const customers = await customersById(db, orders.map((o: any) => o.customer_id))
+  const poLines = must(
+    await db.from("purchase_order_items").select("po_id, source_so_item_id, unit_price, landed_cost, item_landed_cost").in("source_so_item_id", items.map((i: any) => i.so_item_id)),
+    "purchase order lines",
+  )
+  const pos = poLines.length ? must(await db.from("purchase_orders").select("po_id, po_number, supplier_id, status").in("po_id", [...new Set(poLines.map((l: any) => l.po_id))]), "purchase orders") : []
+  const poOf = new Map<number, any>(pos.map((p: any) => [Number(p.po_id), p]))
+  const suppliers = await suppliersById(db, [...pos.map((p: any) => p.supplier_id), ...items.map((i: any) => i.supplier_id)])
+  const rows = items
+    .map((i: any) => {
+      const o = orderOf.get(Number(i.so_id)) || {}
+      const customer = customers.get(Number(o.customer_id)) || ""
+      const line = poLines.find((l: any) => Number(l.source_so_item_id) === Number(i.so_item_id) && !["rejected", "cancelled"].includes(poOf.get(Number(l.po_id))?.status))
+      const po = line ? poOf.get(Number(line.po_id)) : null
+      const cost = line ? num(line.item_landed_cost) || num(line.landed_cost) || num(line.unit_price) : num(i.cost_estimate)
+      return {
+        date: String(o.order_date || o.created_at || "").slice(0, 10),
+        so_number: o.so_number || "",
+        customer,
+        item: i.product_id ? productName.get(Number(i.product_id)) || "" : i.outsourced_name || "",
+        quantity: num(i.quantity),
+        selling_price_per_unit: money(num(i.unit_price)),
+        supplier: (po && suppliers.get(Number(po.supplier_id))) || suppliers.get(Number(i.supplier_id)) || (i.product_id ? "from our stock" : "unknown"),
+        po_number: po?.po_number || null,
+        order_status: o.status || "",
+        delivery: o.fulfillment_status || "",
+        ...(ctx.seesProfit ? { our_cost_per_unit: cost ? money(cost) : null, cost_from: line ? "purchase order" : cost ? "estimate on the order" : null } : {}),
+      }
+    })
+    .filter((r: any) => !who || matches(r.customer, who))
+    .sort((a: any, b: any) => b.date.localeCompare(a.date))
+  if (!rows.length) return { found: 0, note: `"${q}" was sold, but not to a customer matching "${who}".` }
+  return { found: rows.length, newest_first: rows.slice(0, 15) }
+}
+
 // ---------------------------------------------------------------- proposals (nothing is written here)
 export type Proposal =
   | { kind: "note"; title: string; target: "so" | "po" | "quotation"; id: number; number: string; text: string }
@@ -236,10 +293,13 @@ export type Proposal =
       title: string
       customerId: number | null
       customer: string
-      lines: { productId: number | null; name: string; quantity: number; unitPrice: number; itemType: "inventory" | "outsourced" }[]
+      lines: { productId: number | null; name: string; quantity: number; unitPrice: number; itemType: "inventory" | "outsourced"; supplier?: string | null }[]
       notes: string
       total: number
+      /** e-mailed to these addresses right after it is saved (empty = not sent) */
+      sendTo?: string[]
     }
+  | { kind: "email"; title: string; docKind: DocKind; id: number; number: string; customer: string; to: string[] }
 
 async function proposeNote(db: Db, args: any): Promise<Proposal | { error: string }> {
   const target = args?.target === "po" ? "po" : args?.target === "quotation" ? "quotation" : args?.target === "so" ? "so" : null
@@ -293,9 +353,20 @@ async function proposeQuotation(db: Db, args: any): Promise<Proposal | { error: 
     const found = products.filter((p: any) => matches(p.product_name, name))
     const product = found.find((p: any) => norm(p.product_name) === norm(name)) || (found.length === 1 ? found[0] : null)
     const unitPrice = w?.unit_price != null && num(w.unit_price) >= 0 ? num(w.unit_price) : num(product?.unit_price)
-    lines.push({ productId: product ? Number(product.product_id) : null, name: product?.product_name || name, quantity, unitPrice, itemType: product ? ("inventory" as const) : ("outsourced" as const) })
+    const supplier = String(w?.supplier || "").trim().slice(0, 200) || null
+    lines.push({ productId: product ? Number(product.product_id) : null, name: product?.product_name || name, quantity, unitPrice, itemType: product ? ("inventory" as const) : ("outsourced" as const), supplier })
   }
   const total = money(lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0))
+  let sendTo: string[] = []
+  if (args?.email_to || args?.email_to_customer) {
+    sendTo = emailList(args?.email_to || "")
+    if (!sendTo.length && customer) {
+      const row = must(await db.from("customers").select("*").eq("customer_id", customer.customer_id), "customer")[0]
+      sendTo = emailList([row?.salesperson_email, row?.email].filter(Boolean).join(","))
+    }
+    if (!sendTo.length) return { error: "No e-mail address is saved for this customer. Ask the user which address to send it to (email_to)." }
+    if (sendTo.length > MAX_RECIPIENTS) return { error: `At most ${MAX_RECIPIENTS} addresses` }
+  }
   return {
     kind: "quotation",
     title: `New quotation for ${customer?.customer_name || customerName}`,
@@ -304,7 +375,26 @@ async function proposeQuotation(db: Db, args: any): Promise<Proposal | { error: 
     lines,
     notes: String(args?.notes || "").slice(0, 2000),
     total,
+    sendTo,
   }
+}
+
+async function proposeEmail(db: Db, args: any): Promise<Proposal | { error: string }> {
+  const docKind: DocKind = args?.document === "sales-order" ? "sales-order" : "quotation"
+  const number = String(args?.number || "").trim()
+  if (!number) return { error: "Say which quotation or sales order (its number)" }
+  const rows =
+    docKind === "quotation"
+      ? must(await db.from("sales_quotations").select("id, quotation_number"), "quotations").map((r: any) => ({ id: r.id, n: r.quotation_number }))
+      : must(await db.from("sales_orders").select("so_id, so_number"), "sales orders").map((r: any) => ({ id: r.so_id, n: r.so_number }))
+  const hit = rows.find((r: any) => norm(r.n) === norm(number)) || rows.find((r: any) => norm(r.n).endsWith(norm(number)))
+  if (!hit) return { error: `No ${docKind} ${number}` }
+  const view = await docEmailView(db, docKind, Number(hit.id))
+  if (!view) return { error: "Not found" }
+  const to = args?.email_to ? emailList(args.email_to) : view.suggested
+  if (!to.length) return { error: "No e-mail address is saved for this customer. Ask the user which address to send it to (email_to)." }
+  if (to.length > MAX_RECIPIENTS) return { error: `At most ${MAX_RECIPIENTS} addresses` }
+  return { kind: "email", title: `E-mail ${view.number} to ${view.customerName || "the customer"}`, docKind, id: Number(hit.id), number: view.number, customer: view.customerName, to }
 }
 
 // ---------------------------------------------------------------- registry
@@ -352,6 +442,12 @@ export const LOOKUP_TOOLS: Record<string, { description: string; parameters?: an
     parameters: { type: "object", properties: { product: STRING }, required: ["product"] },
     run: (db, a, c) => stockLookup(db, a, c),
   },
+  sales_history: {
+    description:
+      "Every time we sold a product or item (newest first): date, sales order, customer, quantity, selling price per unit, supplier and its purchase order (our cost per unit for CEO/admin). Use for 'how much did we sell X to Y last time' and 'who supplied it'. customer is optional.",
+    parameters: { type: "object", properties: { product: STRING, customer: STRING }, required: ["product"] },
+    run: (db, a, c) => salesHistory(db, a, c),
+  },
   orders_needing_po: {
     description: "Sales orders that still need a purchase order, with the items.",
     run: (db) => ordersNeedingPo(db),
@@ -379,17 +475,26 @@ export const PROPOSAL_TOOLS: Record<string, { description: string; parameters: a
     run: proposePurchaseOrder,
   },
   propose_quotation: {
-    description: "Propose a new sales quotation for a customer (saved in Sales Quotations, waiting for approval). unit_price is the selling price; if left out, the product's selling price is used. Shown to the user to confirm.",
+    description:
+      "Propose a new sales quotation (offer) for a customer (saved in Sales Quotations, waiting for approval). unit_price is the selling price; if left out, the product's selling price is used. supplier (optional, per line) is kept on the line for our records, never shown to the customer. To also e-mail it to the customer right after saving, set email_to_customer true (uses the customer's saved address) or give email_to. Shown to the user to confirm.",
     parameters: {
       type: "object",
       properties: {
         customer: STRING,
         notes: STRING,
-        lines: { type: "array", items: { type: "object", properties: { product: STRING, quantity: NUMBER, unit_price: NUMBER }, required: ["product", "quantity"] } },
+        email_to_customer: { type: "boolean" },
+        email_to: STRING,
+        lines: { type: "array", items: { type: "object", properties: { product: STRING, quantity: NUMBER, unit_price: NUMBER, supplier: STRING }, required: ["product", "quantity"] } },
       },
       required: ["customer", "lines"],
     },
     run: proposeQuotation,
+  },
+  propose_email: {
+    description:
+      "Propose e-mailing an existing quotation or sales order to the customer as a PDF. document: quotation or sales-order; number: its number; email_to optional (else the customer's saved address). Shown to the user to confirm; nothing is sent before.",
+    parameters: { type: "object", properties: { document: { type: "string", enum: ["quotation", "sales-order"] }, number: STRING, email_to: STRING }, required: ["document", "number"] },
+    run: proposeEmail,
   },
 }
 

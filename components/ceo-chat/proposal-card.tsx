@@ -3,7 +3,7 @@
 // A card for an action the CEO chat proposes (owner request, 2026-11-14). Nothing is saved until Confirm:
 // it posts the card to /api/ai/ceo-chat/confirm, which runs the normal screen route with the person's login.
 import { useState } from "react"
-import { Check, Loader2, StickyNote, ShoppingCart, FileText, X } from "lucide-react"
+import { Check, Loader2, StickyNote, ShoppingCart, FileText, Mail, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Money } from "@/components/erp/money"
 import { useI18n } from "@/lib/i18n-context"
@@ -14,7 +14,7 @@ type State = { kind: "open" } | { kind: "saving" } | { kind: "done"; message: st
 export function ProposalCard({ proposal }: { proposal: Proposal }) {
   const { t } = useI18n()
   const [state, setState] = useState<State>({ kind: "open" })
-  const Icon = proposal.kind === "note" ? StickyNote : proposal.kind === "purchase_order" ? ShoppingCart : FileText
+  const Icon = proposal.kind === "note" ? StickyNote : proposal.kind === "purchase_order" ? ShoppingCart : proposal.kind === "email" ? Mail : FileText
 
   const confirm = async () => {
     setState({ kind: "saving" })
@@ -85,6 +85,7 @@ export function ProposalCard({ proposal }: { proposal: Proposal }) {
                     <td className="py-1">
                       {l.name}
                       {!l.productId && <span className="block text-muted-foreground">{t("ceo.card-outsourced")}</span>}
+                      {l.supplier && <span className="block text-muted-foreground">{t("ceo.card-supplier")} {l.supplier}</span>}
                     </td>
                     <td className="py-1 text-end">{l.quantity}</td>
                     <td className="py-1 text-end"><Money value={l.unitPrice} /></td>
@@ -95,7 +96,19 @@ export function ProposalCard({ proposal }: { proposal: Proposal }) {
           </div>
           <p className="text-end font-semibold">{t("ceo.card-subtotal")} <Money value={proposal.total} /></p>
           {proposal.notes && <p className="text-xs text-muted-foreground whitespace-pre-wrap">{proposal.notes}</p>}
+          {!!proposal.sendTo?.length && (
+            <p className="flex items-start gap-1 text-xs">
+              <Mail className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" /> {t("ceo.card-then-email")} <span dir="ltr">{proposal.sendTo.join(", ")}</span>
+            </p>
+          )}
         </>
+      )}
+
+      {proposal.kind === "email" && (
+        <p className="text-xs">
+          {t("ceo.card-email-to")} <span dir="ltr" className="font-medium">{proposal.to.join(", ")}</span>
+          <span className="block text-muted-foreground">{t("ceo.card-email-pdf")}</span>
+        </p>
       )}
 
       {state.kind === "open" || state.kind === "saving" ? (

@@ -10,6 +10,8 @@ import { knownUserId } from "@/lib/po-history"
 import * as notesRoute from "@/app/api/notes/route"
 import * as purchaseOrdersRoute from "@/app/api/purchase-orders/route"
 import * as quotationsRoute from "@/app/api/sales-quotations/route"
+import * as documentEmailRoute from "@/app/api/document-email/route"
+import { emailList, MAX_RECIPIENTS } from "@/lib/eta/invoice-email"
 
 export const dynamic = "force-dynamic"
 
@@ -27,6 +29,16 @@ function sameUser(request: Request, path: string, body: unknown): Request {
 async function answer(res: Response) {
   const body = await res.json().catch(() => ({}))
   return { ok: res.ok, status: res.status, body }
+}
+/** Addresses on a card, re-checked: a list of valid e-mails, 1..MAX_RECIPIENTS. null when the card's list is not valid. */
+function recipients(v: unknown): string[] | null {
+  if (!Array.isArray(v) || v.some((x) => typeof x !== "string")) return null
+  const list = emailList(v.join(","))
+  return list.length > 0 && list.length === v.length && list.length <= MAX_RECIPIENTS ? list : null
+}
+/** E-mails a quotation / sales order as PDF through the same route as the screen's E-mail button. */
+async function sendEmail(request: Request, kind: "quotation" | "sales-order", id: number, to: string[]) {
+  return answer(await documentEmailRoute.POST(sameUser(request, "/api/document-email", { kind, id, to: to.join(", ") }) as any))
 }
 async function markFromChat(db: any, entity: string, id: number, userId: number | null) {
   const { error } = await db
@@ -94,7 +106,10 @@ export async function POST(request: Request) {
       if (!text(p.customer, 200) || lines.length === 0 || lines.length > 50 || (p.customerId != null && !pos(p.customerId))) return refuse("This quotation card is not valid")
       for (const l of lines) {
         if (!text(l?.name, 300) || !(Number(l?.quantity) > 0) || !amount(l?.unitPrice) || (l.productId != null && !pos(l.productId))) return refuse("A line on this card is not valid")
+        if (l.supplier != null && l.supplier !== "" && !text(l.supplier, 200)) return refuse("A line on this card is not valid")
       }
+      const sendTo = Array.isArray(p.sendTo) && p.sendTo.length ? recipients(p.sendTo) : []
+      if (!sendTo) return refuse("The e-mail addresses on this card are not valid")
       const body = {
         customer_id: p.customerId ?? null,
         customer_name: p.customer,
@@ -106,13 +121,29 @@ export async function POST(request: Request) {
           product_name: l.name,
           quantity: Number(l.quantity),
           unit_price: Number(l.unitPrice),
+          supplier_name: typeof l.supplier === "string" && l.supplier.trim() ? l.supplier.trim() : null,
         })),
       }
       const r = await answer(await quotationsRoute.POST(sameUser(request, "/api/sales-quotations", body) as any))
       if (!r.ok) return refuse(r.body?.error || "Could not create the quotation", r.status)
       const q = r.body?.quotation
       if (pos(q?.id)) await markFromChat(db, "SALES_QUOTATION", Number(q.id), userId)
-      return NextResponse.json({ ok: true, message: `Quotation ${q?.quotation_number || ""} created`.trim() })
+      const created = `Quotation ${q?.quotation_number || ""} created`.replace("  ", " ")
+      if (!sendTo.length) return NextResponse.json({ ok: true, message: created })
+      if (!pos(q?.id)) return NextResponse.json({ ok: true, message: `${created}, but it was not e-mailed. Use E-mail on the quotation.` })
+      const e = await sendEmail(request, "quotation", Number(q.id), sendTo)
+      if (!e.ok || e.body?.status !== "sent")
+        return NextResponse.json({ ok: true, message: `${created}, but the e-mail was not sent (${e.body?.error || e.body?.status || "error"}). Use E-mail on the quotation.` })
+      return NextResponse.json({ ok: true, message: `${created} and e-mailed to ${sendTo.join(", ")}` })
+    }
+
+    if (p.kind === "email") {
+      if (!["quotation", "sales-order"].includes(p.docKind) || !pos(p.id)) return refuse("This e-mail card is not valid")
+      const to = recipients(p.to)
+      if (!to) return refuse("The e-mail addresses on this card are not valid")
+      const e = await sendEmail(request, p.docKind, Number(p.id), to)
+      if (!e.ok || e.body?.status !== "sent") return refuse(e.body?.error || `Not sent (${e.body?.status || "error"})`, e.status >= 400 ? e.status : 502)
+      return NextResponse.json({ ok: true, message: `${p.number || ""} e-mailed to ${to.join(", ")}`.trim() })
     }
 
     return refuse("Unknown card")

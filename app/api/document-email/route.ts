@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic"
 export const maxDuration = 60
 
 // "Send to customer" for a quotation or a sales order (lib/email/document-email.ts). Read: everyone; send: sales
-// (the /api/document-email rule). Manual only.
+// (the /api/document-email rule). Sent only when a person presses Send, here or on a CEO-chat card (owner, 2026-12-04).
 // GET ?kind=quotation|sales-order&id=N: the Send window (suggested addresses, earlier sends).
 // POST { kind, id, to: "a@x.com, b@y.com" }: sends the document as a PDF to those addresses now, and logs it.
 const kindOf = (v: unknown): DocKind | null => (DOC_KINDS.includes(v as DocKind) ? (v as DocKind) : null)
