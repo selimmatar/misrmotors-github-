@@ -17,6 +17,8 @@ import { docFacts } from "@/lib/email/document-email"
 import { emailList, MAX_RECIPIENTS } from "@/lib/eta/invoice-email"
 
 export const dynamic = "force-dynamic"
+// a card can e-mail a PDF, made by a headless browser (like /api/document-email)
+export const maxDuration = 60
 
 const refuse = (error: string, status = 400) => NextResponse.json({ ok: false, error }, { status })
 const pos = (v: unknown) => Number.isInteger(Number(v)) && Number(v) > 0

@@ -299,3 +299,15 @@ test("C9. approve / reject a quotation or a pending PO from a card; the card is 
   db.tables.document_email_log = []
   assert.equal((await confirm({ kind: "email", docKind: "quotation", id: 3, number: "QT-9", customer: "", to: ["a@b.com"] })).status, 409)
 })
+
+test("C10. the same offer for the same customer within 24 hours is not made again unless the user says so", async () => {
+  const db = historySeed()
+  db.tables.sales_quotations.push({ id: 4, quotation_number: "QT-2026-961149", customer_id: 5, customer_name: "Bostanji", subtotal: 4950, created_at: new Date().toISOString() })
+  const args = { customer: "bostanji", lines: [{ product: "Drill 20V", quantity: 3, unit_price: 1650 }] }
+  const again: any = (await runTool(db as any, "propose_quotation", args, ceo)).result
+  assert.match(again.error, /QT-2026-961149/)
+  assert.equal((await runTool(db as any, "propose_quotation", { ...args, allow_duplicate: true }, ceo)).proposal?.kind, "quotation")
+  assert.equal((await runTool(db as any, "propose_quotation", { ...args, lines: [{ product: "Drill 20V", quantity: 4, unit_price: 1650 }] }, ceo)).proposal?.kind, "quotation", "a different amount is fine")
+  const cfg = require("node:fs").readFileSync(require("node:path").join(process.env.REPO_ROOT || process.cwd(), "next.config.mjs"), "utf8")
+  assert.match(cfg, /"\/api\/ai\/ceo-chat\/confirm": \[\s*"\.\/node_modules\/@sparticuz\/chromium\/bin\/\*\*"/, "the PDF maker is packed with the chat's Confirm")
+})

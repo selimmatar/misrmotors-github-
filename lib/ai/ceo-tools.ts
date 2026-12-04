@@ -512,6 +512,19 @@ async function proposeQuotation(db: Db, args: any): Promise<Proposal | { error: 
     lines.push({ productId: product ? Number(product.product_id) : null, name: product?.product_name || name, quantity, unitPrice, itemType: product ? ("inventory" as const) : ("outsourced" as const), ...(supplier ? { supplier } : {}) })
   }
   const total = money(lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0))
+  // the same offer made again by mistake (owner report, 2026-12-04: three identical quotations in one chat)
+  if (!args?.allow_duplicate) {
+    const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
+    const recent = must(await db.from("sales_quotations").select("quotation_number, customer_id, customer_name, subtotal, created_at").gte("created_at", since), "recent quotations")
+    const same = recent.find(
+      (r: any) =>
+        (customer ? Number(r.customer_id) === Number(customer.customer_id) : norm(r.customer_name) === norm(customerName)) && Math.abs(num(r.subtotal) - total) < 0.01,
+    )
+    if (same)
+      return {
+        error: `Quotation ${same.quotation_number} for this customer with the same amount was already made in the last 24 hours. Tell the user and ask whether they really want another one; only then call again with allow_duplicate true. To e-mail the existing one, use propose_email.`,
+      }
+  }
   let sendTo: string[] = []
   if (args?.email_to || args?.email_to_customer) {
     sendTo = emailList(args?.email_to || "")
@@ -704,6 +717,7 @@ export const PROPOSAL_TOOLS: Record<string, { description: string; parameters: a
         customer: STRING,
         notes: STRING,
         email_to_customer: { type: "boolean" },
+        allow_duplicate: { type: "boolean" },
         email_to: STRING,
         lines: { type: "array", items: { type: "object", properties: { product: STRING, quantity: NUMBER, unit_price: NUMBER, supplier: STRING }, required: ["product", "quantity"] } },
       },
