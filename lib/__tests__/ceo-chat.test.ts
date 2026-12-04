@@ -170,7 +170,7 @@ function historySeed() {
     { so_item_id: 63, so_id: 8, product_id: 7, item_type: "inventory", quantity: 1, unit_price: 1700, supplier_id: null },
   )
   db.tables.purchase_orders.push({ po_id: 8, po_number: "PO-2026-900001", supplier_id: 10, status: "received" })
-  db.tables.purchase_order_items.push({ po_item_id: 1, po_id: 8, source_so_item_id: 62, unit_price: 1100, landed_cost: 1150, item_landed_cost: null })
+  db.tables.purchase_order_items.push({ po_item_id: 1, po_id: 8, source_so_item_id: 62, quantity: 3, unit_price: 1100, landed_cost: 1150, item_landed_cost: null })
   return db
 }
 
