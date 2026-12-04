@@ -13,6 +13,12 @@ import * as quotationsRoute from "@/app/api/sales-quotations/route"
 import * as documentEmailRoute from "@/app/api/document-email/route"
 import * as quotationApproveRoute from "@/app/api/sales-quotations/approve/route"
 import * as quotationRejectRoute from "@/app/api/sales-quotations/reject/route"
+import * as arPaymentsRoute from "@/app/api/accounts-receivable/payments/route"
+import * as apPaymentsRoute from "@/app/api/accounts-payable/payments/route"
+import * as poAdvanceRoute from "@/app/api/purchase-orders/advance/route"
+import { arPaymentLogKey } from "@/lib/ar-payments"
+import { AP_PAYMENT_METHODS } from "@/lib/ap-payments"
+import { reservedCreditTotal } from "@/lib/supplier-credit-apply"
 import { docFacts } from "@/lib/email/document-email"
 import { emailList, MAX_RECIPIENTS } from "@/lib/eta/invoice-email"
 
@@ -57,6 +63,14 @@ function recipients(v: unknown): string[] | null {
 async function sendEmail(request: Request, kind: "quotation" | "sales-order", id: number, to: string[]) {
   return answer(await documentEmailRoute.POST(sameUser(request, "/api/document-email", { kind, id, to: to.join(", ") }) as any))
 }
+/** A receipt the card uploaded through /api/upload (Vercel Blob); nothing else is accepted as a receipt. */
+const isReceiptUrl = (v: unknown) => typeof v === "string" && v.length <= 1000 && /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\/[^\s?#]+$/i.test(v)
+const sameMoney = (a: unknown, b: unknown) => Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.005
+const CARD_KEY = /^chat-[a-z0-9-]{6,60}$/
+// the payment is dated the day Confirm is pressed (Cairo), not the day the card was made
+const cairoToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" })
+const PARTLY_SAVED = (doc: string) => `Part of this was saved on ${doc} but not all of it. It will not be repeated: check ${doc} on its screen and tell the administrator.`
+
 async function markFromChat(db: any, entity: string, id: number, userId: number | null, note = "Created from the CEO chat") {
   const { error } = await db
     .from("workflow_events")
@@ -66,8 +80,11 @@ async function markFromChat(db: any, entity: string, id: number, userId: number 
 
 export async function POST(request: Request) {
   let p: any
+  let receiptUrl: unknown
   try {
-    p = (await request.json())?.proposal
+    const raw = await request.json()
+    p = raw?.proposal
+    receiptUrl = raw?.receiptUrl
   } catch {
     return refuse("Invalid JSON body")
   }
@@ -199,6 +216,87 @@ export async function POST(request: Request) {
       if (!r.ok) return refuse(r.body?.error || "Could not update the purchase order", r.status)
       await markFromChat(db, "PURCHASE_ORDER", Number(po.po_id), userId, p.decision === "approve" ? "Approved from the CEO chat" : "Rejected from the CEO chat")
       return NextResponse.json({ ok: true, message: `Purchase order ${po.po_number} ${p.decision === "approve" ? "approved" : "rejected"}` })
+    }
+
+    if (p.kind === "payment") {
+      const customer = p.side === "customer"
+      if (!["customer", "supplier"].includes(p.side) || !pos(p.invoiceId) || !(Number(p.amount) > 0) || !CARD_KEY.test(String(p.key || ""))) return refuse("This payment card is not valid")
+      if (!customer && !(AP_PAYMENT_METHODS as readonly string[]).includes(p.method)) return refuse("This payment card is not valid")
+      if (!isReceiptUrl(receiptUrl)) return refuse("Attach the payment receipt first")
+      const reference = typeof p.reference === "string" ? p.reference.trim().slice(0, 50) : ""
+      const table = customer ? "accounts_receivable" : "accounts_payable"
+      const inv = await sameDoc(db, table, "invoice_id", "invoice_number", p.invoiceId, p.invoiceNumber)
+      if (!inv) return refuse("This invoice has changed or is gone. Ask the chat again.", 409)
+      const logKey = customer ? arPaymentLogKey(inv.invoice_id, p.key) : `ap_pay_${inv.invoice_id}_${p.key}`
+      if (!sameMoney(customer ? inv.collected_amount : inv.paid_amount, p.paidBefore)) {
+        // the invoice moved since the card was made: either this card was already saved, or someone else paid
+        const { data: done } = await db.from("idempotency_log").select("status").eq("operation_type", "payment").eq("idempotency_key", logKey).maybeSingle()
+        if (done?.status === "completed") return NextResponse.json({ ok: true, message: `This payment on ${inv.invoice_number} was already recorded` })
+        if (done?.status === "partial_failure") return refuse(PARTLY_SAVED(inv.invoice_number), 409)
+        return refuse(`${inv.invoice_number} has had another payment since this card was made. Ask the chat again.`, 409)
+      }
+      // the same body as the screen's "Record payment" (accounts-receivable / accounts-payable modules); never an overpayment
+      const body: any = { invoiceId: Number(inv.invoice_id), amount: Number(p.amount), receiptUrl, idempotencyKey: p.key }
+      if (reference) body.referenceNumber = reference
+      if (customer) {
+        body.paymentMethod = "installment_payment"
+        body.label = "Recorded from the CEO chat"
+      } else {
+        body.paymentMethod = p.method
+        body.paymentDate = cairoToday()
+      }
+      const route = customer ? arPaymentsRoute : apPaymentsRoute
+      const path = customer ? "/api/accounts-receivable/payments" : "/api/accounts-payable/payments"
+      const r = await answer(await route.POST(sameUser(request, path, body) as any))
+      if (r.body?.partialFailure) return refuse(PARTLY_SAVED(inv.invoice_number), 409)
+      if (!r.ok) {
+        const why =
+          r.body?.code === "DUPLICATE_PAYMENT" || r.body?.error?.includes?.("DUPLICATE")
+            ? "A payment with the same receipt or reference is already on this invoice. If it is really a second payment, record it on the screen."
+            : r.body?.error || "Could not record the payment"
+        return refuse(why, r.status)
+      }
+      if (r.body?.isDuplicate) return NextResponse.json({ ok: true, message: `This payment on ${inv.invoice_number} was already recorded` })
+      return NextResponse.json({ ok: true, message: `Payment of ${Number(p.amount).toLocaleString("en-US", { minimumFractionDigits: 2 })} recorded on ${inv.invoice_number}` })
+    }
+
+    if (p.kind === "po_advance") {
+      if (!(Number(p.amount) > 0) || !(AP_PAYMENT_METHODS as readonly string[]).includes(p.method) || !CARD_KEY.test(String(p.key || ""))) return refuse("This advance card is not valid")
+      const po = await sameDoc(db, "purchase_orders", "po_id", "po_number", p.poId, p.poNumber)
+      if (!po) return refuse("This purchase order has changed or is gone. Ask the chat again.", 409)
+      // The advance route has no replay key, so the card claims its own key first (the same UNIQUE row the payment
+      // routes claim): of two Confirms at the same moment only one goes on.
+      const ADVANCE_OP = "ceo_chat_po_advance"
+      const claim = await db.from("idempotency_log").insert({ operation_type: ADVANCE_OP, idempotency_key: p.key, entity_type: "purchase_order", entity_id: Number(po.po_id), status: "processing" })
+      if (claim.error) {
+        if (claim.error.code !== "23505") throw new Error(claim.error.message)
+        const { data: prev } = await db.from("idempotency_log").select("status").eq("operation_type", ADVANCE_OP).eq("idempotency_key", p.key).maybeSingle()
+        if (prev?.status === "completed") return NextResponse.json({ ok: true, message: `This advance on ${po.po_number} was already recorded` })
+        // refused before anything was saved: the same card may try again
+        const { data: again } = prev?.status === "failed" ? await db.from("idempotency_log").update({ status: "processing", error_message: null }).eq("operation_type", ADVANCE_OP).eq("idempotency_key", p.key).eq("status", "failed").select("id") : { data: null }
+        if (!again || again.length !== 1) return refuse(`This advance on ${po.po_number} is already being saved, or stopped half way. Check the PO before trying again.`, 409)
+      }
+      const finish = (status: "completed" | "failed", error?: string) =>
+        db.from("idempotency_log").update({ status, error_message: error ?? null, completed_at: new Date().toISOString() }).eq("operation_type", ADVANCE_OP).eq("idempotency_key", p.key)
+      const reserved = await reservedCreditTotal(db, Number(po.po_id))
+      if (reserved.error) {
+        await finish("failed", reserved.error)
+        throw new Error(reserved.error)
+      }
+      if (!sameMoney(reserved.total, p.reservedBefore)) {
+        await finish("failed", "advances changed")
+        return refuse(`The advances on ${po.po_number} changed since this card was made. Check the PO, then ask the chat again.`, 409)
+      }
+      // the same request as the PO screen's "Pay advance" (components/purchase-order/po-open-actions.tsx)
+      const body: any = { id: String(po.po_id), amount: Number(p.amount), paymentMethod: p.method, paymentDate: cairoToday(), referenceNumber: typeof p.reference === "string" ? p.reference.trim().slice(0, 100) : "", userId }
+      const r = await answer(await poAdvanceRoute.POST(sameUser(request, "/api/purchase-orders/advance", body) as any))
+      if (!r.ok) {
+        await finish("failed", String(r.body?.error || r.status))
+        return refuse(r.body?.error || "Could not record the advance", r.status)
+      }
+      await finish("completed")
+      await markFromChat(db, "PURCHASE_ORDER", Number(po.po_id), userId, `Advance of ${p.amount} recorded from the CEO chat`)
+      return NextResponse.json({ ok: true, message: `Advance of ${Number(p.amount).toLocaleString("en-US", { minimumFractionDigits: 2 })} recorded on ${po.po_number}` })
     }
 
     return refuse("Unknown card")
