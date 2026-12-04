@@ -434,40 +434,47 @@ async function findQuotations(db: Db, args: any) {
 // ---------------------------------------------------------------- proposals (nothing is written here)
 
 // ---- Round B: money (owner, 2026-12-04) ----------------------------------------------------------------------
-const PAYABLE_SCHEDULE = ["payable", "AP", "ap"]
+// the app's own rule (app/api/payment-schedules/route.ts): payable, or a purchase order's schedule with no sales order
+const isPayableSchedule = (r: any) => r.schedule_type === "payable" || (!!r.po_id && !r.so_id)
 
-/** Installments due (or overdue) from the payment schedules, both ways: what customers should pay us, what we owe. */
+/** Installments due (or overdue) from the payment schedules, both ways: what customers should pay us, what we owe.
+ *  A payment recorded without naming an installment (the chat's own cards) leaves the schedule rows as they were, so
+ *  each invoice's real balance is set against its latest open installments (the oldest count as paid first), and a paid invoice drops out. */
 async function paymentsDue(db: Db, args: any) {
   const to = ISO.test(String(args?.to || "")) ? String(args.to) : addDays(today(), 30)
   const side = args?.side === "receivable" || args?.side === "payable" ? args.side : "both"
   const rows = (await readAll(db, "payment_schedules", "schedule_id, invoice_id, po_id, so_id, installment_number, due_date, amount, paid_amount, status, schedule_type", "schedule_id"))
-    .filter((r: any) => r.status !== "paid" && r.status !== "cancelled" && r.due_date && r.due_date <= to && num(r.amount) - num(r.paid_amount) > 0.009)
-    .map((r: any) => ({ ...r, payable: PAYABLE_SCHEDULE.includes(String(r.schedule_type || "")) }))
+    .filter((r: any) => r.status !== "paid" && r.status !== "cancelled" && r.invoice_id && r.due_date && num(r.amount) - num(r.paid_amount) > 0.009)
+    .map((r: any) => ({ ...r, payable: isPayableSchedule(r) }))
     .filter((r: any) => side === "both" || (side === "payable") === r.payable)
-  const arIds = rows.filter((r: any) => !r.payable && r.invoice_id).map((r: any) => r.invoice_id)
-  const apIds = rows.filter((r: any) => r.payable && r.invoice_id).map((r: any) => r.invoice_id)
-  const ar = await selectInChunks([...new Set(arIds)], (c) => excludeReplaced(db.from("accounts_receivable").select("invoice_id, invoice_number, customer_id, status").in("invoice_id", c)), "customer invoices")
-  const ap = await selectInChunks([...new Set(apIds)], (c) => db.from("accounts_payable").select("invoice_id, invoice_number, supplier_id, status").in("invoice_id", c), "supplier bills")
-  const arById = new Map(ar.filter((i: any) => i.status !== "replaced" && i.status !== "cancelled").map((i: any) => [i.invoice_id, i]))
-  const apById = new Map(ap.map((i: any) => [i.invoice_id, i]))
+  const arIds = rows.filter((r: any) => !r.payable).map((r: any) => r.invoice_id)
+  const apIds = rows.filter((r: any) => r.payable).map((r: any) => r.invoice_id)
+  const ar = await selectInChunks([...new Set(arIds)], (c) => excludeReplaced(db.from("accounts_receivable").select("invoice_id, invoice_number, customer_id, amount, collected_amount, status").in("invoice_id", c)), "customer invoices")
+  const ap = await selectInChunks([...new Set(apIds)], (c) => db.from("accounts_payable").select("invoice_id, invoice_number, supplier_id, amount, paid_amount, status").in("invoice_id", c), "supplier bills")
+  const open = (i: any) => !["paid", "cancelled", "replaced"].includes(String(i.status))
+  const arById = new Map(ar.filter(open).map((i: any) => [i.invoice_id, { ...i, left: money(num(i.amount) - num(i.collected_amount)) }]))
+  const apById = new Map(ap.filter(open).map((i: any) => [i.invoice_id, { ...i, left: money(num(i.amount) - num(i.paid_amount)) }]))
   const customers = await customersById(db, ar.map((i: any) => i.customer_id))
   const suppliers = await suppliersById(db, ap.map((i: any) => i.supplier_id))
-  const out = rows
-    .map((r: any) => {
-      const inv: any = r.payable ? apById.get(r.invoice_id) : arById.get(r.invoice_id)
-      if (r.invoice_id && !inv) return null
-      return {
-        direction: r.payable ? "we pay (supplier)" : "customer pays us",
-        party: inv ? (r.payable ? suppliers.get(Number(inv.supplier_id)) : customers.get(Number(inv.customer_id))) || "" : "",
-        invoice: inv?.invoice_number || null,
-        installment: r.installment_number,
-        due: r.due_date,
-        overdue: r.due_date < today(),
-        still_due: money(num(r.amount) - num(r.paid_amount)),
-      }
+  const out: any[] = []
+  for (const r of [...rows].sort((a: any, b: any) => (a.due_date < b.due_date ? -1 : a.due_date > b.due_date ? 1 : a.schedule_id - b.schedule_id))) {
+    const inv: any = r.payable ? apById.get(r.invoice_id) : arById.get(r.invoice_id)
+    if (!inv) continue
+    const owed = money(num(r.amount) - num(r.paid_amount))
+    // money paid without naming an installment clears the oldest first, so what is still owed sits on the latest ones
+    const laterShare = rows.filter((x: any) => x.payable === r.payable && x.invoice_id === r.invoice_id && (x.due_date > r.due_date || (x.due_date === r.due_date && x.schedule_id > r.schedule_id))).reduce((s: number, x: any) => s + num(x.amount) - num(x.paid_amount), 0)
+    const stillDue = money(Math.min(owed, Math.max(0, inv.left - laterShare)))
+    if (stillDue <= 0.009 || r.due_date > to) continue
+    out.push({
+      direction: r.payable ? "we pay (supplier)" : "customer pays us",
+      party: (r.payable ? suppliers.get(Number(inv.supplier_id)) : customers.get(Number(inv.customer_id))) || "",
+      invoice: inv.invoice_number,
+      installment: r.installment_number,
+      due: r.due_date,
+      overdue: r.due_date < today(),
+      still_due: stillDue,
     })
-    .filter(Boolean)
-    .sort((a: any, b: any) => (a.due < b.due ? -1 : 1))
+  }
   const total = (dir: string) => money(out.filter((x: any) => x.direction === dir).reduce((s: number, x: any) => s + x.still_due, 0))
   return { up_to: to, customers_owe_us: total("customer pays us"), we_owe_suppliers: total("we pay (supplier)"), installments: out.slice(0, 40), more: Math.max(0, out.length - 40) }
 }
@@ -512,7 +519,6 @@ export type Proposal =
       balance: number
       method: string
       reference: string
-      paymentDate: string
       /** made once with the card: a second Confirm of the same card can never record the money twice */
       key: string
     }
@@ -528,7 +534,8 @@ export type Proposal =
       reservedBefore: number
       method: string
       reference: string
-      paymentDate: string
+      /** made once with the card, claimed at Confirm: two taps of Confirm can never pay the advance twice */
+      key: string
     }
 
 async function proposeNote(db: Db, args: any): Promise<Proposal | { error: string }> {
@@ -679,6 +686,17 @@ const amountOf = (v: unknown) => {
   return Number.isFinite(n) && n > 0 ? n : null
 }
 
+/** The one row with this number: an exact match, else the only row whose number ends with it (money cards never guess). */
+function oneByNumber(rows: any[], col: string, number: string): { row: any } | { error: string } {
+  const n = norm(number)
+  const exact = rows.filter((r: any) => norm(r[col]) === n)
+  if (exact.length === 1) return { row: exact[0] }
+  const ends = n ? rows.filter((r: any) => norm(r[col]).endsWith(n)) : []
+  if (exact.length === 0 && ends.length === 1) return { row: ends[0] }
+  if (exact.length + ends.length === 0) return { error: `No document numbered ${number}` }
+  return { error: `More than one document matches ${number} (${[...new Set([...exact, ...ends].map((r: any) => r[col]))].slice(0, 5).join(", ")}). Ask which one, with its full number.` }
+}
+
 /** A customer paid us (side customer) or we paid a supplier (side supplier), against one open invoice. */
 async function proposePayment(db: Db, args: any, side: "customer" | "supplier"): Promise<Proposal | { error: string }> {
   const number = String(args?.invoice_number || "").trim()
@@ -692,10 +710,10 @@ async function proposePayment(db: Db, args: any, side: "customer" | "supplier"):
   const table = side === "customer" ? "accounts_receivable" : "accounts_payable"
   const paidCol = side === "customer" ? "collected_amount" : "paid_amount"
   const partyCol = side === "customer" ? "customer_id" : "supplier_id"
-  const query = db.from(table).select(`invoice_id, invoice_number, ${partyCol}, amount, ${paidCol}, status`)
-  const rows = must(await (side === "customer" ? excludeReplaced(query) : query), "invoices")
-  const inv = rows.find((r: any) => norm(r.invoice_number) === norm(number)) || rows.find((r: any) => norm(r.invoice_number).endsWith(norm(number)))
-  if (!inv) return { error: `No ${side === "customer" ? "customer invoice" : "supplier bill"} ${number}` }
+  const rows = await readAll(db, table, `invoice_id, invoice_number, ${partyCol}, amount, ${paidCol}, status`, "invoice_id", (q) => (side === "customer" ? excludeReplaced(q) : q))
+  const found = oneByNumber(rows, "invoice_number", number)
+  if ("error" in found) return { error: `${found.error} among the ${side === "customer" ? "customer invoices" : "supplier bills"}` }
+  const inv = found.row
   if (["paid", "cancelled", "replaced"].includes(String(inv.status))) return { error: `${inv.invoice_number} is "${inv.status}"; no payment can be recorded on it.` }
   if (side === "supplier" && inv.paid_amount === null) return { error: `${inv.invoice_number} cannot take a payment from the chat; use Accounts Payable.` }
   const paidBefore = money(num(inv[paidCol]))
@@ -715,7 +733,6 @@ async function proposePayment(db: Db, args: any, side: "customer" | "supplier"):
     balance,
     method,
     reference,
-    paymentDate: today(),
     key: cardKey(),
   }
 }
@@ -728,9 +745,10 @@ async function proposePoAdvance(db: Db, args: any): Promise<Proposal | { error: 
   if (amount === null) return { error: "Give the advance amount (above 0)" }
   if (!method) return { error: "Ask how it was paid: cash, cheque or bank_transfer" }
   const reference = String(args?.reference || "").trim().slice(0, 100)
-  const rows = must(await db.from("purchase_orders").select("po_id, po_number, supplier_id, total, status"), "purchase orders")
-  const po = rows.find((r: any) => norm(r.po_number) === norm(number)) || rows.find((r: any) => number && norm(r.po_number).endsWith(norm(number)))
-  if (!po) return { error: `No purchase order ${number}` }
+  if (!number) return { error: "Which purchase order? Give its number." }
+  const found = oneByNumber(await readAll(db, "purchase_orders", "po_id, po_number, supplier_id, total, status", "po_id"), "po_number", number)
+  if ("error" in found) return { error: `${found.error} among the purchase orders` }
+  const po = found.row
   if (["rejected", "draft", "cancelled"].includes(String(po.status))) return { error: `${po.po_number} is "${po.status}"; no advance can be paid on it.` }
   if (await isPoClosed(db, po)) return { error: `${po.po_number} is closed: pay its supplier bill instead (propose_supplier_payment).` }
   const reserved = await reservedCreditTotal(db, Number(po.po_id))
@@ -749,7 +767,7 @@ async function proposePoAdvance(db: Db, args: any): Promise<Proposal | { error: 
     reservedBefore: reserved.total,
     method,
     reference,
-    paymentDate: today(),
+    key: cardKey(),
   }
 }
 

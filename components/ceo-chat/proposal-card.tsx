@@ -2,7 +2,7 @@
 
 // A card for an action the CEO chat proposes (owner request, 2026-11-14). Nothing is saved until Confirm:
 // it posts the card to /api/ai/ceo-chat/confirm, which runs the normal screen route with the person's login.
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Check, Loader2, StickyNote, ShoppingCart, FileText, Mail, X, ThumbsUp, ThumbsDown, Banknote, Paperclip } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Money } from "@/components/erp/money"
@@ -26,6 +26,8 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
   const needsReceipt = proposal.kind === "payment"
   const [receiptFile, setReceiptFile] = useState<File | null>(null)
   const [receiptUrl, setReceiptUrl] = useState<string | null>(null)
+  // a second tap before the first answer comes back does nothing (as the payment screens' in-flight guards)
+  const inFlight = useRef(false)
   const Icon =
     proposal.kind === "payment" || proposal.kind === "po_advance"
       ? Banknote
@@ -42,10 +44,12 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
             : FileText
 
   const confirm = async () => {
+    if (inFlight.current) return
     if (needsReceipt && !receiptFile && !receiptUrl) {
       setState({ kind: "failed", message: t("ceo.card-receipt-needed") })
       return
     }
+    inFlight.current = true
     setState({ kind: "saving" })
     try {
       let url = receiptUrl
@@ -68,6 +72,8 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
       else setState({ kind: "done", message: body.message || t("ceo.card-done") })
     } catch {
       setState({ kind: "failed", message: t("message.error") })
+    } finally {
+      inFlight.current = false
     }
   }
 

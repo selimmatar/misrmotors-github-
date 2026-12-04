@@ -374,6 +374,12 @@ test("C12. money cards: customer / supplier payment with a receipt, a PO advance
   assert.equal(db.tables.customer_payments.length, 1, "the same card confirmed twice records the money once")
   const stale: any = { ...cp, key: "chat-other-card-1" }
   assert.equal((await confirm(stale, receipt)).status, 409, "a card made before another payment is refused")
+  db.tables.idempotency_log.push({ id: 900, operation_type: "payment", idempotency_key: `ar_pay_3_chat-half-saved-1`, entity_type: "accounts_receivable", entity_id: 3, status: "partial_failure" })
+  const half = await confirm({ ...cp, key: "chat-half-saved-1" }, receipt)
+  assert.equal(half.status, 409)
+  assert.match((half.body as any).error, /Part of this was saved/, "a half-saved payment is never shown as done")
+  db.tables.accounts_receivable.push({ invoice_id: 13, invoice_number: "INV-13", customer_id: 5, so_id: 4, amount: 100, collected_amount: 0, months_paid: 0, status: "pending" })
+  assert.match(((await runTool(db as any, "propose_customer_payment", { invoice_number: "3", amount: 10 }, ceo)).result as any).error, /More than one document matches 3/, "an unclear number is asked about, never guessed")
 
   // supplier payment
   const sp: any = (await runTool(db as any, "propose_supplier_payment", { invoice_number: "APINV-8", amount: 1000, method: "cash" }, ceo)).proposal
@@ -392,8 +398,13 @@ test("C12. money cards: customer / supplier payment with a receipt, a PO advance
   const aOk = await confirm(adv)
   assert.equal(aOk.status, 200, JSON.stringify(aOk.body))
   assert.equal(db.tables.supplier_credits.length, 1)
-  assert.equal((await confirm(adv)).status, 409, "a second Confirm of the same advance card is refused")
+  const advAgain = await confirm(adv)
+  assert.match((advAgain.body as any).message, /already recorded/, "a second Confirm of the same advance card saves nothing")
   assert.equal(db.tables.supplier_credits.length, 1)
+  const adv2: any = (await runTool(db as any, "propose_po_advance", { po_number: "PO-2026-801226", amount: 1000, method: "cash" }, ceo)).proposal
+  const both = await Promise.all([confirm(adv2), confirm(adv2)])
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409], JSON.stringify(both.map((r) => r.body)))
+  assert.equal(db.tables.supplier_credits.length, 2, "two taps at the same moment pay the advance once")
   assert.match(((await runTool(db as any, "propose_po_advance", { po_number: "PO-2026-801226", amount: 41000, method: "cash" }, ceo)).result as any).error, /more than its total/)
 
   // payments due
@@ -401,10 +412,16 @@ test("C12. money cards: customer / supplier payment with a receipt, a PO advance
     { schedule_id: 1, invoice_id: 3, installment_number: 1, due_date: "2026-01-05", amount: 500, paid_amount: 0, status: "pending", schedule_type: "AR" },
     { schedule_id: 2, invoice_id: 8, installment_number: 1, due_date: "2026-01-06", amount: 2000, paid_amount: 0, status: "pending", schedule_type: "payable" },
     { schedule_id: 3, invoice_id: 3, installment_number: 2, due_date: "2026-01-07", amount: 500, paid_amount: 500, status: "paid", schedule_type: "AR" },
+    // paid from the chat without naming an installment: INV-3 has 500 left although its open installments say 800
+    { schedule_id: 4, invoice_id: 3, installment_number: 3, due_date: "2026-01-09", amount: 300, paid_amount: 0, status: "pending", schedule_type: "AR" },
+    // an older PO schedule with no type is still ours to pay (the app's own rule)
+    { schedule_id: 5, invoice_id: 8, po_id: 99, so_id: null, installment_number: 2, due_date: "2026-01-08", amount: 500, paid_amount: 0, status: "pending", schedule_type: null },
   )
   const due: any = (await runTool(db as any, "payments_due", {}, ceo)).result
-  assert.equal(due.customers_owe_us, 500)
+  assert.equal(due.customers_owe_us, 500, "never more than the invoice still owes")
   assert.equal(due.we_owe_suppliers, 2000)
+  assert.deepEqual(due.installments.filter((x: any) => x.invoice === "INV-3").map((x: any) => x.still_due), [200, 300], "the oldest installment counts as paid first")
+  assert.deepEqual(due.installments.filter((x: any) => x.invoice === "APINV-8").map((x: any) => x.still_due), [1500, 500])
   assert.equal(due.installments[0].party, "Bostanji ")
   assert.equal(due.installments[0].overdue, true)
 })
