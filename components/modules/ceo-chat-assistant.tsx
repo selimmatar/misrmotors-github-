@@ -25,7 +25,7 @@ import { PageHeader } from "@/components/erp/page-header"
 import { ChatText } from "@/components/ceo-chat/chat-text"
 import { ProposalCard } from "@/components/ceo-chat/proposal-card"
 import { PdfButton } from "@/components/ceo-chat/pdf-button"
-import { withCardNotes, type CardOutcome } from "@/lib/ai/card-notes"
+import { stripCardLines, withCardNotes, type CardOutcome } from "@/lib/ai/card-notes"
 import type { Proposal } from "@/lib/ai/ceo-tools"
 
 interface Message {
@@ -347,8 +347,8 @@ export function CEOChatAssistant() {
                     <>
                       {message.role === "assistant" ? (
                         <>
-                          <ChatText text={message.content} />
-                          {!(isLoading && message.id === messages[messages.length - 1]?.id) && <PdfButton text={message.content} />}
+                          <ChatText text={stripCardLines(message.content)} />
+                          {!(isLoading && message.id === messages[messages.length - 1]?.id) && <PdfButton text={stripCardLines(message.content)} />}
                         </>
                       ) : (
                         <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">{message.content}</p>

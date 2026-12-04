@@ -19,5 +19,8 @@ export function withCardNotes(content: string, proposals: Proposal[] | undefined
           : `the user pressed Confirm but it FAILED: ${o.message}`
     return `[Card: ${p.title} | ${what}]`
   })
-  return [content, ...notes].filter(Boolean).join("\n")
+  return [stripCardLines(content), ...notes].filter(Boolean).join("\n")
 }
+
+/** The model may copy a "[Card: …]" line into its own answer; such lines are never shown or printed. */
+export const stripCardLines = (text: string) => text.replace(/^[ \t]*\[Card:[^\n]*\]?[ \t]*$\n?/gm, "").trimEnd()

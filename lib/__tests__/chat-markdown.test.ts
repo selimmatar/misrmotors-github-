@@ -49,7 +49,7 @@ test("code fences and rules; empty input", () => {
 
 test("the chat screen draws answers with ChatText (no raw HTML) and the prompt asks for Markdown tables", () => {
   const ui = fs.readFileSync(path.join(REPO, "components/modules/ceo-chat-assistant.tsx"), "utf8")
-  assert.ok(ui.includes("<ChatText text={message.content} />"))
+  assert.ok(ui.includes("<ChatText text={stripCardLines(message.content)} />"))
   const view = fs.readFileSync(path.join(REPO, "components/ceo-chat/chat-text.tsx"), "utf8")
   assert.ok(!view.includes("dangerouslySetInnerHTML"))
   const route = fs.readFileSync(path.join(REPO, "app/api/ai/ceo-chat/route.ts"), "utf8")
