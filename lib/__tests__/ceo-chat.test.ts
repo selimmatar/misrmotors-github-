@@ -314,7 +314,7 @@ test("C10. the same offer for the same customer within 24 hours is not made agai
 
 test("C11. the model is told what happened to each card; a chat answer prints to a safe PDF page", async () => {
   const { withCardNotes } = await import("../ai/card-notes")
-  const { reportHtml } = await import("../ai/report-html")
+  const { reportHtml, isReportLike } = await import("../ai/report-html")
   const q: any = { kind: "quotation", title: "Quotation for Bostanji" }
   const e: any = { kind: "email", title: "E-mail QT-1" }
   assert.equal(withCardNotes("hi", undefined, undefined), "hi")
@@ -334,6 +334,10 @@ test("C11. the model is told what happened to each card; a chat answer prints to
   assert.match(html, /&lt;script&gt;/)
   assert.match(html, /dir="ltr"/)
   assert.match(reportHtml("مبيعات نوفمبر", "x"), /dir="rtl"/)
+  assert.equal(isReportLike("Yes. QT-2026-137615 now shows the status **Rejected**."), false, "a short reply gets no Download PDF")
+  assert.equal(isReportLike("| Customer | Total |\n|---|---:|\n| A | 1 |"), true)
+  assert.equal(isReportLike("### Sales\nAll good."), true)
+  assert.equal(isReportLike("x".repeat(700)), true)
   assert.match(reportHtml("Sales by customer: بستانجي and SN Automotive", "x"), /dir="ltr"/, "an English report with an Arabic name stays left-to-right")
 
   const res = await call((await import("../../app/api/ai/ceo-chat/pdf/route")).POST, "POST", { text: "" })

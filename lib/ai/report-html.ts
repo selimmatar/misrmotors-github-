@@ -9,6 +9,13 @@ function parts(p: Inline[]): string {
   return p.map((x) => (x.t === "bold" ? `<b>${esc(x.v)}</b>` : x.t === "italic" ? `<i>${esc(x.v)}</i>` : x.t === "code" ? `<code>${esc(x.v)}</code>` : esc(x.v))).join("")
 }
 
+/** Download PDF is offered only under answers that read like a report: a table, a heading, or a long answer.
+ *  A short reply ("Yes, it is rejected") gets no button (owner, 2026-12-04). */
+export function isReportLike(text: string): boolean {
+  if (text.trim().length >= 700) return true
+  return parseMarkdown(text).some((b) => b.k === "table" || b.k === "heading")
+}
+
 /** `text` is the answer (Markdown); `printedOn` is shown under the title. */
 export function reportHtml(text: string, printedOn: string): string {
   // right-to-left only when the answer is mostly Arabic (an English report may still hold Arabic names)
