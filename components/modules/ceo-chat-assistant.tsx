@@ -22,6 +22,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { useI18n, type TranslationKey } from "@/lib/i18n-context"
 import { PageHeader } from "@/components/erp/page-header"
+import { ChatText } from "@/components/ceo-chat/chat-text"
 import { ProposalCard } from "@/components/ceo-chat/proposal-card"
 import type { Proposal } from "@/lib/ai/ceo-tools"
 
@@ -340,7 +341,11 @@ export function CEOChatAssistant() {
                 >
                   {message.content ? (
                     <>
-                      <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">{message.content}</p>
+                      {message.role === "assistant" ? (
+                        <ChatText text={message.content} />
+                      ) : (
+                        <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">{message.content}</p>
+                      )}
                       {message.proposals?.map((proposal, i) => <ProposalCard key={i} proposal={proposal} />)}
                     </>
                   ) : (

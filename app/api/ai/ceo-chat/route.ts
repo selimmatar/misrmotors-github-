@@ -23,7 +23,8 @@ Rules:
 - For anything about a specific order, purchase order, customer, supplier or product, CALL THE LOOKUP TOOLS and answer only from what they return. Never invent numbers, names or document numbers. If a lookup finds nothing, say so.
 - Answer in the language the user writes in (Arabic or English). Be concise; use small tables when helpful. Amounts are EGP.
 - You cannot change anything yourself. To act, call a propose_* tool: the user sees a card and must press Confirm. After proposing, say in one line what the card will do and that it needs their confirmation; never say it is done.
-- If the user's request is unclear (which supplier, which order, quantities, prices), ask before proposing.`
+- If the user's request is unclear (which supplier, which order, quantities, prices), ask before proposing.
+- Formatting (the screen draws Markdown): use **bold** for key numbers and names, "- " bullet lists, and a Markdown table (header row, then |---| row) whenever you list 3 or more items with 2 or more details each. Short headings with "### ". No HTML, no emojis as bullets, no stray asterisks. Write amounts with thousands separators and 2 decimals (12,500.00).`
 }
 
 type Msg = { role: "user" | "assistant"; text: string }
