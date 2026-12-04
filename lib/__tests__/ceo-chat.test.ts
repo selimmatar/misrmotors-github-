@@ -179,7 +179,7 @@ test("C6. sales_history: last price to a customer, who supplied it and its PO; n
   const r2: any = (await runTool(db as any, "sales_history", { product: "drill", customer: "bostanji" }, ceo)).result
   assert.equal(r2.found, 2)
   const [last, older] = r2.newest_first
-  assert.deepEqual([last.so_number, last.selling_price_per_unit, last.quantity, last.supplier, last.po_number, last.our_cost_per_unit], ["SO-2026-100002", 1650, 3, "AMA", "PO-2026-900001", 1150])
+  assert.deepEqual([last.so_number, last.selling_price_per_unit, last.quantity, last.supplier, last.po_number, last.our_cost_per_unit], ["SO-2026-100002", 1650, 3, "AMA", "PO-2026-900001", 1100])
   assert.deepEqual([older.so_number, older.selling_price_per_unit, older.supplier], ["SO-2026-100001", 1400, "from our stock"])
   const all: any = (await runTool(db as any, "sales_history", { product: "drill" }, { seesProfit: false })).result
   assert.equal(all.found, 3)
@@ -232,4 +232,70 @@ test("C7. a new offer at the last price with its supplier, e-mailed after Confir
   } finally {
     for (const k of Object.keys(docEmailDefaults)) delete (docEmailDefaults as any)[k]
   }
+})
+
+test("C8. reports: a period against the one before it (same length); by customer / item / month; profit only for CEO/admin", async () => {
+  const db = historySeed()
+  db.tables.sales_orders.forEach((o: any) => (o.total = o.total ?? 0))
+  Object.assign(db.tables.sales_orders.find((o: any) => o.so_id === 6)!, { total: 4950 })
+  Object.assign(db.tables.sales_orders.find((o: any) => o.so_id === 5)!, { total: 2800 })
+  db.tables.sales_orders.push({ so_id: 9, so_number: "SO-X", customer_id: 5, order_date: "2026-09-20", status: "rejected", total: 99999 })
+  // September 2026 against August 2026 (both 30/31-day windows of the same length)
+  const sep: any = (await runTool(db as any, "sales_report", { from: "2026-09-01", to: "2026-09-30", group_by: "customer" }, ceo)).result
+  assert.equal(sep.previous_period, "2026-08-02 to 2026-08-31")
+  assert.deepEqual([sep.orders, sep.total_sales, sep.total_sales_previous_period, sep.change], [1, 4950, 0, "new"])
+  assert.deepEqual(sep.rows, [{ customer: "Bostanji ", sales_before_discount_and_vat: 4950, orders: 1, our_cost: 3300, gross_profit: 1650 }])
+  const items: any = (await runTool(db as any, "sales_report", { from: "2026-06-01", to: "2026-09-30", group_by: "item" }, { seesProfit: false })).result
+  assert.deepEqual(items.rows.map((r: any) => [r.item, r.quantity, r.sales_before_discount_and_vat]), [["Drill 20V special", 3, 4950], ["Drill 20V", 2, 2800]])
+  assert.ok(!("gross_profit" in items.rows[0]) && !("our_cost" in items.rows[0]))
+  assert.equal(items.total_sales, 7750, "the rejected order is left out")
+  const months: any = (await runTool(db as any, "sales_report", { from: "2026-06-01", to: "2026-09-30", group_by: "month" }, ceo)).result
+  assert.deepEqual(months.rows.map((r: any) => r.month), ["2026-06", "2026-09"])
+  assert.match(((await runTool(db as any, "sales_report", { from: "2026-09-30", to: "2026-09-01" }, ceo)).result as any).error, /after/)
+
+  Object.assign(db.tables.purchase_orders.find((o: any) => o.po_id === 8)!, { order_date: "2026-09-16", total: 3300 })
+  const buy: any = (await runTool(db as any, "purchases_report", { from: "2026-09-01", to: "2026-09-30", group_by: "item" }, ceo)).result
+  assert.deepEqual([buy.purchase_orders, buy.total_purchases], [1, 3300])
+  assert.deepEqual(buy.rows[0].average_unit_price, 1100)
+})
+
+test("C9. approve / reject a quotation or a pending PO from a card; the card is re-checked against the document", async () => {
+  const db = seed()
+  Object.assign(db.tables, {
+    sales_quotations: [{ id: 3, quotation_number: "QT-1", customer_name: "افاتار", status: "sent", customer_id: 6, subtotal: 3000, total: 3420, net_total: 3420, payment_type: "cash", payment_details: {}, order_date: "2026-12-01", validity_days: 30 }],
+    sales_quotation_items: [{ id: 1, quotation_id: 3, line_no: 1, product_id: 7, product_name: "Drill 20V", quantity: 2, unit_price: 1500, item_type: "inventory" }],
+    po_requests: [],
+    po_request_items: [],
+    job_orders: [],
+  })
+  db.tables.sales_quotations[0].items = db.tables.sales_quotation_items
+  db.tables.purchase_orders.push({ po_id: 11, po_number: "PO-2026-000011", supplier_id: 10, status: "pending", total: 500 })
+  db.rpcHandlers.generate_so_number = () => "SO-AI-1"
+  const confirm = (proposal: any) => call(confirmRoute.POST as any, "POST", { proposal })
+
+  assert.match(((await runTool(db as any, "propose_quotation_decision", { number: "QT-1", decision: "reject" }, ceo)).result as any).error, /reason/)
+  const approve: any = (await runTool(db as any, "propose_quotation_decision", { number: "QT-1", decision: "approve", customer_po: "4500" }, ceo)).proposal
+  assert.deepEqual([approve.kind, approve.id, approve.decision, approve.customerPo], ["quotation_decision", 3, "approve", "4500"])
+  assert.equal((await confirm({ ...approve, number: "QT-OTHER" })).status, 409, "a changed card is refused")
+  const done = await confirm(approve)
+  assert.equal(done.status, 200, JSON.stringify(done.body))
+  const so = db.tables.sales_orders.at(-1)!
+  assert.equal(so.so_number, "SO-AI-1")
+  assert.match(done.body.message, /SO-AI-1/)
+  // converted: it cannot be decided again
+  assert.ok(((await runTool(db as any, "propose_quotation_decision", { number: "QT-1", decision: "approve" }, ceo)).result as any).error)
+
+  assert.match(((await runTool(db as any, "propose_po_decision", { number: "PO-2026-801226", decision: "approve" }, ceo)).result as any).error, /only a pending/)
+  const reject: any = (await runTool(db as any, "propose_po_decision", { number: "000011", decision: "reject", reason: "Too expensive" }, ceo)).proposal
+  assert.deepEqual([reject.kind, reject.number, reject.supplier], ["po_decision", "PO-2026-000011", "AMA"])
+  const r = await confirm(reject)
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  const po = db.tables.purchase_orders.find((o: any) => o.po_id === 11)!
+  assert.deepEqual([po.status, po.rejection_reason], ["rejected", "Too expensive"])
+  assert.ok(db.tables.workflow_events.some((e: any) => e.entity_id === 11 && e.notes === "Rejected from the CEO chat"))
+  assert.equal((await confirm(reject)).status, 409, "already decided")
+
+  // an e-mail card whose number no longer matches its document is refused before anything is sent
+  db.tables.document_email_log = []
+  assert.equal((await confirm({ kind: "email", docKind: "quotation", id: 3, number: "QT-9", customer: "", to: ["a@b.com"] })).status, 409)
 })

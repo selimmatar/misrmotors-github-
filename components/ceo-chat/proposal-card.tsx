@@ -3,7 +3,7 @@
 // A card for an action the CEO chat proposes (owner request, 2026-11-14). Nothing is saved until Confirm:
 // it posts the card to /api/ai/ceo-chat/confirm, which runs the normal screen route with the person's login.
 import { useState } from "react"
-import { Check, Loader2, StickyNote, ShoppingCart, FileText, Mail, X } from "lucide-react"
+import { Check, Loader2, StickyNote, ShoppingCart, FileText, Mail, X, ThumbsUp, ThumbsDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Money } from "@/components/erp/money"
 import { useI18n } from "@/lib/i18n-context"
@@ -14,7 +14,18 @@ type State = { kind: "open" } | { kind: "saving" } | { kind: "done"; message: st
 export function ProposalCard({ proposal }: { proposal: Proposal }) {
   const { t } = useI18n()
   const [state, setState] = useState<State>({ kind: "open" })
-  const Icon = proposal.kind === "note" ? StickyNote : proposal.kind === "purchase_order" ? ShoppingCart : proposal.kind === "email" ? Mail : FileText
+  const Icon =
+    proposal.kind === "note"
+      ? StickyNote
+      : proposal.kind === "purchase_order"
+        ? ShoppingCart
+        : proposal.kind === "email"
+          ? Mail
+          : proposal.kind === "quotation_decision" || proposal.kind === "po_decision"
+            ? proposal.decision === "approve"
+              ? ThumbsUp
+              : ThumbsDown
+            : FileText
 
   const confirm = async () => {
     setState({ kind: "saving" })
@@ -102,6 +113,25 @@ export function ProposalCard({ proposal }: { proposal: Proposal }) {
             </p>
           )}
         </>
+      )}
+
+      {(proposal.kind === "quotation_decision" || proposal.kind === "po_decision") && (
+        <div className="space-y-1 text-xs">
+          <p>
+            {proposal.kind === "quotation_decision" ? proposal.customer : proposal.supplier} · <Money value={proposal.total} />
+          </p>
+          {proposal.decision === "approve" && proposal.kind === "quotation_decision" && <p>{t("ceo.card-becomes-so")}</p>}
+          {proposal.kind === "quotation_decision" && proposal.customerPo && (
+            <p>
+              {t("ceo.card-customer-po")} <span dir="ltr">{proposal.customerPo}</span>
+            </p>
+          )}
+          {proposal.decision === "reject" && (
+            <p className="rounded-md bg-destructive/10 px-2 py-1 whitespace-pre-wrap">
+              {t("ceo.card-reason")} {proposal.reason}
+            </p>
+          )}
+        </div>
       )}
 
       {proposal.kind === "email" && (

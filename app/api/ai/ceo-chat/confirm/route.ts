@@ -11,6 +11,9 @@ import * as notesRoute from "@/app/api/notes/route"
 import * as purchaseOrdersRoute from "@/app/api/purchase-orders/route"
 import * as quotationsRoute from "@/app/api/sales-quotations/route"
 import * as documentEmailRoute from "@/app/api/document-email/route"
+import * as quotationApproveRoute from "@/app/api/sales-quotations/approve/route"
+import * as quotationRejectRoute from "@/app/api/sales-quotations/reject/route"
+import { docFacts } from "@/lib/email/document-email"
 import { emailList, MAX_RECIPIENTS } from "@/lib/eta/invoice-email"
 
 export const dynamic = "force-dynamic"
@@ -19,6 +22,18 @@ const refuse = (error: string, status = 400) => NextResponse.json({ ok: false, e
 const pos = (v: unknown) => Number.isInteger(Number(v)) && Number(v) > 0
 const amount = (v: unknown) => Number.isFinite(Number(v)) && Number(v) >= 0
 const text = (v: unknown, max: number) => typeof v === "string" && v.trim().length > 0 && v.length <= max
+
+function sameUserPut(request: Request, path: string, body: unknown): Request {
+  const r = sameUser(request, path, body)
+  return new Request(r.url, { method: "PUT", headers: r.headers, body: JSON.stringify(body) })
+}
+/** The card's document, reloaded by id: it must still carry the number the person saw on the card. */
+async function sameDoc(db: any, table: string, idCol: string, numberCol: string, id: unknown, number: unknown) {
+  if (!pos(id) || typeof number !== "string") return null
+  const { data, error } = await db.from(table).select("*").eq(idCol, Number(id)).maybeSingle()
+  if (error || !data || String(data[numberCol]) !== number) return null
+  return data
+}
 
 /** The same request the screen would send, with the person's login (cookie and identity headers) passed on. */
 function sameUser(request: Request, path: string, body: unknown): Request {
@@ -40,10 +55,10 @@ function recipients(v: unknown): string[] | null {
 async function sendEmail(request: Request, kind: "quotation" | "sales-order", id: number, to: string[]) {
   return answer(await documentEmailRoute.POST(sameUser(request, "/api/document-email", { kind, id, to: to.join(", ") }) as any))
 }
-async function markFromChat(db: any, entity: string, id: number, userId: number | null) {
+async function markFromChat(db: any, entity: string, id: number, userId: number | null, note = "Created from the CEO chat") {
   const { error } = await db
     .from("workflow_events")
-    .insert({ entity_type: entity, entity_id: id, event_type: "NOTE", notes: "Created from the CEO chat", performed_by: userId, metadata: { source: "ceo-chat" } })
+    .insert({ entity_type: entity, entity_id: id, event_type: "NOTE", notes: note, performed_by: userId, metadata: { source: "ceo-chat" } })
   if (error) console.error("CEO chat confirm: could not add the note", error)
 }
 
@@ -141,9 +156,47 @@ export async function POST(request: Request) {
       if (!["quotation", "sales-order"].includes(p.docKind) || !pos(p.id)) return refuse("This e-mail card is not valid")
       const to = recipients(p.to)
       if (!to) return refuse("The e-mail addresses on this card are not valid")
+      const facts = await docFacts(db, p.docKind, Number(p.id))
+      if (!facts || facts.number !== p.number) return refuse("This document has changed or is gone. Ask the chat again.", 409)
       const e = await sendEmail(request, p.docKind, Number(p.id), to)
       if (!e.ok || e.body?.status !== "sent") return refuse(e.body?.error || `Not sent (${e.body?.status || "error"})`, e.status >= 400 ? e.status : 502)
-      return NextResponse.json({ ok: true, message: `${p.number || ""} e-mailed to ${to.join(", ")}`.trim() })
+      return NextResponse.json({ ok: true, message: `${facts.number} e-mailed to ${to.join(", ")}` })
+    }
+
+    if (p.kind === "quotation_decision") {
+      if (!["approve", "reject"].includes(p.decision)) return refuse("This card is not valid")
+      const q = await sameDoc(db, "sales_quotations", "id", "quotation_number", p.id, p.number)
+      if (!q) return refuse("This quotation has changed or is gone. Ask the chat again.", 409)
+      if (p.decision === "reject") {
+        if (!text(p.reason, 1000)) return refuse("A rejection needs a reason")
+        const r = await answer(await quotationRejectRoute.POST(sameUser(request, "/api/sales-quotations/reject", { quotation_id: q.id, rejection_reason: p.reason.trim() }) as any))
+        if (!r.ok) return refuse(r.body?.error || "Could not reject the quotation", r.status)
+        await markFromChat(db, "SALES_QUOTATION", Number(q.id), userId, "Rejected from the CEO chat")
+        return NextResponse.json({ ok: true, message: `Quotation ${q.quotation_number} rejected` })
+      }
+      const body: any = { quotation_id: q.id }
+      if (typeof p.customerPo === "string" && p.customerPo.trim()) body.customerPo = p.customerPo.trim().slice(0, 100)
+      const r = await answer(await quotationApproveRoute.POST(sameUser(request, "/api/sales-quotations/approve", body) as any))
+      if (!r.ok) return refuse(r.body?.error || "Could not approve the quotation", r.status)
+      const so = r.body?.salesOrder || r.body?.sales_order || r.body?.order || r.body
+      const soId = Number(so?.so_id ?? so?.id)
+      if (pos(soId)) await markFromChat(db, "SALES_ORDER", soId, userId, "Created from the CEO chat (quotation approved)")
+      return NextResponse.json({ ok: true, message: `Quotation ${q.quotation_number} approved: sales order ${so?.so_number || so?.soNumber || ""} created`.trim() })
+    }
+
+    if (p.kind === "po_decision") {
+      if (!["approve", "reject"].includes(p.decision)) return refuse("This card is not valid")
+      const po = await sameDoc(db, "purchase_orders", "po_id", "po_number", p.id, p.number)
+      if (!po) return refuse("This purchase order has changed or is gone. Ask the chat again.", 409)
+      if (po.status !== "pending") return refuse(`${po.po_number} is already "${po.status}"`, 409)
+      if (p.decision === "reject" && !text(p.reason, 1000)) return refuse("A rejection needs a reason")
+      // the same request as the screen's Approve / Reject buttons (lib/app-context.tsx updatePurchaseOrder)
+      const body: any = { id: String(po.po_id), status: p.decision === "approve" ? "approved" : "rejected" }
+      if (p.decision === "reject") body.rejectionReason = p.reason.trim()
+      const r = await answer(await purchaseOrdersRoute.PUT(sameUserPut(request, "/api/purchase-orders", body)))
+      if (!r.ok) return refuse(r.body?.error || "Could not update the purchase order", r.status)
+      await markFromChat(db, "PURCHASE_ORDER", Number(po.po_id), userId, p.decision === "approve" ? "Approved from the CEO chat" : "Rejected from the CEO chat")
+      return NextResponse.json({ ok: true, message: `Purchase order ${po.po_number} ${p.decision === "approve" ? "approved" : "rejected"}` })
     }
 
     return refuse("Unknown card")

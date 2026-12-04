@@ -10,7 +10,12 @@ import { excludeReplaced } from "../ar-live"
 import { loadSalesOrdersNeedingPo } from "../notifications/waiting"
 import { loadDismissed } from "../notifications/dismissed"
 import { emailList, MAX_RECIPIENTS } from "../eta/invoice-email"
+import { readAll } from "../reports/views"
+import { selectInChunks } from "../stock-hold"
+import { loadOutsourcedLineCosts } from "../outsourced-pending"
 import { docEmailView, type DocKind } from "../email/document-email"
+import { getQuotationLockReason } from "../sales-quotations/converted"
+import { isJobQuotation } from "../job-orders/quote-actions"
 
 type Db = any
 const must = (result: any, what: string): any => {
@@ -33,7 +38,8 @@ export const matches = (text: unknown, query: unknown) => {
   const words = norm(query).split(" ").filter(Boolean)
   return words.length > 0 && words.every((w) => t.includes(w))
 }
-const today = () => new Date().toISOString().slice(0, 10)
+/** today in Cairo (the business day), YYYY-MM-DD */
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" })
 
 // ---------------------------------------------------------------- summary
 const OPEN_SO = ["pending", "pending_accountant", "pending_ceo", "accountant_approved", "approved", "ready_for_delivery", "shipped"]
@@ -224,56 +230,202 @@ async function ordersNeedingPo(db: Db) {
 /** Every time we SOLD an item (sales order lines, newest first): to whom, how many, at what price, and who supplied it
  *  (the purchase order linked to that line, else the supplier written on the line). Our cost only for CEO / admin.
  *  Owner, 2026-12-04: "how much did we sell product X last time to customer Y, and who was the supplier". */
+/** sales orders that never became a sale */
+const NOT_SOLD = ["rejected", "cancelled"]
+
 async function salesHistory(db: Db, args: any, ctx: ToolContext) {
   const q = String(args?.product || "").trim()
   const who = String(args?.customer || "").trim()
   if (!q) return { error: "Say which product or item" }
-  const products = must(await db.from("products").select("product_id, product_name, sku"), "products")
-  const productName = new Map<number, string>(products.map((p: any) => [Number(p.product_id), p.product_name]))
+  const products = await readAll(db, "products", "product_id, product_name, sku, last_landed_cost", "product_id")
+  const productOf = new Map<number, any>(products.map((p: any) => [Number(p.product_id), p]))
   const productIds = new Set(products.filter((p: any) => matches(`${p.product_name} ${p.sku || ""}`, q)).map((p: any) => Number(p.product_id)))
-  const items = must(
-    await db.from("sales_order_items").select("so_item_id, so_id, product_id, quantity, unit_price, outsourced_name, outsourced_description, supplier_id, cost_estimate"),
-    "sales order lines",
+  const items = (
+    await readAll(db, "sales_order_items", "so_item_id, so_id, product_id, quantity, unit_price, outsourced_name, outsourced_description, supplier_id", "so_item_id")
   ).filter((i: any) => (i.product_id ? productIds.has(Number(i.product_id)) : matches(`${i.outsourced_name || ""} ${i.outsourced_description || ""}`, q)))
   if (!items.length) return { found: 0, note: `Nothing sold matching "${q}". Try another spelling, or find_products.` }
-  const orders = must(
-    await db.from("sales_orders").select("so_id, so_number, customer_id, order_date, created_at, status, fulfillment_status").in("so_id", [...new Set(items.map((i: any) => i.so_id))]),
-    "sales orders",
-  )
-  const orderOf = new Map<number, any>(orders.map((o: any) => [Number(o.so_id), o]))
+  const orders = await selectInChunks([...new Set(items.map((i: any) => i.so_id))], (c) => db.from("sales_orders").select("so_id, so_number, customer_id, order_date, created_at, status, fulfillment_status").in("so_id", c), "sales orders")
+  const orderOf = new Map<number, any>(orders.filter((o: any) => !NOT_SOLD.includes(String(o.status))).map((o: any) => [Number(o.so_id), o]))
   const customers = await customersById(db, orders.map((o: any) => o.customer_id))
-  const poLines = must(
-    await db.from("purchase_order_items").select("po_id, source_so_item_id, unit_price, landed_cost, item_landed_cost").in("source_so_item_id", items.map((i: any) => i.so_item_id)),
-    "purchase order lines",
-  )
-  const pos = poLines.length ? must(await db.from("purchase_orders").select("po_id, po_number, supplier_id, status").in("po_id", [...new Set(poLines.map((l: any) => l.po_id))]), "purchase orders") : []
-  const poOf = new Map<number, any>(pos.map((p: any) => [Number(p.po_id), p]))
-  const suppliers = await suppliersById(db, [...pos.map((p: any) => p.supplier_id), ...items.map((i: any) => i.supplier_id)])
+  // supplier and our cost of an outsourced line: the same source as the Sold tab (lib/outsourced-pending.ts)
+  const costs = items.some((i: any) => !i.product_id) ? await loadOutsourcedLineCosts(db) : []
+  const costOf = new Map<number, any>(costs.filter((c) => c.soItemId).map((c) => [Number(c.soItemId), c]))
+  const poLines = await selectInChunks(items.map((i: any) => i.so_item_id), (c) => db.from("purchase_order_items").select("po_id, source_so_item_id").in("source_so_item_id", c), "purchase order lines")
+  const pos = poLines.length ? await selectInChunks([...new Set(poLines.map((l: any) => l.po_id))], (c) => db.from("purchase_orders").select("po_id, po_number, status").in("po_id", c), "purchase orders") : []
+  const poOf = new Map<number, any>(pos.filter((p: any) => !["rejected", "cancelled"].includes(p.status)).map((p: any) => [Number(p.po_id), p]))
+  const suppliers = await suppliersById(db, items.map((i: any) => i.supplier_id))
   const rows = items
+    .filter((i: any) => orderOf.has(Number(i.so_id)))
     .map((i: any) => {
-      const o = orderOf.get(Number(i.so_id)) || {}
-      const customer = customers.get(Number(o.customer_id)) || ""
-      const line = poLines.find((l: any) => Number(l.source_so_item_id) === Number(i.so_item_id) && !["rejected", "cancelled"].includes(poOf.get(Number(l.po_id))?.status))
-      const po = line ? poOf.get(Number(line.po_id)) : null
-      const cost = line ? num(line.item_landed_cost) || num(line.landed_cost) || num(line.unit_price) : num(i.cost_estimate)
+      const o = orderOf.get(Number(i.so_id))
+      const product = i.product_id ? productOf.get(Number(i.product_id)) : null
+      const c = costOf.get(Number(i.so_item_id))
+      const po = poLines.map((l: any) => Number(l.source_so_item_id) === Number(i.so_item_id) && poOf.get(Number(l.po_id))).find(Boolean)
+      const supplier = c?.supplierName || suppliers.get(Number(i.supplier_id)) || (product ? "from our stock" : "unknown")
+      const cost = product ? num(product.last_landed_cost) : c?.unitCost ?? null
       return {
         date: String(o.order_date || o.created_at || "").slice(0, 10),
         so_number: o.so_number || "",
-        customer,
-        item: i.product_id ? productName.get(Number(i.product_id)) || "" : i.outsourced_name || "",
+        customer: customers.get(Number(o.customer_id)) || "",
+        item: product ? product.product_name : i.outsourced_name || "",
         quantity: num(i.quantity),
         selling_price_per_unit: money(num(i.unit_price)),
-        supplier: (po && suppliers.get(Number(po.supplier_id))) || suppliers.get(Number(i.supplier_id)) || (i.product_id ? "from our stock" : "unknown"),
+        supplier,
         po_number: po?.po_number || null,
         order_status: o.status || "",
         delivery: o.fulfillment_status || "",
-        ...(ctx.seesProfit ? { our_cost_per_unit: cost ? money(cost) : null, cost_from: line ? "purchase order" : cost ? "estimate on the order" : null } : {}),
+        ...(ctx.seesProfit ? { our_cost_per_unit: cost ? money(cost) : null } : {}),
       }
     })
     .filter((r: any) => !who || matches(r.customer, who))
-    .sort((a: any, b: any) => b.date.localeCompare(a.date))
-  if (!rows.length) return { found: 0, note: `"${q}" was sold, but not to a customer matching "${who}".` }
+    .sort((a: any, b: any) => b.date.localeCompare(a.date) || b.so_number.localeCompare(a.so_number))
+  if (!rows.length) return { found: 0, note: who ? `"${q}" was sold, but not to a customer matching "${who}".` : `Nothing sold matching "${q}".` }
   return { found: rows.length, newest_first: rows.slice(0, 15) }
+}
+
+// ---------------------------------------------------------------- reports (owner, 2026-12-04: "give me reports")
+const ISO = /^\d{4}-\d{2}-\d{2}$/
+const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10)
+/** The period asked for (default: this month so far) and the period of the same length just before it. */
+function periods(args: any) {
+  const t = today()
+  const from = ISO.test(String(args?.from || "")) ? String(args.from) : `${t.slice(0, 8)}01`
+  const to = ISO.test(String(args?.to || "")) ? String(args.to) : t
+  if (from > to) return { error: "from is after to" as const }
+  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1
+  return { from, to, prevFrom: addDays(from, -days), prevTo: addDays(from, -1), days }
+}
+const inPeriod = (d: string, from: string, to: string) => !!d && d >= from && d <= to
+const change = (now: number, before: number) => (before > 0 ? `${Math.round(((now - before) / before) * 1000) / 10}%` : now > 0 ? "new" : "0%")
+
+/** Sales in a period (sales orders by order date, rejected / cancelled left out), grouped by customer, item or month,
+ *  with the previous period of the same length to compare. Our cost and gross profit only for CEO / admin. */
+async function salesReport(db: Db, args: any, ctx: ToolContext) {
+  const p = periods(args)
+  if ("error" in p) return p
+  const by = ["customer", "item", "month"].includes(args?.group_by) ? args.group_by : "customer"
+  const orders = (await readAll(db, "sales_orders", "so_id, so_number, customer_id, order_date, created_at, status, total, subtotal, discount_amount", "so_id"))
+    .filter((o: any) => !NOT_SOLD.includes(String(o.status)))
+    .map((o: any) => ({ ...o, day: String(o.order_date || o.created_at || "").slice(0, 10) }))
+  const now = orders.filter((o: any) => inPeriod(o.day, p.from, p.to))
+  const before = orders.filter((o: any) => inPeriod(o.day, p.prevFrom, p.prevTo))
+  const total = (list: any[]) => money(list.reduce((s, o) => s + num(o.total), 0))
+  const customers = await customersById(db, now.map((o: any) => o.customer_id))
+  const groups = new Map<string, { sales: number; orders: Set<string>; quantity: number; cost: number; costKnown: boolean }>()
+  const add = (key: string, so: string, amount: number, quantity: number, cost: number | null) => {
+    const g = groups.get(key) || { sales: 0, orders: new Set<string>(), quantity: 0, cost: 0, costKnown: true }
+    g.sales += amount
+    g.orders.add(so)
+    g.quantity += quantity
+    if (cost == null) g.costKnown = false
+    else g.cost += cost
+    groups.set(key, g)
+  }
+  const ids = new Set(now.map((o: any) => Number(o.so_id)))
+  const lines = ids.size ? (await readAll(db, "sales_order_items", "so_item_id, so_id, product_id, quantity, unit_price, total, outsourced_name", "so_item_id")).filter((l: any) => ids.has(Number(l.so_id))) : []
+  const products = lines.some((l: any) => l.product_id) ? await readAll(db, "products", "product_id, product_name, last_landed_cost", "product_id") : []
+  const productOf = new Map<number, any>(products.map((x: any) => [Number(x.product_id), x]))
+  const costs = ctx.seesProfit && lines.some((l: any) => !l.product_id) ? await loadOutsourcedLineCosts(db) : []
+  const costOf = new Map<number, number | null>(costs.filter((c) => c.soItemId).map((c) => [Number(c.soItemId), c.unitCost]))
+  const orderOf = new Map<number, any>(now.map((o: any) => [Number(o.so_id), o]))
+  for (const l of lines) {
+    const o = orderOf.get(Number(l.so_id))
+    const product = l.product_id ? productOf.get(Number(l.product_id)) : null
+    const qty = num(l.quantity)
+    const amount = num(l.total) || qty * num(l.unit_price)
+    const unitCost = product ? num(product.last_landed_cost) || null : costOf.get(Number(l.so_item_id)) ?? null
+    const key = by === "customer" ? customers.get(Number(o.customer_id)) || "?" : by === "month" ? o.day.slice(0, 7) : product?.product_name || l.outsourced_name || "?"
+    add(key, o.so_number, amount, qty, unitCost == null ? null : unitCost * qty)
+  }
+  const rows = [...groups.entries()]
+    .map(([name, g]) => ({
+      [by]: name,
+      sales_before_discount_and_vat: money(g.sales),
+      orders: g.orders.size,
+      ...(by === "item" ? { quantity: g.quantity } : {}),
+      ...(ctx.seesProfit ? { our_cost: g.costKnown ? money(g.cost) : null, gross_profit: g.costKnown ? money(g.sales - g.cost) : null } : {}),
+    }))
+    .sort((a: any, b: any) => (by === "month" ? String(a.month).localeCompare(String(b.month)) : b.sales_before_discount_and_vat - a.sales_before_discount_and_vat))
+  return {
+    period: `${p.from} to ${p.to}`,
+    previous_period: `${p.prevFrom} to ${p.prevTo}`,
+    orders: now.length,
+    orders_previous_period: before.length,
+    total_sales: total(now),
+    total_sales_previous_period: total(before),
+    change: change(total(now), total(before)),
+    note: "Totals are the sales orders' totals (after discount, with VAT where charged). Group rows are line amounts before discount and VAT. Rejected and cancelled orders are left out." + (ctx.seesProfit ? " Cost: the purchase order of each outsourced line (null = no PO yet), the landed cost for stock items." : ""),
+    rows: rows.slice(0, 30),
+    more_rows: Math.max(0, rows.length - 30),
+  }
+}
+
+/** Purchases in a period (purchase orders by order date, rejected / cancelled left out), by supplier, item or month,
+ *  with the previous period of the same length. */
+async function purchasesReport(db: Db, args: any) {
+  const p = periods(args)
+  if ("error" in p) return p
+  const by = ["supplier", "item", "month"].includes(args?.group_by) ? args.group_by : "supplier"
+  const orders = (await readAll(db, "purchase_orders", "po_id, po_number, supplier_id, order_date, created_at, status, total", "po_id"))
+    .filter((o: any) => !["rejected", "cancelled", "draft"].includes(String(o.status)))
+    .map((o: any) => ({ ...o, day: String(o.order_date || o.created_at || "").slice(0, 10) }))
+  const now = orders.filter((o: any) => inPeriod(o.day, p.from, p.to))
+  const before = orders.filter((o: any) => inPeriod(o.day, p.prevFrom, p.prevTo))
+  const total = (list: any[]) => money(list.reduce((s, o) => s + num(o.total), 0))
+  const suppliers = await suppliersById(db, now.map((o: any) => o.supplier_id))
+  const groups = new Map<string, { amount: number; orders: Set<string>; quantity: number }>()
+  const add = (key: string, po: string, amount: number, quantity: number) => {
+    const g = groups.get(key) || { amount: 0, orders: new Set<string>(), quantity: 0 }
+    g.amount += amount
+    g.orders.add(po)
+    g.quantity += quantity
+    groups.set(key, g)
+  }
+  if (by === "item") {
+    const ids = new Set(now.map((o: any) => Number(o.po_id)))
+    const orderOf = new Map<number, any>(now.map((o: any) => [Number(o.po_id), o]))
+    const lines = ids.size ? (await readAll(db, "purchase_order_items", "po_item_id, po_id, quantity, unit_price, outsourced_name, item_name_snapshot", "po_item_id")).filter((l: any) => ids.has(Number(l.po_id))) : []
+    for (const l of lines) add(l.item_name_snapshot || l.outsourced_name || "?", orderOf.get(Number(l.po_id)).po_number, num(l.quantity) * num(l.unit_price), num(l.quantity))
+  } else for (const o of now) add(by === "month" ? o.day.slice(0, 7) : suppliers.get(Number(o.supplier_id)) || "?", o.po_number, num(o.total), 0)
+  const rows = [...groups.entries()]
+    .map(([name, g]) => ({ [by]: name, amount: money(g.amount), orders: g.orders.size, ...(by === "item" ? { quantity: g.quantity, average_unit_price: g.quantity ? money(g.amount / g.quantity) : null } : {}) }))
+    .sort((a: any, b: any) => (by === "month" ? String(a.month).localeCompare(String(b.month)) : b.amount - a.amount))
+  return {
+    period: `${p.from} to ${p.to}`,
+    previous_period: `${p.prevFrom} to ${p.prevTo}`,
+    purchase_orders: now.length,
+    purchase_orders_previous_period: before.length,
+    total_purchases: total(now),
+    total_purchases_previous_period: total(before),
+    change: change(total(now), total(before)),
+    note: "Totals are the purchase orders' totals. Item rows are quantity x unit price on the PO. Rejected, cancelled and draft POs are left out.",
+    rows: rows.slice(0, 30),
+    more_rows: Math.max(0, rows.length - 30),
+  }
+}
+
+/** Quotations: newest first, by number, customer or status, with the sales order a quotation became. */
+async function findQuotations(db: Db, args: any) {
+  const rows = await readAll(db, "sales_quotations", "id, quotation_number, customer_name, customer_id, total, status, created_at", "id")
+  const converted = await readAll(db, "sales_orders", "so_id, so_number, parent_quotation_id", "so_id").catch(() => [])
+  const soOf = (id: number) => converted.find((o: any) => Number(o.parent_quotation_id) === id)?.so_number || null
+  const q = String(args?.query || "").trim()
+  const status = String(args?.status || "").trim()
+  const hits = rows
+    .filter((r: any) => !q || matches(`${r.quotation_number} ${r.customer_name || ""}`, q))
+    .filter((r: any) => !status || r.status === status)
+    .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)))
+  return {
+    found: hits.length,
+    newest_first: hits.slice(0, 20).map((r: any) => ({
+      number: r.quotation_number,
+      customer: r.customer_name,
+      date: String(r.created_at || "").slice(0, 10),
+      total: money(num(r.total)),
+      status: r.status,
+      sales_order: soOf(Number(r.id)),
+    })),
+  }
 }
 
 // ---------------------------------------------------------------- proposals (nothing is written here)
@@ -300,6 +452,9 @@ export type Proposal =
       sendTo?: string[]
     }
   | { kind: "email"; title: string; docKind: DocKind; id: number; number: string; customer: string; to: string[] }
+  /** approve = turn the quotation into a sales order (the screen's "Approve & Convert"); reject needs a reason */
+  | { kind: "quotation_decision"; title: string; id: number; number: string; customer: string; total: number; decision: "approve" | "reject"; reason: string; customerPo: string }
+  | { kind: "po_decision"; title: string; id: number; number: string; supplier: string; total: number; decision: "approve" | "reject"; reason: string }
 
 async function proposeNote(db: Db, args: any): Promise<Proposal | { error: string }> {
   const target = args?.target === "po" ? "po" : args?.target === "quotation" ? "quotation" : args?.target === "so" ? "so" : null
@@ -379,6 +534,55 @@ async function proposeQuotation(db: Db, args: any): Promise<Proposal | { error: 
   }
 }
 
+async function proposeQuotationDecision(db: Db, args: any): Promise<Proposal | { error: string }> {
+  const decision = args?.decision === "reject" ? "reject" : args?.decision === "approve" ? "approve" : null
+  if (!decision) return { error: "decision must be approve or reject" }
+  const reason = String(args?.reason || "").trim().slice(0, 1000)
+  if (decision === "reject" && !reason) return { error: "Ask the user for the reason of the rejection" }
+  const number = String(args?.number || "").trim()
+  const rows = must(await db.from("sales_quotations").select("id, quotation_number, customer_name, total, status"), "quotations")
+  const q = rows.find((r: any) => norm(r.quotation_number) === norm(number)) || rows.find((r: any) => number && norm(r.quotation_number).endsWith(norm(number)))
+  if (!q) return { error: `No quotation ${number}` }
+  if (await isJobQuotation(db, Number(q.id))) return { error: "This quotation belongs to a maintenance job; it is answered on the job page." }
+  const locked = await getQuotationLockReason(db, q)
+  if (locked) return { error: locked }
+  const customerPo = String(args?.customer_po || "").trim().slice(0, 100)
+  return {
+    kind: "quotation_decision",
+    title: decision === "approve" ? `Approve ${q.quotation_number} and turn it into a sales order` : `Reject ${q.quotation_number}`,
+    id: Number(q.id),
+    number: q.quotation_number,
+    customer: q.customer_name || "",
+    total: money(num(q.total)),
+    decision,
+    reason,
+    customerPo,
+  }
+}
+
+async function proposePoDecision(db: Db, args: any): Promise<Proposal | { error: string }> {
+  const decision = args?.decision === "reject" ? "reject" : args?.decision === "approve" ? "approve" : null
+  if (!decision) return { error: "decision must be approve or reject" }
+  const reason = String(args?.reason || "").trim().slice(0, 1000)
+  if (decision === "reject" && !reason) return { error: "Ask the user for the reason of the rejection" }
+  const number = String(args?.number || "").trim()
+  const rows = must(await db.from("purchase_orders").select("po_id, po_number, supplier_id, total, status"), "purchase orders")
+  const po = rows.find((r: any) => norm(r.po_number) === norm(number)) || rows.find((r: any) => number && norm(r.po_number).endsWith(norm(number)))
+  if (!po) return { error: `No purchase order ${number}` }
+  if (po.status !== "pending") return { error: `${po.po_number} is "${po.status}"; only a pending purchase order can be approved or rejected.` }
+  const supplier = (await suppliersById(db, [po.supplier_id])).get(Number(po.supplier_id)) || ""
+  return {
+    kind: "po_decision",
+    title: decision === "approve" ? `Approve ${po.po_number}` : `Reject ${po.po_number}`,
+    id: Number(po.po_id),
+    number: po.po_number,
+    supplier,
+    total: money(num(po.total)),
+    decision,
+    reason,
+  }
+}
+
 async function proposeEmail(db: Db, args: any): Promise<Proposal | { error: string }> {
   const docKind: DocKind = args?.document === "sales-order" ? "sales-order" : "quotation"
   const number = String(args?.number || "").trim()
@@ -448,6 +652,23 @@ export const LOOKUP_TOOLS: Record<string, { description: string; parameters?: an
     parameters: { type: "object", properties: { product: STRING, customer: STRING }, required: ["product"] },
     run: (db, a, c) => salesHistory(db, a, c),
   },
+  sales_report: {
+    description:
+      "Sales report for a period (from/to YYYY-MM-DD; default this month so far) grouped by customer, item or month, with the previous period of the same length for comparison (totals and % change). Gross profit for CEO/admin. Use for 'sales this month', 'top customers', 'best-selling items', 'compare with last month'.",
+    parameters: { type: "object", properties: { from: STRING, to: STRING, group_by: { type: "string", enum: ["customer", "item", "month"] } } },
+    run: (db, a, c) => salesReport(db, a, c),
+  },
+  purchases_report: {
+    description:
+      "Purchases report for a period (from/to YYYY-MM-DD; default this month so far) grouped by supplier, item or month, with the previous period of the same length (totals and % change). Use for 'what did we buy', 'top suppliers', 'average price paid for an item'.",
+    parameters: { type: "object", properties: { from: STRING, to: STRING, group_by: { type: "string", enum: ["supplier", "item", "month"] } } },
+    run: (db, a) => purchasesReport(db, a),
+  },
+  find_quotations: {
+    description: "Sales quotations (offers), newest first: number, customer, date, total, status (sent = waiting for the customer), and the sales order it became. query matches number or customer; status optional (sent, approved, rejected).",
+    parameters: { type: "object", properties: { query: STRING, status: STRING } },
+    run: (db, a) => findQuotations(db, a),
+  },
   orders_needing_po: {
     description: "Sales orders that still need a purchase order, with the items.",
     run: (db) => ordersNeedingPo(db),
@@ -489,6 +710,17 @@ export const PROPOSAL_TOOLS: Record<string, { description: string; parameters: a
       required: ["customer", "lines"],
     },
     run: proposeQuotation,
+  },
+  propose_quotation_decision: {
+    description:
+      "Propose approving a quotation (it becomes a sales order, as 'Approve & Convert' on the screen; customer_po optional) or rejecting it (reason required). Shown to the user to confirm.",
+    parameters: { type: "object", properties: { number: STRING, decision: { type: "string", enum: ["approve", "reject"] }, reason: STRING, customer_po: STRING }, required: ["number", "decision"] },
+    run: proposeQuotationDecision,
+  },
+  propose_po_decision: {
+    description: "Propose approving or rejecting a PENDING purchase order (reject needs a reason). Approving sends it on to the supplier / Accounts Payable as on the screen. Shown to the user to confirm.",
+    parameters: { type: "object", properties: { number: STRING, decision: { type: "string", enum: ["approve", "reject"] }, reason: STRING }, required: ["number", "decision"] },
+    run: proposePoDecision,
   },
   propose_email: {
     description:
