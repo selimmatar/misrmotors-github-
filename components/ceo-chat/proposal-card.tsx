@@ -93,8 +93,8 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
               <thead>
                 <tr className="text-muted-foreground border-b">
                   <th className="text-start font-semibold py-1">{t("ov.item")}</th>
-                  <th className="text-end font-semibold py-1">{t("quantity")}</th>
-                  <th className="text-end font-semibold py-1">{t("po.cost-per-unit")}</th>
+                  <th className="text-end font-semibold py-1 ps-3 whitespace-nowrap">{t("quantity")}</th>
+                  <th className="text-end font-semibold py-1 ps-3 whitespace-nowrap">{t("po.cost-per-unit")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -104,8 +104,8 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
                       {l.name}
                       {!l.sourceSoItemId && proposal.soNumber && <span className="block text-amber-700 dark:text-amber-400">{t("ceo.card-not-linked")}</span>}
                     </td>
-                    <td className="py-1 text-end">{l.quantity}</td>
-                    <td className="py-1 text-end"><Money value={l.unitCost} /></td>
+                    <td className="py-1 ps-3 text-end whitespace-nowrap align-top">{l.quantity}</td>
+                    <td className="py-1 ps-3 text-end whitespace-nowrap align-top"><Money value={l.unitCost} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -124,8 +124,8 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
               <thead>
                 <tr className="text-muted-foreground border-b">
                   <th className="text-start font-semibold py-1">{t("ov.item")}</th>
-                  <th className="text-end font-semibold py-1">{t("quantity")}</th>
-                  <th className="text-end font-semibold py-1">{t("ceo.card-price")}</th>
+                  <th className="text-end font-semibold py-1 ps-3 whitespace-nowrap">{t("quantity")}</th>
+                  <th className="text-end font-semibold py-1 ps-3 whitespace-nowrap">{t("ceo.card-price")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -136,8 +136,8 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
                       {!l.productId && <span className="block text-muted-foreground">{t("ceo.card-outsourced")}</span>}
                       {l.supplier && <span className="block text-muted-foreground">{t("ceo.card-supplier")} {l.supplier}</span>}
                     </td>
-                    <td className="py-1 text-end">{l.quantity}</td>
-                    <td className="py-1 text-end"><Money value={l.unitPrice} /></td>
+                    <td className="py-1 ps-3 text-end whitespace-nowrap align-top">{l.quantity}</td>
+                    <td className="py-1 ps-3 text-end whitespace-nowrap align-top"><Money value={l.unitPrice} /></td>
                   </tr>
                 ))}
               </tbody>
