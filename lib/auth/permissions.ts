@@ -79,6 +79,7 @@ export const RULES: Rule[] = [
   rule("/api/customer-credits", CUSTOMER_MONEY, ACCOUNTANT),
   rule("/api/invoices/ar", CUSTOMER_MONEY, ACCOUNTANT),
   // Supplier money
+  rule("/api/accountant-home", ACCOUNTANT, ACCOUNTANT),
   rule("/api/accounts-payable", ACCOUNTANT, ACCOUNTANT),
   rule("/api/supplier-payments", ACCOUNTANT, ACCOUNTANT),
   rule("/api/supplier-credits", ACCOUNTANT, ACCOUNTANT),
