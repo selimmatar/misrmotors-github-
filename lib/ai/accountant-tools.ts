@@ -5,7 +5,7 @@
 // - Left out on purpose: sales / purchases reports, sales history (cost and profit), purchase orders, quotations, notes.
 import { LOOKUP_TOOLS, PROPOSAL_TOOLS, runTool } from "./ceo-tools"
 import type { ChatTools } from "./chat-engine"
-import { permitsAwaitingInvoice } from "../accountant-home/cards"
+import { CLOSED_BILL_STATUSES, lastMethodBySupplier, permitsAwaitingInvoice } from "../accountant-home/cards"
 import { excludeReplaced } from "../ar-live"
 import { AP_PAYMENT_METHODS } from "../ap-payments"
 import { readAll } from "../reports/views"
@@ -144,7 +144,7 @@ async function proposeInvoiceFromDelivery(db: Db, args: any): Promise<Accountant
   ])
   // the same "already invoiced" rule as the home cards (lib/accountant-home/cards.ts)
   const waiting = (permitsAwaitingInvoice(permits, links, receivable).get(soId) || []).sort((a, b) => Number(a.permit_id) - Number(b.permit_id))
-  if (!waiting.length) return { error: `Nothing on ${so.so_number} is waiting for an invoice: no delivered or approved permit without one.` }
+  if (!waiting.length) return { error: `Nothing on ${so.so_number} is waiting for an invoice: no approved permit without one.` }
   const ids = waiting.map((p) => Number(p.permit_id))
   const items = await readAll(db, "delivery_permit_items", "item_id, permit_id, product_id, item_name_snapshot, quantity, unit_price, total", "item_id", (q) => q.in("permit_id", ids))
   const returns = await loadReturnLines(db, ids)
@@ -173,7 +173,7 @@ async function proposeSupplierBills(db: Db, args: any): Promise<AccountantPropos
     if ("error" in found) return { error: `${found.error} among the supplier bills` }
     const b = found.row
     if (bills.some((x) => x.invoiceId === Number(b.invoice_id))) continue
-    if (["paid", "cancelled", "replaced"].includes(String(b.status))) return { error: `${b.invoice_number} is "${b.status}"; no payment can be recorded on it.` }
+    if (CLOSED_BILL_STATUSES.includes(String(b.status))) return { error: `${b.invoice_number} is "${b.status}"; no payment can be recorded on it.` }
     if (b.paid_amount === null || b.paid_amount === undefined) return { error: `${b.invoice_number} cannot take a payment from the chat; use Accounts Payable.` }
     const left = money(num(b.amount) - num(b.paid_amount))
     if (left <= EPS) return { error: `${b.invoice_number} is already fully paid.` }
@@ -184,7 +184,8 @@ async function proposeSupplierBills(db: Db, args: any): Promise<AccountantPropos
   if (!method) {
     // the last way each supplier was paid; when they differ (or none yet) a bank transfer
     const paid = await readAll(db, "supplier_payments", "payment_id, supplier_id, payment_method, payment_date", "payment_id", (q) => q.in("supplier_id", [...suppliers]))
-    const last = [...suppliers].map((id) => paid.filter((p) => Number(p.supplier_id) === id && p.payment_method).sort((a, b) => String(b.payment_date ?? "").localeCompare(String(a.payment_date ?? "")) || Number(b.payment_id) - Number(a.payment_id))[0]?.payment_method)
+    const lastBy = lastMethodBySupplier(paid)
+    const last = [...suppliers].map((id) => lastBy.get(id))
     const same = last.every((m) => m && m === last[0]) ? String(last[0]) : ""
     method = (AP_PAYMENT_METHODS as readonly string[]).includes(same) ? (same as ApMethod) : "bank_transfer"
   }

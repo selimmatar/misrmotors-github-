@@ -137,6 +137,14 @@ test("confirm delivery_permit: saves through the permit route with the order's u
   assert.deepEqual([item.product_id, item.quantity, item.unit_price, item.total, item.item_name_snapshot], [7, 4, 1500, 6000, "Drill 20V"])
 })
 
+test("confirm invoice_from_delivery: a DELIVERED permit is refused (only APPROVED is invoiced)", async () => {
+  const db = seed()
+  db.tables.delivery_permits[0].status = "DELIVERED"
+  const r = await confirm({ kind: "invoice_from_delivery", title: "x", soNumber: "SO-4", permitIds: [20], permitNumbers: ["DP-20"], total: 6000 }, ACC)
+  assert.equal(r.status, 409)
+  assert.equal(db.tables.accounts_receivable.length, 0)
+})
+
 test("confirm invoice_from_delivery: a permit no longer waiting → 409, nothing invoiced", async () => {
   const db = seed()
   db.tables.delivery_permits[0].status = "APPROVED"

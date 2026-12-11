@@ -7,7 +7,7 @@ type Db = any
 export type HomeCards = {
   money: { customersOverdue: number; supplierBillsThisWeek: number; collectedToday: number }
   permits: { permitId: number; number: string; customer: string; soNumber: string; signedAt: string | null }[]
-  bills: { invoiceId: number; number: string; supplier: string; due: string; left: number; urgent: boolean; paidBefore: number }[]
+  bills: { invoiceId: number; number: string; supplier: string; supplierId: number; lastMethod: string; due: string; left: number; urgent: boolean; paidBefore: number }[]
   singles: { kind: "overdue_customer" | "invoice_ready"; key: string; urgency: number; data: any }[]
 }
 
@@ -24,8 +24,25 @@ function addDays(day: string, days: number): string {
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000)
 const day = (v: unknown) => (v ? String(v).slice(0, 10) : "")
 
+/** Supplier bill statuses that can take no payment (the assistant's proposeSupplierBills uses the same list). */
+export const CLOSED_BILL_STATUSES = ["paid", "cancelled", "replaced"]
+/** A bill the payment route can take money on: not paid / cancelled / replaced, and a real (not NULL) paid_amount. */
+export const isPayableBill = (b: any): boolean => !CLOSED_BILL_STATUSES.includes(String(b.status)) && b.paid_amount !== null && b.paid_amount !== undefined
+
+/** The payment method last used for each supplier (newest payment_date, then payment_id); payments without a method are ignored. */
+export function lastMethodBySupplier(payments: any[]): Map<number, string> {
+  const out = new Map<number, any>()
+  for (const p of payments) {
+    if (!p.payment_method) continue
+    const id = Number(p.supplier_id)
+    const cur = out.get(id)
+    if (!cur || String(p.payment_date ?? "").localeCompare(String(cur.payment_date ?? "")) > 0 || (String(p.payment_date ?? "") === String(cur.payment_date ?? "") && Number(p.payment_id) > Number(cur.payment_id))) out.set(id, p)
+  }
+  return new Map([...out].map(([id, p]) => [id, String(p.payment_method)]))
+}
+
 /**
- * Delivered or approved permits no invoice covers yet, grouped by sales order id. A whole-order invoice has so_id and
+ * Approved permits no invoice covers yet, grouped by sales order id. A whole-order invoice has so_id and
  * no permit links (lib/invoicing.ts); a permit invoice also has links. Cancelled / replaced receivables do not count.
  * Shared with the accountant chat (lib/ai/accountant-tools.ts) so both say "already invoiced" the same way.
  */
@@ -36,7 +53,7 @@ export function permitsAwaitingInvoice(permits: any[], links: any[], receivable:
   const wholeOrderInvoiced = new Set(receivable.filter((r) => isLive(r) && r.so_id && !linkedInvoices.has(Number(r.invoice_id))).map((r) => Number(r.so_id)))
   const waiting = new Map<number, any[]>()
   for (const p of permits) {
-    if (!["DELIVERED", "APPROVED"].includes(String(p.status)) || invoiced.has(Number(p.permit_id)) || p.invoice_id || !p.sales_order_id || wholeOrderInvoiced.has(Number(p.sales_order_id))) continue
+    if (String(p.status) !== "APPROVED" || invoiced.has(Number(p.permit_id)) || p.invoice_id || !p.sales_order_id || wholeOrderInvoiced.has(Number(p.sales_order_id))) continue
     const list = waiting.get(Number(p.sales_order_id)) || []
     list.push(p)
     waiting.set(Number(p.sales_order_id), list)
@@ -45,16 +62,18 @@ export function permitsAwaitingInvoice(permits: any[], links: any[], receivable:
 }
 
 export async function loadHomeCards(db: Db, today: string): Promise<HomeCards> {
-  const [customers, suppliers, payable, receivable, permits, orders, links, payments] = await Promise.all([
+  const [customers, suppliers, payable, receivable, permits, orders, links, payments, supplierPayments] = await Promise.all([
     readAll(db, "customers", "customer_id, customer_name", "customer_id"),
     readAll(db, "suppliers", "supplier_id, supplier_name", "supplier_id"),
-    readAll(db, "accounts_payable", "invoice_id, invoice_number, supplier_id, amount, paid_amount, due_date", "invoice_id"),
+    readAll(db, "accounts_payable", "invoice_id, invoice_number, supplier_id, amount, paid_amount, due_date, status", "invoice_id"),
     readAll(db, "accounts_receivable", "invoice_id, invoice_number, customer_id, so_id, amount, balance, due_date, status", "invoice_id", (q) => excludeReplaced(q)),
-    readAll(db, "delivery_permits", "permit_id, permit_no, status, sales_order_id, customer_id, submitted_signed_at, invoice_id", "permit_id", (q) => q.in("status", ["SUBMITTED_SIGNED", "DELIVERED", "APPROVED"])),
+    readAll(db, "delivery_permits", "permit_id, permit_no, status, sales_order_id, customer_id, submitted_signed_at, invoice_id", "permit_id", (q) => q.in("status", ["SUBMITTED_SIGNED", "APPROVED"])),
     readAll(db, "sales_orders", "so_id, so_number, customer_id", "so_id"),
     readAll(db, "invoice_delivery_permits", "invoice_id, permit_id", "permit_id"),
     readAll(db, "customer_payments", "payment_id, amount, payment_date", "payment_id", (q) => q.eq("payment_date", today)),
+    readAll(db, "supplier_payments", "payment_id, supplier_id, payment_method, payment_date", "payment_id"),
   ])
+  const lastMethod = lastMethodBySupplier(supplierPayments)
   const customerName = new Map<number, string>(customers.map((c) => [Number(c.customer_id), String(c.customer_name ?? "")]))
   const supplierName = new Map<number, string>(suppliers.map((s) => [Number(s.supplier_id), String(s.supplier_name ?? "")]))
   const soNumber = new Map<number, string>(orders.map((o) => [Number(o.so_id), String(o.so_number ?? "")]))
@@ -63,6 +82,7 @@ export async function loadHomeCards(db: Db, today: string): Promise<HomeCards> {
   const horizon = addDays(today, 30)
   const week = addDays(today, 7)
   const open = payable
+    .filter(isPayableBill)
     .map((b) => ({ b, left: money(num(b.amount) - num(b.paid_amount)) }))
     .filter(({ b, left }) => left > EPS && b.due_date)
   const bills = open
@@ -72,6 +92,8 @@ export async function loadHomeCards(db: Db, today: string): Promise<HomeCards> {
       invoiceId: Number(b.invoice_id),
       number: String(b.invoice_number ?? ""),
       supplier: supplierName.get(Number(b.supplier_id)) || "",
+      supplierId: Number(b.supplier_id),
+      lastMethod: lastMethod.get(Number(b.supplier_id)) || "",
       due: day(b.due_date),
       left,
       urgent: day(b.due_date) <= today,
@@ -101,7 +123,7 @@ export async function loadHomeCards(db: Db, today: string): Promise<HomeCards> {
     data: { customerId: id, customer: customerName.get(id) || "", left: c.left, invoices: c.invoices, oldestDue: c.oldest },
   }))
 
-  // ---- delivered or approved permits no invoice covers yet, one card per sales order
+  // ---- approved permits no invoice covers yet, one card per sales order
   const waiting = permitsAwaitingInvoice(permits, links, receivable)
   const readyCards = [...waiting.entries()].map(([soId, list]) => ({
     kind: "invoice_ready" as const,

@@ -3,7 +3,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
-import { doneText, readDone, writeDone, progressOf, fmtMoney, methodLabel, num, billsWord, visibleSingles, pretick, billsProposal, permitApproveProposal, laterKey, readLater, writeLater, newBillKey, COPY } from "../../components/accountant-home/copy"
+import { doneText, readDone, writeDone, progressOf, fmtMoney, methodLabel, num, billsWord, visibleSingles, pretick, billsProposal, defaultMethod, permitApproveProposal, laterKey, readLater, writeLater, newBillKey, COPY } from "../../components/accountant-home/copy"
 
 const ROOT = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
 const CARD_KEY = /^chat-[a-z0-9-]{6,60}$/
@@ -134,4 +134,26 @@ test("wiring: dashboard opens it for the accountant, menu lists it first, cards 
   assert.match(read("components/accountant-home/proposals.tsx"), /\/api\/ai\/accountant-chat\/confirm/)
   // no text from the app's own language on the home screen (it has its own switch)
   for (const f of ["cards", "proposals"]) assert.doesNotMatch(read(`components/accountant-home/${f}.tsx`), /useI18n|<Money|t\(`payment|t\("message/)
+})
+
+test("defaultMethod: last method when all ticked bills agree, else bank transfer", () => {
+  const bills = [
+    { invoiceId: 1, supplierId: 9, lastMethod: "cheque" },
+    { invoiceId: 2, supplierId: 9, lastMethod: "cheque" },
+    { invoiceId: 3, supplierId: 8, lastMethod: "cash" },
+    { invoiceId: 4, supplierId: 7, lastMethod: "" },
+    { invoiceId: 5, supplierId: 6, lastMethod: "visa" },
+  ] as any[]
+  assert.equal(defaultMethod(bills, new Set([1, 2])), "cheque")
+  assert.equal(defaultMethod(bills, new Set([1, 3])), "bank_transfer")
+  assert.equal(defaultMethod(bills, new Set([4])), "bank_transfer")
+  assert.equal(defaultMethod(bills, new Set([5])), "bank_transfer")
+  assert.equal(defaultMethod(bills, new Set()), "bank_transfer")
+})
+
+test("overdue card asks the assistant about late invoices and promises no e-mail", () => {
+  for (const l of ["ar", "en"] as const) {
+    assert.doesNotMatch(COPY[l].overdueAsk + COPY[l].overdueButton + COPY[l].overdueWhy, /e-?mail|بريد/i)
+  }
+  assert.match(COPY.en.overdueAsk, /late invoices/)
 })

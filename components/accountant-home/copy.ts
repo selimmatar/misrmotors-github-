@@ -4,7 +4,7 @@ export type Lang = "ar" | "en"
 export type ApMethod = "cash" | "cheque" | "bank_transfer" | "instapay"
 export const AP_METHODS: ApMethod[] = ["bank_transfer", "cash", "cheque", "instapay"]
 
-export type HomeBill = { invoiceId: number; number: string; supplier: string; due: string; left: number; urgent: boolean; paidBefore: number }
+export type HomeBill = { invoiceId: number; number: string; supplier: string; supplierId?: number; lastMethod?: string; due: string; left: number; urgent: boolean; paidBefore: number }
 export type HomePermit = { permitId: number; number: string; customer: string; soNumber: string; signedAt: string | null }
 export type HomeSingle = { kind: "overdue_customer" | "invoice_ready"; key: string; urgency: number; data: any }
 
@@ -90,12 +90,12 @@ const text = {
   tagOverdue: ["دفعة متأخرة", "LATE PAYMENT"],
   tagInvoice: ["جاهز للفوترة", "READY TO INVOICE"],
   overdueTitle: ["{c} متأخر في السداد", "{c} is late paying"],
-  overdueWhy: ["عليهم {amount} عن {n} من الفواتير المتأخرة، أقدمها منذ {days} يوماً. أستطيع كتابة رسالة تذكير مهذَّبة.", "They owe {amount} on {n} late invoices, the oldest {days} days old. I can write a polite reminder e-mail."],
+  overdueWhy: ["عليهم {amount} عن {n} من الفواتير المتأخرة، أقدمها منذ {days} يوماً. أستطيع أن أعرض لك الفواتير المتأخرة.", "They owe {amount} on {n} late invoices, the oldest {days} days old. I can show you the late invoices."],
   owed: ["المستحق", "Owed"],
   oldestDue: ["أقدم استحقاق", "Oldest due"],
   invoicesN: ["الفواتير المتأخرة", "Late invoices"],
-  overdueAsk: ["اكتب رسالة تذكير بالبريد لـ {c} عن المتأخرات", "Draft a reminder e-mail to {c} about what they owe"],
-  overdueButton: ["كتابة رسالة التذكير", "Write the reminder"],
+  overdueAsk: ["اعرض لي فواتير {c} المتأخرة", "Show me {c}'s late invoices"],
+  overdueButton: ["عرض فواتيره المتأخرة", "Show their late invoices"],
   invoiceTitle: ["أمر البيع {so} سُلِّم وجاهز للفوترة", "{so} is delivered and ready to invoice"],
   invoiceWhy: ["أذون التسليم التالية بلا فاتورة بعد. أجهِّز الفاتورة بنفس أسعار الأمر.", "These delivery permits have no invoice yet. I prepare the invoice with the same prices as the order."],
   customer: ["العميل", "Customer"],
@@ -151,6 +151,13 @@ export const fmtMoney = (n: number, lang: Lang, digits = 2) => `${Number(n).toLo
 export const methodLabel = (m: ApMethod, lang: Lang) => COPY[lang][({ bank_transfer: "mBank_transfer", cash: "mCash", cheque: "mCheque", instapay: "mInstapay" } as const)[m]]
 
 const money = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+
+/** The method to pre-select: the one last used when every ticked bill agrees on it, else a bank transfer (as the assistant does). */
+export function defaultMethod(bills: HomeBill[], ticked: Set<number>): ApMethod {
+  const last = bills.filter((b) => ticked.has(b.invoiceId)).map((b) => b.lastMethod || "")
+  const same = last.length && last.every((m) => m && m === last[0]) ? last[0] : ""
+  return (AP_METHODS as string[]).includes(same) ? (same as ApMethod) : "bank_transfer"
+}
 
 /** A card key the confirm route accepts (CARD_KEY = /^chat-[a-z0-9-]{6,60}$/), one per bill. */
 export const newBillKey = () => `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`

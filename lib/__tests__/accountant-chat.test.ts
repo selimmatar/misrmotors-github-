@@ -84,7 +84,8 @@ test("propose_delivery_permit proposes only quantity not yet on a permit", async
 test("propose_invoice_from_delivery lists only permits not yet invoiced", async () => {
   const db = seed({
     delivery_permits: [
-      { permit_id: 1, permit_no: "DP-1", status: "DELIVERED", sales_order_id: 4, customer_id: 5, invoice_id: null },
+      { permit_id: 1, permit_no: "DP-1", status: "APPROVED", sales_order_id: 4, customer_id: 5, invoice_id: null },
+      { permit_id: 5, permit_no: "DP-5", status: "DELIVERED", sales_order_id: 4, customer_id: 5, invoice_id: null },
       { permit_id: 2, permit_no: "DP-2", status: "APPROVED", sales_order_id: 4, customer_id: 5, invoice_id: null },
       { permit_id: 3, permit_no: "DP-3", status: "APPROVED", sales_order_id: 4, customer_id: 5, invoice_id: 77 },
       { permit_id: 4, permit_no: "DP-4", status: "DRAFT", sales_order_id: 4, customer_id: 5, invoice_id: null },

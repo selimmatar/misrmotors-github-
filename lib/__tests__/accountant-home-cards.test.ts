@@ -19,6 +19,7 @@ function seed(extra: Record<string, any[]> = {}) {
     delivery_permits: [],
     invoice_delivery_permits: [],
     customer_payments: [],
+    supplier_payments: [],
     ...extra,
   })
   useDb(db)
@@ -56,7 +57,7 @@ test("cards: one overdue card per customer, most late first", async () => {
 
 test("cards: permits already on an invoice are not invoice_ready", async () => {
   const db = seed({
-    delivery_permits: [permit(1, "APPROVED", 4, 5), permit(2, "DELIVERED", 4, 5), permit(3, "APPROVED", 8, 6), permit(4, "OUT_FOR_DELIVERY", 9, 6)],
+    delivery_permits: [permit(1, "APPROVED", 4, 5), permit(2, "APPROVED", 4, 5), permit(3, "APPROVED", 8, 6), permit(4, "OUT_FOR_DELIVERY", 9, 6)],
     invoice_delivery_permits: [{ invoice_id: 1, permit_id: 3 }],
   })
   const c = await loadHomeCards(db, TODAY)
@@ -106,4 +107,32 @@ test("cards: cancelled customer invoices are not overdue", async () => {
   const c = await loadHomeCards(db, TODAY)
   assert.deepEqual(c.singles.map((s) => s.key), ["overdue-6"])
   assert.equal(c.money.customersOverdue, 200)
+})
+
+test("cards: bills that cannot be paid are left out (paid, cancelled, replaced, NULL paid_amount)", async () => {
+  const db = seed({ accounts_payable: [{ ...bill(1, "2026-12-05", 500, 0), status: "paid" }, { ...bill(2, "2026-12-05", 500, 0), status: "cancelled" }, { ...bill(3, "2026-12-05", 500, 0), status: "replaced" }, { ...bill(4, "2026-12-05", 500, 0), paid_amount: null }, bill(5, "2026-12-05", 500, 0)] })
+  const c = await loadHomeCards(db, TODAY)
+  assert.deepEqual(c.bills.map((b) => b.invoiceId), [5])
+  assert.equal(c.money.supplierBillsThisWeek, 500)
+})
+
+test("cards: only APPROVED permits are ready to invoice (DELIVERED is not)", async () => {
+  const db = seed({ delivery_permits: [permit(1, "DELIVERED", 4, 5), permit(2, "APPROVED", 8, 6)] })
+  const c = await loadHomeCards(db, TODAY)
+  assert.deepEqual(c.singles.filter((s) => s.kind === "invoice_ready").map((s) => s.key), ["invoice-8"])
+})
+
+test("cards: each bill carries the supplier's last payment method", async () => {
+  const db = seed({
+    accounts_payable: [bill(1, "2026-12-05", 500, 0)],
+    supplier_payments: [
+      { payment_id: 1, supplier_id: 9, payment_method: "cash", payment_date: "2026-11-01" },
+      { payment_id: 2, supplier_id: 9, payment_method: "cheque", payment_date: "2026-11-20" },
+    ],
+  })
+  const c = await loadHomeCards(db, TODAY)
+  assert.equal(c.bills[0].supplierId, 9)
+  assert.equal(c.bills[0].lastMethod, "cheque")
+  const none = await loadHomeCards(seed({ accounts_payable: [bill(1, "2026-12-05", 500, 0)] }), TODAY)
+  assert.equal(none.bills[0].lastMethod, "")
 })

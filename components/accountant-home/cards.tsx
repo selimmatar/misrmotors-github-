@@ -5,7 +5,7 @@ import { useRef, useState } from "react"
 import { Check, ChevronDown, ChevronUp, Loader2, Paperclip } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { sentSignedFiles } from "@/lib/dp-signed-choice"
-import { AP_METHODS, billsProposal, billsWord, COPY, fill, fmtMoney, methodLabel, num, newBillKey, permitApproveProposal, pretick, type ApMethod, type HomeBill, type HomePermit, type HomeSingle, type Lang } from "./copy"
+import { AP_METHODS, billsProposal, billsWord, COPY, defaultMethod, fill, fmtMoney, methodLabel, num, newBillKey, permitApproveProposal, pretick, type ApMethod, type HomeBill, type HomePermit, type HomeSingle, type Lang } from "./copy"
 import { BillResults, confirmProposal, uploadReceipt, type BillResult } from "./proposals"
 
 const TAG = "text-[11px] font-semibold tracking-wide"
@@ -114,7 +114,7 @@ export function BillsCard({ bills, lang, onPaid, onLater, onOpenPage }: { bills:
   const c = COPY[lang]
   const [ticked, setTicked] = useState<Set<number>>(() => pretick(bills))
   const [more, setMore] = useState(false)
-  const [method, setMethod] = useState<ApMethod>("bank_transfer")
+  const [chosen, setChosen] = useState<ApMethod | null>(null)
   const [file, setFile] = useState<File | null>(null)
   const [receiptUrl, setReceiptUrl] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -130,6 +130,7 @@ export function BillsCard({ bills, lang, onPaid, onLater, onOpenPage }: { bills:
   const shown = more ? bills : folded
   const hiddenCount = bills.length - shown.length
   const picked = bills.filter((b) => ticked.has(b.invoiceId))
+  const method = chosen ?? defaultMethod(bills, ticked) // what the person picked, else the supplier's last method
   const sum = Math.round(picked.reduce((s, b) => s + b.left, 0) * 100) / 100
   const lateText = (due: string) => {
     const days = Math.round((Date.now() - Date.parse(`${due}T00:00:00Z`)) / 86400000)
@@ -206,7 +207,7 @@ export function BillsCard({ bills, lang, onPaid, onLater, onOpenPage }: { bills:
         <legend className="mb-1 text-xs font-medium text-muted-foreground">{c.method}</legend>
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={c.method}>
           {AP_METHODS.map((m) => (
-            <button key={m} type="button" role="radio" aria-checked={method === m} onClick={() => setMethod(m)} className={`min-h-9 rounded-full border px-3 py-1 text-sm ${method === m ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:border-primary"}`}>
+            <button key={m} type="button" role="radio" aria-checked={method === m} onClick={() => setChosen(m)} className={`min-h-9 rounded-full border px-3 py-1 text-sm ${method === m ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:border-primary"}`}>
               {methodLabel(m, lang)}
             </button>
           ))}
