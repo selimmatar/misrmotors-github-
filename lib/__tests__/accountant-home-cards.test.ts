@@ -71,11 +71,39 @@ test("cards: only SUBMITTED_SIGNED permits wait for approval", async () => {
 })
 
 test("cards route works with no AI key set", async () => {
-  for (const name of ["CLAUDE_API_KEY", "grokAPI", "GROQ_API_KEY", "XAI_API_KEY"]) delete process.env[name]
+  const names = ["CLAUDE_API_KEY", "grokAPI", "GROQ_API_KEY", "XAI_API_KEY"]
+  const saved = names.map((n) => process.env[n])
+  for (const name of names) delete process.env[name]
   seed({ accounts_payable: [bill(1, "2026-12-01", 500, 0)] })
-  const r = await cardsRoute.GET()
+  let r: Response
+  try {
+    r = await cardsRoute.GET()
+  } finally {
+    names.forEach((n, i) => (saved[i] === undefined ? delete process.env[n] : (process.env[n] = saved[i])))
+  }
   assert.equal(r.status, 200)
   const body: any = await r.json()
   assert.deepEqual(Object.keys(body).sort(), ["bills", "money", "permits", "singles"])
   assert.equal(body.bills.length, 1)
+})
+
+test("cards: an order invoiced whole is not invoice_ready", async () => {
+  const db = seed({
+    delivery_permits: [permit(1, "APPROVED", 4, 5), permit(2, "APPROVED", 8, 6), { ...permit(3, "APPROVED", 9, 6), invoice_id: 77 }, permit(5, "APPROVED", 10, 6)],
+    accounts_receivable: [
+      { ...inv(1, 5, "2027-01-01", 1000), so_id: 4 }, // whole order, no permit links
+      { ...inv(2, 6, "2027-01-01", 1000), so_id: 8, status: "cancelled" }, // cancelled: order still needs an invoice
+      { ...inv(3, 6, "2027-01-01", 1000), so_id: 10 }, // permit invoice (linked): other permits could still wait
+    ],
+    invoice_delivery_permits: [{ invoice_id: 3, permit_id: 99 }],
+  })
+  const c = await loadHomeCards(db, TODAY)
+  assert.deepEqual(c.singles.filter((s) => s.kind === "invoice_ready").map((s) => s.key), ["invoice-8", "invoice-10"])
+})
+
+test("cards: cancelled customer invoices are not overdue", async () => {
+  const db = seed({ accounts_receivable: [{ ...inv(1, 5, "2026-11-01", 500), status: "cancelled" }, inv(2, 6, "2026-11-01", 200)] })
+  const c = await loadHomeCards(db, TODAY)
+  assert.deepEqual(c.singles.map((s) => s.key), ["overdue-6"])
+  assert.equal(c.money.customersOverdue, 200)
 })

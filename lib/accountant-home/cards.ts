@@ -29,8 +29,8 @@ export async function loadHomeCards(db: Db, today: string): Promise<HomeCards> {
     readAll(db, "customers", "customer_id, customer_name", "customer_id"),
     readAll(db, "suppliers", "supplier_id, supplier_name", "supplier_id"),
     readAll(db, "accounts_payable", "invoice_id, invoice_number, supplier_id, amount, paid_amount, due_date", "invoice_id"),
-    readAll(db, "accounts_receivable", "invoice_id, invoice_number, customer_id, amount, balance, due_date", "invoice_id", (q) => excludeReplaced(q)),
-    readAll(db, "delivery_permits", "permit_id, permit_no, status, sales_order_id, customer_id, submitted_signed_at", "permit_id"),
+    readAll(db, "accounts_receivable", "invoice_id, invoice_number, customer_id, so_id, amount, balance, due_date, status", "invoice_id", (q) => excludeReplaced(q)),
+    readAll(db, "delivery_permits", "permit_id, permit_no, status, sales_order_id, customer_id, submitted_signed_at, invoice_id", "permit_id", (q) => q.in("status", ["SUBMITTED_SIGNED", "DELIVERED", "APPROVED"])),
     readAll(db, "sales_orders", "so_id, so_number, customer_id", "so_id"),
     readAll(db, "invoice_delivery_permits", "invoice_id, permit_id", "permit_id"),
     readAll(db, "customer_payments", "payment_id, amount, payment_date", "payment_id", (q) => q.eq("payment_date", today)),
@@ -61,7 +61,9 @@ export async function loadHomeCards(db: Db, today: string): Promise<HomeCards> {
 
   // ---- customers: what is still owed on invoices past their due date
   const lateByCustomer = new Map<number, { left: number; oldest: string; invoices: number }>()
+  const isLive = (r: any) => !["cancelled", "replaced"].includes(String(r.status))
   for (const r of receivable) {
+    if (!isLive(r)) continue
     const left = money(num(r.balance ?? r.amount))
     if (left <= EPS || !r.due_date || day(r.due_date) >= today) continue
     const id = Number(r.customer_id)
@@ -80,10 +82,13 @@ export async function loadHomeCards(db: Db, today: string): Promise<HomeCards> {
   }))
 
   // ---- delivered or approved permits no invoice covers yet, one card per sales order
+  // A whole-order invoice has so_id and no permit links (lib/invoicing.ts); a permit invoice also has links.
   const invoiced = new Set(links.map((l) => Number(l.permit_id)))
+  const linkedInvoices = new Set(links.map((l) => Number(l.invoice_id)))
+  const wholeOrderInvoiced = new Set(receivable.filter((r) => isLive(r) && r.so_id && !linkedInvoices.has(Number(r.invoice_id))).map((r) => Number(r.so_id)))
   const waiting = new Map<number, any[]>()
   for (const p of permits) {
-    if (!["DELIVERED", "APPROVED"].includes(String(p.status)) || invoiced.has(Number(p.permit_id)) || !p.sales_order_id) continue
+    if (!["DELIVERED", "APPROVED"].includes(String(p.status)) || invoiced.has(Number(p.permit_id)) || p.invoice_id || !p.sales_order_id || wholeOrderInvoiced.has(Number(p.sales_order_id))) continue
     const list = waiting.get(Number(p.sales_order_id)) || []
     list.push(p)
     waiting.set(Number(p.sales_order_id), list)
@@ -105,6 +110,7 @@ export async function loadHomeCards(db: Db, today: string): Promise<HomeCards> {
     money: { customersOverdue, supplierBillsThisWeek, collectedToday: money(payments.reduce((s, p) => s + num(p.amount), 0)) },
     permits: permits
       .filter((p) => p.status === "SUBMITTED_SIGNED")
+      .sort((a, b) => String(a.submitted_signed_at ?? "").localeCompare(String(b.submitted_signed_at ?? "")) || Number(a.permit_id) - Number(b.permit_id))
       .map((p) => ({
         permitId: Number(p.permit_id),
         number: String(p.permit_no ?? ""),
