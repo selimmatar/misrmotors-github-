@@ -174,3 +174,25 @@ test("reminder e-mail text: formal Arabic first, English below, names escaped in
   assert.match(e.text, /1,234\.50/)
   assert.doesNotMatch(e.html, /A<b>/)
 })
+
+test("files Claude cannot read (iPhone HEIC photo) become a note, not an image; they still count as the receipt", async () => {
+  const { parseFiles, claudeBlocks } = await import("../ai/attachments")
+  const heic = "https://abc.public.blob.vercel-storage.com/chat-files/IMG_1.heic"
+  const jpg = "https://abc.public.blob.vercel-storage.com/chat-files/a.jpg"
+  const files = parseFiles([{ url: heic, name: "IMG_1.HEIC", type: "image/heic" }, { url: jpg, name: "a.jpg", type: "image/jpeg" }])
+  assert.deepEqual(files.map((f) => f.kind), ["other", "image"])
+  const blocks: any[] = claudeBlocks("pay this", files)
+  assert.equal(blocks.filter((b) => b.type === "image").length, 1)
+  assert.equal(blocks[0].source.url, jpg)
+  const text = blocks[blocks.length - 1].text
+  assert.match(text, /IMG_1\.HEIC/)
+  assert.match(text, /^pay this/)
+})
+
+test("receivables payment: an impossible day (31 February) is refused before anything is written", async () => {
+  const { recordArPayment } = await import("../ar-payments")
+  const db = new FakeDb()
+  const r: any = await recordArPayment(db as any, { invoiceId: 1, amount: 10, idempotencyKey: "test-feb31-key", paymentDate: "2026-02-31" })
+  assert.equal(r.status ?? r.code, 400)
+  assert.match(JSON.stringify(r), /paymentDate must be YYYY-MM-DD/)
+})

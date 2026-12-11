@@ -22,6 +22,7 @@
 // anything is written (409 OVERPAYMENT_NO_CUSTOMER).
 // The credit payment methods ("customer_credit", "supplier_credit") are not cash and are refused here: a customer
 // credit is used through lib/customer-credit-apply.ts.
+import { isoDay } from "./ai/attachments"
 import { computeArStatus } from "./ar-status"
 import { isCancelledInvoice, isReplacedInvoice, CANCELLED_PAYMENT_MESSAGE, REPLACED_PAYMENT_MESSAGE } from "./ar-live"
 import { CUSTOMER_CREDIT_PAYMENT_METHOD } from "./credit-apply"
@@ -107,10 +108,10 @@ export async function recordArPayment(supabase: any, body: any, options: ArPayme
   // Optional payment date (YYYY-MM-DD), e.g. a post-dated cheque chosen on the assistant's card; else today.
   let paymentDate = new Date().toISOString().split("T")[0]
   if (body?.paymentDate !== undefined && body?.paymentDate !== null && body?.paymentDate !== "") {
-    if (typeof body.paymentDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(body.paymentDate) || Number.isNaN(Date.parse(body.paymentDate))) {
-      return fail(400, "paymentDate must be YYYY-MM-DD")
-    }
-    paymentDate = body.paymentDate
+    // a real calendar day (Date.parse accepts "2026-02-31"; the database does not, after the invoice was updated)
+    const day = isoDay(body.paymentDate)
+    if (!day) return fail(400, "paymentDate must be YYYY-MM-DD")
+    paymentDate = day
   }
 
   // scheduleId: only a persisted schedule (integer id) is written to payment_schedules; client-side

@@ -10,6 +10,29 @@ export type AttachLabels = { attach: string; attachMax: string; uploading: strin
 export const MAX_FILES = 3
 const okType = (f: File) => f.type.startsWith("image/") || f.type === "application/pdf" || /\.pdf$/i.test(f.name)
 
+// Phone photos are big (and iPhones may send HEIC, which the AI cannot read): a photo is redrawn as a JPEG of at
+// most 1600 px before upload, which keeps it readable and well under the AI's size limit. If the browser cannot
+// open the photo, it is uploaded as it is (the AI then only sees its name).
+async function shrink(file: File): Promise<File> {
+  if (!file.type.startsWith("image/") || file.type === "image/gif" || typeof createImageBitmap !== "function") return file
+  try {
+    const bmp = await createImageBitmap(file)
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height))
+    const canvas = document.createElement("canvas")
+    canvas.width = Math.max(1, Math.round(bmp.width * scale))
+    canvas.height = Math.max(1, Math.round(bmp.height * scale))
+    const ctx = canvas.getContext("2d")
+    if (!ctx) return file
+    ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height)
+    bmp.close?.()
+    const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.85))
+    if (!blob) return file
+    return new File([blob], `${file.name.replace(/\.[^.]*$/, "") || "photo"}.jpg`, { type: "image/jpeg" })
+  } catch {
+    return file
+  }
+}
+
 async function upload(file: File): Promise<string | null> {
   const form = new FormData()
   form.append("file", file)
@@ -40,9 +63,10 @@ export function useAttachments(labels: AttachLabels) {
     if (wanted.length > room) setError(labels.attachMax)
     for (const f of wanted.slice(0, Math.max(0, room))) {
       setUploading((n) => n + 1)
-      const url = await upload(f)
+      const ready = await shrink(f)
+      const url = await upload(ready)
       setUploading((n) => n - 1)
-      if (url) setFiles((l) => [...l, { url, name: f.name, type: f.type || (/\.pdf$/i.test(f.name) ? "application/pdf" : "image/jpeg") }])
+      if (url) setFiles((l) => [...l, { url, name: ready.name, type: ready.type || (/\.pdf$/i.test(ready.name) ? "application/pdf" : "") }])
       else setError(labels.fileFailed)
     }
   }

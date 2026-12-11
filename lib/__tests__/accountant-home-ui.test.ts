@@ -185,3 +185,12 @@ test("CEO chat: same AI Assistant name and icon, 📎 files sent with the histor
   assert.match(card, /proposal\.chequeDate/)
   assert.match(card, /isReceiptUrl\(proposal\.receiptUrl\)/)
 })
+
+test("closing and reopening the chat: each card starts from what already happened to it (no second Confirm)", () => {
+  const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8")
+  assert.match(read("components/accountant-home/chat-sheet.tsx"), /outcome=\{m\.outcomes\?\.\[i\]\}/)
+  const cards = read("components/accountant-home/proposals.tsx")
+  assert.match(cards, /useState<State>\(\(\) => stateFrom\(outcome\)\)/)
+  assert.match(cards, /o\?\.state === "confirmed" \? \{ kind: "done"/)
+  assert.match(cards, /o\?\.state === "cancelled" \? \{ kind: "cancelled" \}/)
+})

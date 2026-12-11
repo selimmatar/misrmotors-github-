@@ -56,15 +56,21 @@ export function BillResults({ results, lang }: { results: BillResult[]; lang: La
 
 type State = { kind: "open" } | { kind: "saving" } | { kind: "done"; message: string; results?: BillResult[] } | { kind: "cancelled" } | { kind: "failed"; message: string; results?: BillResult[] }
 
-export function ChatProposalCard({ proposal, lang, onOutcome }: { proposal: ChatProposal; lang: Lang; onOutcome: (o: CardOutcome) => void }) {
+// the chat window can be closed and opened again: a card starts from what already happened to it, so a
+// confirmed or cancelled card never offers Confirm a second time
+const stateFrom = (o?: CardOutcome): State =>
+  o?.state === "confirmed" ? { kind: "done", message: o.message } : o?.state === "cancelled" ? { kind: "cancelled" } : o?.state === "failed" ? { kind: "failed", message: o.message } : { kind: "open" }
+
+export function ChatProposalCard({ proposal, lang, onOutcome, outcome }: { proposal: ChatProposal; lang: Lang; onOutcome: (o: CardOutcome) => void; outcome?: CardOutcome }) {
   const c = COPY[lang]
-  const [state, setStateRaw] = useState<State>({ kind: "open" })
+  const [state, setStateRaw] = useState<State>(() => stateFrom(outcome))
   const [file, setFile] = useState<File | null>(null)
   // a file the person attached in the chat comes on the card as the receipt (they can pick another)
   const chatReceipt = isReceiptUrl((proposal as any).receiptUrl) ? ((proposal as any).receiptUrl as string) : null
   const [receiptUrl, setReceiptUrl] = useState<string | null>(chatReceipt)
   // the payment date: the person chooses it (post-dated cheques); today by default
-  const [payDate, setPayDate] = useState(cairoDay)
+  // null = not touched: the payment gets the day Confirm is pressed (a card can stay open past midnight)
+  const [payDate, setPayDate] = useState<string | null>(null)
   const inFlight = useRef(false)
   const needsReceipt = proposal.kind === "payment" || proposal.kind === "supplier_bills"
   const setState = (s: State) => {
@@ -87,7 +93,7 @@ export function ChatProposalCard({ proposal, lang, onOutcome }: { proposal: Chat
         url = up.url
         setReceiptUrl(url)
       }
-      const sent = proposal.kind === "payment" ? { ...proposal, paymentDate: payDate } : proposal
+      const sent = proposal.kind === "payment" ? { ...proposal, paymentDate: payDate || cairoDay() } : proposal
       const out = await confirmProposal(sent, url, c.genericError)
       if (out.ok) setState({ kind: "done", message: out.message || c.saved, results: out.results })
       else setState({ kind: "failed", message: out.message || c.paidSome, results: out.results })
@@ -142,9 +148,9 @@ export function ChatProposalCard({ proposal, lang, onOutcome }: { proposal: Chat
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <label className="flex items-center gap-1.5">
             <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" /> {c.payDate}
-            <input type="date" required value={payDate} onChange={(e) => setPayDate(e.target.value || cairoDay())} className="min-h-9 rounded-md border bg-background px-2" dir="ltr" />
+            <input type="date" required value={payDate || cairoDay()} onChange={(e) => setPayDate(e.target.value || null)} className="min-h-9 rounded-md border bg-background px-2" dir="ltr" />
           </label>
-          {p.chequeDate && p.chequeDate !== payDate && (
+          {p.chequeDate && p.chequeDate !== (payDate || cairoDay()) && (
             <button type="button" onClick={() => setPayDate(p.chequeDate)} className="min-h-9 rounded-full border px-3 hover:border-primary hover:text-primary">
               {fill(c.useChequeDate, { d: p.chequeDate })}
             </button>

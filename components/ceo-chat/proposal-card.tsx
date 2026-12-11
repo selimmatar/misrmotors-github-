@@ -32,7 +32,8 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
   const chatReceipt = proposal.kind === "payment" && isReceiptUrl(proposal.receiptUrl) ? proposal.receiptUrl! : null
   const [receiptUrl, setReceiptUrl] = useState<string | null>(chatReceipt)
   // the person chooses the payment date: today by default, the cheque date one tap away
-  const [payDate, setPayDate] = useState(cairoDay)
+  // null = not touched: the payment gets the day Confirm is pressed (a card can stay open past midnight)
+  const [payDate, setPayDate] = useState<string | null>(null)
   // a second tap before the first answer comes back does nothing (as the payment screens' in-flight guards)
   const inFlight = useRef(false)
   const Icon =
@@ -73,7 +74,7 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
         url = upBody.url as string
         setReceiptUrl(url)
       }
-      const res = await fetch("/api/ai/ceo-chat/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proposal: proposal.kind === "payment" ? { ...proposal, paymentDate: payDate } : proposal, ...(url ? { receiptUrl: url } : {}) }) })
+      const res = await fetch("/api/ai/ceo-chat/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proposal: proposal.kind === "payment" ? { ...proposal, paymentDate: payDate || cairoDay() } : proposal, ...(url ? { receiptUrl: url } : {}) }) })
       const body = await res.json().catch(() => ({}))
       if (!res.ok || !body.ok) setState({ kind: "failed", message: body.error || t("message.error") })
       else setState({ kind: "done", message: body.message || t("ceo.card-done") })
@@ -209,9 +210,9 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <label className="flex items-center gap-2">
                   <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" /> {c.payDate}
-                  <input type="date" required value={payDate} onChange={(e) => setPayDate(e.target.value || cairoDay())} className="min-h-9 rounded-md border bg-background px-2 text-xs" dir="ltr" />
+                  <input type="date" required value={payDate || cairoDay()} onChange={(e) => setPayDate(e.target.value || null)} className="min-h-9 rounded-md border bg-background px-2 text-xs" dir="ltr" />
                 </label>
-                {proposal.chequeDate && proposal.chequeDate !== payDate && (
+                {proposal.chequeDate && proposal.chequeDate !== (payDate || cairoDay()) && (
                   <button type="button" onClick={() => setPayDate(proposal.chequeDate!)} className="rounded-full border px-2 py-1 hover:bg-muted">
                     {fill(c.useChequeDate, { d: proposal.chequeDate })}
                   </button>

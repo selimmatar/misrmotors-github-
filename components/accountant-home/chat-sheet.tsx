@@ -104,7 +104,7 @@ export function ChatSheet({ lang, chat, onClose }: { lang: Lang; chat: Chat; onC
                 <div className="min-w-0 max-w-[85%] rounded-2xl rounded-ss-sm bg-card px-3 py-2 text-foreground shadow-sm">
                   {m.content ? <ChatText text={stripCardLines(m.content)} /> : <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label={c.thinking} />}
                   {m.proposals?.map((p, i) => (
-                    <ChatProposalCard key={i} proposal={p} lang={lang} onOutcome={(o) => chat.setOutcome(m.id, i, o)} />
+                    <ChatProposalCard key={i} proposal={p} lang={lang} outcome={m.outcomes?.[i]} onOutcome={(o) => chat.setOutcome(m.id, i, o)} />
                   ))}
                 </div>
               </div>
