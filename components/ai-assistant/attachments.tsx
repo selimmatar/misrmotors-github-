@@ -119,7 +119,7 @@ export function PendingFiles({ files, uploading, error, onRemove, labels }: { fi
             // eslint-disable-next-line @next/next/no-img-element
             <img src={f.url} alt="" className="h-8 w-8 rounded object-cover" />
           ) : (
-            <FileText className="h-5 w-5 shrink-0 text-red-600" aria-hidden="true" />
+            <FileText className="h-5 w-5 shrink-0 text-destructive" aria-hidden="true" />
           )}
           <span className="truncate" dir="auto">{f.name}</span>
           <button type="button" onClick={() => onRemove(i)} aria-label={`${labels.removeFile}: ${f.name}`} className="flex h-7 w-7 shrink-0 items-center justify-center rounded hover:bg-muted">
