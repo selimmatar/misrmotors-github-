@@ -263,6 +263,7 @@ export function SingleCard({ single, lang, onAsk, onLater, onOpenPage }: { singl
       </dl>
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => onAsk(ask)}>{overdue ? c.overdueButton : c.invoiceButton}</Button>
+        {overdue && <Button variant="outline" onClick={() => onAsk(fill(c.overdueRemindAsk, { c: d.customer }))}>{c.overdueRemind}</Button>}
         <Button variant="ghost" size="sm" onClick={onLater}>{c.later}</Button>
         <Button variant="ghost" size="sm" onClick={onOpenPage}>{c.openPage}</Button>
       </div>

@@ -151,9 +151,37 @@ test("defaultMethod: last method when all ticked bills agree, else bank transfer
   assert.equal(defaultMethod(bills, new Set()), "bank_transfer")
 })
 
-test("overdue card asks the assistant about late invoices and promises no e-mail", () => {
+test("overdue card: one button asks about late invoices, the other only prepares a reminder card (nothing sent without Confirm)", () => {
   for (const l of ["ar", "en"] as const) {
     assert.doesNotMatch(COPY[l].overdueAsk + COPY[l].overdueButton + COPY[l].overdueWhy, /e-?mail|بريد/i)
   }
   assert.match(COPY.en.overdueAsk, /late invoices/)
+  assert.match(COPY.en.overdueRemindAsk, /^Prepare a payment reminder/)
+  assert.match(COPY.ar.overdueRemindAsk, /^جهِّز/)
+})
+
+test("AI Assistant chat: the bar opens a full-screen chat with the approved name, 📎 and a close button", () => {
+  const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8")
+  const sheet = read("components/accountant-home/chat-sheet.tsx")
+  assert.match(sheet, /fixed inset-0/)
+  assert.match(sheet, /AttachButton/)
+  assert.match(sheet, /aria-label=\{c\.close\}/)
+  assert.equal(COPY.ar.assistantName, "المساعد الذكي")
+  assert.equal(COPY.en.assistantName, "AI Assistant")
+  assert.match(read("components/accountant-home/accountant-home.tsx"), /<AskBar/)
+  assert.doesNotMatch(read("components/accountant-home/accountant-home.tsx"), /AskBox/)
+})
+
+test("CEO chat: same AI Assistant name and icon, 📎 files sent with the history, payment date and chat receipt on its card", () => {
+  const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8")
+  const page = read("components/modules/ceo-chat-assistant.tsx")
+  assert.match(page, /<AssistantIcon/)
+  assert.match(page, /c\.assistantName/)
+  assert.match(page, /<AttachButton/)
+  assert.match(page, /attachments: m\.attachments/)
+  const card = read("components/ceo-chat/proposal-card.tsx")
+  assert.match(card, /paymentDate: payDate/)
+  assert.match(card, /type="date"/)
+  assert.match(card, /proposal\.chequeDate/)
+  assert.match(card, /isReceiptUrl\(proposal\.receiptUrl\)/)
 })

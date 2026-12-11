@@ -3,17 +3,20 @@
 // A card for an action the CEO chat proposes (owner request, 2026-11-14). Nothing is saved until Confirm:
 // it posts the card to /api/ai/ceo-chat/confirm, which runs the normal screen route with the person's login.
 import { useRef, useState } from "react"
-import { Check, Loader2, StickyNote, ShoppingCart, FileText, Mail, X, ThumbsUp, ThumbsDown, Banknote, Paperclip } from "lucide-react"
+import { Check, Loader2, StickyNote, ShoppingCart, FileText, Mail, X, ThumbsUp, ThumbsDown, Banknote, Paperclip, CalendarDays } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Money } from "@/components/erp/money"
 import { useI18n } from "@/lib/i18n-context"
 import type { Proposal } from "@/lib/ai/ceo-tools"
 import type { CardOutcome } from "@/lib/ai/card-notes"
+import { isReceiptUrl } from "@/lib/ai/attachments"
+import { COPY, cairoDay, fill } from "@/components/accountant-home/copy"
 
 type State = { kind: "open" } | { kind: "saving" } | { kind: "done"; message: string } | { kind: "cancelled" } | { kind: "failed"; message: string }
 
 export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOutcome?: (o: CardOutcome) => void }) {
-  const { t } = useI18n()
+  const { t, language } = useI18n()
+  const c = COPY[language === "ar" ? "ar" : "en"]
   const [state, setStateRaw] = useState<State>({ kind: "open" })
   // tell the chat what happened, so the next question is answered knowing the card was saved, cancelled or failed
   const setState = (s: State) => {
@@ -25,7 +28,11 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
   // a payment card needs the receipt (as on the payment screens); it is uploaded once and reused on Retry
   const needsReceipt = proposal.kind === "payment"
   const [receiptFile, setReceiptFile] = useState<File | null>(null)
-  const [receiptUrl, setReceiptUrl] = useState<string | null>(null)
+  // a photo / PDF attached in the chat comes on the card as its receipt; the person can still pick another
+  const chatReceipt = proposal.kind === "payment" && isReceiptUrl(proposal.receiptUrl) ? proposal.receiptUrl! : null
+  const [receiptUrl, setReceiptUrl] = useState<string | null>(chatReceipt)
+  // the person chooses the payment date: today by default, the cheque date one tap away
+  const [payDate, setPayDate] = useState(cairoDay)
   // a second tap before the first answer comes back does nothing (as the payment screens' in-flight guards)
   const inFlight = useRef(false)
   const Icon =
@@ -66,7 +73,7 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
         url = upBody.url as string
         setReceiptUrl(url)
       }
-      const res = await fetch("/api/ai/ceo-chat/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proposal, ...(url ? { receiptUrl: url } : {}) }) })
+      const res = await fetch("/api/ai/ceo-chat/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proposal: proposal.kind === "payment" ? { ...proposal, paymentDate: payDate } : proposal, ...(url ? { receiptUrl: url } : {}) }) })
       const body = await res.json().catch(() => ({}))
       if (!res.ok || !body.ok) setState({ kind: "failed", message: body.error || t("message.error") })
       else setState({ kind: "done", message: body.message || t("ceo.card-done") })
@@ -198,18 +205,37 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
             </p>
           )}
           {state.kind === "open" || state.kind === "failed" ? (
-            <label className="flex flex-wrap items-center gap-2 text-xs">
-              <Paperclip className="w-3.5 h-3.5" aria-hidden="true" /> {t("ceo.card-receipt")}
-              <input
-                type="file"
-                accept="image/*,application/pdf"
-                className="max-w-full text-xs"
-                onChange={(e) => {
-                  setReceiptFile(e.target.files?.[0] || null)
-                  setReceiptUrl(null)
-                }}
-              />
-            </label>
+            <>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <label className="flex items-center gap-2">
+                  <CalendarDays className="w-3.5 h-3.5" aria-hidden="true" /> {c.payDate}
+                  <input type="date" required value={payDate} onChange={(e) => setPayDate(e.target.value || cairoDay())} className="min-h-9 rounded-md border bg-background px-2 text-xs" dir="ltr" />
+                </label>
+                {proposal.chequeDate && proposal.chequeDate !== payDate && (
+                  <button type="button" onClick={() => setPayDate(proposal.chequeDate!)} className="rounded-full border px-2 py-1 hover:bg-muted">
+                    {fill(c.useChequeDate, { d: proposal.chequeDate })}
+                  </button>
+                )}
+              </div>
+              {chatReceipt && receiptUrl === chatReceipt && !receiptFile && (
+                <p className="text-xs text-emerald-700 dark:text-emerald-400">
+                  <a href={chatReceipt} target="_blank" rel="noreferrer" className="underline">{c.receiptAttached}</a>
+                </p>
+              )}
+              <label className="flex flex-wrap items-center gap-2 text-xs">
+                <Paperclip className="w-3.5 h-3.5" aria-hidden="true" /> {chatReceipt ? c.receiptChange : t("ceo.card-receipt")}
+                <input
+                  type="file"
+                  accept="image/*,application/pdf"
+                  className="max-w-full text-xs"
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0] || null
+                    setReceiptFile(picked)
+                    setReceiptUrl(picked ? null : chatReceipt)
+                  }}
+                />
+              </label>
+            </>
           ) : null}
         </div>
       )}

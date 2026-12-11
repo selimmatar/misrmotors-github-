@@ -2,12 +2,14 @@
 // One place that sends a card to /api/ai/accountant-chat/confirm (nothing is saved before this), plus the card shown
 // under an assistant answer in the home chat. The home cards' own buttons use confirmProposal() too.
 import { useRef, useState } from "react"
-import { Check, Loader2, Paperclip, X } from "lucide-react"
+import { CalendarDays, Check, Loader2, Paperclip, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { Proposal } from "@/lib/ai/ceo-tools"
 import type { AccountantProposal } from "@/lib/ai/accountant-tools"
 import type { CardOutcome } from "@/lib/ai/card-notes"
-import { COPY, fmtMoney, methodLabel, type Lang } from "./copy"
+import { isReceiptUrl } from "@/lib/ai/attachments"
+import { COPY, cairoDay, fill, fmtMoney, methodLabel, type Lang } from "./copy"
+
 
 export type ChatProposal = AccountantProposal | Proposal
 export type BillResult = { invoiceNumber: string; ok: boolean; message: string }
@@ -58,7 +60,11 @@ export function ChatProposalCard({ proposal, lang, onOutcome }: { proposal: Chat
   const c = COPY[lang]
   const [state, setStateRaw] = useState<State>({ kind: "open" })
   const [file, setFile] = useState<File | null>(null)
-  const [receiptUrl, setReceiptUrl] = useState<string | null>(null)
+  // a file the person attached in the chat comes on the card as the receipt (they can pick another)
+  const chatReceipt = isReceiptUrl((proposal as any).receiptUrl) ? ((proposal as any).receiptUrl as string) : null
+  const [receiptUrl, setReceiptUrl] = useState<string | null>(chatReceipt)
+  // the payment date: the person chooses it (post-dated cheques); today by default
+  const [payDate, setPayDate] = useState(cairoDay)
   const inFlight = useRef(false)
   const needsReceipt = proposal.kind === "payment" || proposal.kind === "supplier_bills"
   const setState = (s: State) => {
@@ -81,7 +87,8 @@ export function ChatProposalCard({ proposal, lang, onOutcome }: { proposal: Chat
         url = up.url
         setReceiptUrl(url)
       }
-      const out = await confirmProposal(proposal, url, c.genericError)
+      const sent = proposal.kind === "payment" ? { ...proposal, paymentDate: payDate } : proposal
+      const out = await confirmProposal(sent, url, c.genericError)
       if (out.ok) setState({ kind: "done", message: out.message || c.saved, results: out.results })
       else setState({ kind: "failed", message: out.message || c.paidSome, results: out.results })
     } finally {
@@ -131,21 +138,55 @@ export function ChatProposalCard({ proposal, lang, onOutcome }: { proposal: Chat
           {p.side === "supplier" && <span> · {methodLabel(p.method, lang)}</span>}
         </p>
       )}
+      {p.kind === "payment" && (state.kind === "open" || state.kind === "failed") && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <label className="flex items-center gap-1.5">
+            <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" /> {c.payDate}
+            <input type="date" required value={payDate} onChange={(e) => setPayDate(e.target.value || cairoDay())} className="min-h-9 rounded-md border bg-background px-2" dir="ltr" />
+          </label>
+          {p.chequeDate && p.chequeDate !== payDate && (
+            <button type="button" onClick={() => setPayDate(p.chequeDate)} className="min-h-9 rounded-full border px-3 hover:border-primary hover:text-primary">
+              {fill(c.useChequeDate, { d: p.chequeDate })}
+            </button>
+          )}
+        </div>
+      )}
+      {p.kind === "payment_reminder" && (
+        <ul className="space-y-0.5 text-xs">
+          {p.invoices.map((i: any) => (
+            <li key={i.invoiceId} className="flex justify-between gap-3 border-b py-1 last:border-0">
+              <span dir="ltr">{i.number} · {i.due}</span>
+              <bdi dir="ltr">{fmtMoney(i.left, lang)}</bdi>
+            </li>
+          ))}
+          <li className="flex justify-between gap-3 pt-1 font-semibold">
+            <span>{c.total}</span>
+            <bdi dir="ltr">{fmtMoney(p.total, lang)}</bdi>
+          </li>
+          <li className="pt-1">{c.reminderTo}: <span dir="ltr">{p.to.join(", ")}</span></li>
+        </ul>
+      )}
       {p.kind === "email" && (
         <p className="text-xs">
           <span dir="ltr">{p.to.join(", ")}</span>
         </p>
       )}
+      {needsReceipt && chatReceipt && receiptUrl === chatReceipt && !file && (state.kind === "open" || state.kind === "failed") && (
+        <p className="flex items-center gap-1.5 text-xs text-emerald-700 dark:text-emerald-400">
+          <Check className="h-3.5 w-3.5" aria-hidden="true" /> {c.receiptAttached}
+        </p>
+      )}
       {needsReceipt && (state.kind === "open" || state.kind === "failed") && (
         <label className="flex flex-wrap items-center gap-2 text-xs">
-          <Paperclip className="h-3.5 w-3.5" aria-hidden="true" /> {c.receipt}
+          <Paperclip className="h-3.5 w-3.5" aria-hidden="true" /> {chatReceipt && receiptUrl === chatReceipt && !file ? c.receiptChange : c.receipt}
           <input
             type="file"
             accept="image/*,application/pdf"
             className="max-w-full text-xs"
             onChange={(e) => {
-              setFile(e.target.files?.[0] || null)
-              setReceiptUrl(null)
+              const picked = e.target.files?.[0] || null
+              setFile(picked)
+              setReceiptUrl(picked ? null : chatReceipt)
             }}
           />
         </label>
