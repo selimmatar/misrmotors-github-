@@ -110,6 +110,7 @@ const text = {
   cardEmail: ["إرسال البريد", "Send the e-mail"],
   cardPay: ["تسجيل الدفعة", "Record the payment"],
   cardQty: ["الكمية", "Qty"],
+  cardNotArrived: ["لم يُستلم بعد، فلن يدخل هذا الإذن:", "Not received yet, so left off this permit:"],
   genericError: ["حدث خطأ. حاول مرة أخرى.", "Something went wrong. Try again."],
   mBank_transfer: ["تحويل بنكي", "Bank transfer"],
   mCash: ["نقداً", "Cash"],

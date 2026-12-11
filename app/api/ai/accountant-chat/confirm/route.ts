@@ -14,6 +14,7 @@ import { AP_PAYMENT_METHODS } from "@/lib/ap-payments"
 import { excludeReplaced } from "@/lib/ar-live"
 import { permitsAwaitingInvoice } from "@/lib/accountant-home/cards"
 import { readAll } from "@/lib/reports/views"
+import { deliverableLines } from "@/lib/ai/accountant-tools"
 import { answer, CARD_KEY, confirmEmail, confirmPayment, isReceiptUrl, markFromChat, pos, refuse, sameDoc, sameUser, sameUserPut } from "@/lib/ai/confirm-helpers"
 
 export const dynamic = "force-dynamic"
@@ -52,18 +53,25 @@ export async function POST(request: Request) {
     if (p.kind === "delivery_permit") {
       const items = Array.isArray(p.items) ? p.items : []
       if (!pos(p.soId) || !pos(p.customerId) || !CARD_KEY.test(String(p.key || "")) || items.length === 0 || items.length > 50) return refuse("This delivery permit card is not valid")
-      for (const it of items) if (!pos(it?.product_id) || !(Number(it?.quantity) > 0) || typeof it?.name !== "string" || !it.name.trim()) return refuse("A line on this card is not valid")
+      for (const it of items) if (!(pos(it?.product_id) || (it?.product_id == null && pos(it?.so_item_id))) || !(Number(it?.quantity) > 0) || typeof it?.name !== "string" || !it.name.trim()) return refuse("A line on this card is not valid")
       const so = await sameDoc(db, "sales_orders", "so_id", "so_number", p.soId, p.soNumber)
       if (!so || Number(so.customer_id) !== Number(p.customerId)) return refuse("This sales order has changed or is gone. Ask again.", 409)
       if (!may("/api/delivery-permits", "POST")) return refuse(NO_ACCESS, 403)
-      // the unit price is the order line's own (what the permit screen sends); one product at two prices is not guessed
-      const lines = await readAll(db, "sales_order_items", "so_item_id, product_id, quantity, unit_price", "so_item_id", (q) => q.eq("so_id", Number(so.so_id)))
-      const prices = new Map<number, number>()
+      // the same rules the card was made with: the order line's own price; outside-bought goods only up to what arrived
+      const { lines } = await deliverableLines(db, Number(so.so_id))
+      const sent: any[] = []
       for (const it of items) {
-        const own = lines.filter((l) => Number(l.product_id) === Number(it.product_id))
-        if (own.length === 0) return refuse("A line on this card is no longer on the sales order. Ask again.", 409)
-        if (new Set(own.map((l) => money(Number(l.unit_price) || 0))).size > 1) return refuse("This order has the same item at different prices. Make the permit on its page.", 409)
-        prices.set(Number(it.product_id), Number(own[0].unit_price) || 0)
+        if (pos(it.product_id)) {
+          const own = lines.find((l) => l.product_id === Number(it.product_id))
+          if (!own) return refuse("A line on this card is no longer open on the sales order. Ask again.", 409)
+          if (Number.isNaN(own.unitPrice)) return refuse("This order has the same item at different prices. Make the permit on its page.", 409)
+          // the permit route caps stock quantities itself
+          sent.push({ productId: Number(it.product_id), productName: it.name, quantity: Number(it.quantity), unitPrice: own.unitPrice, total: money(Number(it.quantity) * own.unitPrice) })
+        } else {
+          const own = lines.find((l) => l.so_item_id === Number(it.so_item_id))
+          if (!own || Number(it.quantity) > own.quantity + 0.005) return refuse(`More of ${own?.name || it.name} than has been received and not yet delivered. Ask again.`, 409)
+          sent.push({ productId: null, productName: own.name, outsourcedName: own.name, supplierName: own.supplierName, quantity: Number(it.quantity), unitPrice: own.unitPrice, total: money(Number(it.quantity) * own.unitPrice) })
+        }
       }
       const body = {
         salesOrderId: Number(so.so_id),
@@ -72,10 +80,7 @@ export async function POST(request: Request) {
         recipientPhone: String(p.recipientPhone ?? ""),
         deliveryAddress: String(p.deliveryAddress ?? ""),
         // exactly what the screen's create form sends for each line
-        items: items.map((it: any) => {
-          const unitPrice = prices.get(Number(it.product_id)) || 0
-          return { productId: Number(it.product_id), productName: it.name, quantity: Number(it.quantity), unitPrice, total: money(Number(it.quantity) * unitPrice) }
-        }),
+        items: sent,
       }
       // the permit route has no replay key, so the card claims its own key first (the same UNIQUE row the payment routes claim)
       const OP = "accountant_chat_delivery_permit"

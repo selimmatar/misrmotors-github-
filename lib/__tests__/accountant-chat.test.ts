@@ -81,6 +81,33 @@ test("propose_delivery_permit proposes only quantity not yet on a permit", async
   assert.deepEqual(none.result, { error: "Everything on SO-4 is already on a delivery permit" })
 })
 
+test("propose_delivery_permit: outside-bought lines go on only once received, up to what arrived", async () => {
+  const db = seed({
+    sales_orders: [{ so_id: 6, so_number: "SO-6", customer_id: 5 }],
+    sales_order_items: [
+      { so_item_id: 11, so_id: 6, product_id: null, outsourced_name: "Water cart", outsourced_description: "Supplier: AMA | x", quantity: 7, unit_price: 14200, item_type: "outsourced" },
+      { so_item_id: 12, so_id: 6, product_id: null, outsourced_name: "Grease pump", quantity: 8, unit_price: 900, item_type: "outsourced" },
+      { so_item_id: 13, so_id: 6, product_id: null, outsourced_name: "Hose", quantity: 5, unit_price: 50, item_type: "outsourced" },
+    ],
+    purchase_order_items: [{ po_item_id: 101, source_so_item_id: 11 }, { po_item_id: 103, source_so_item_id: 13 }],
+    goods_receipt_lines: [{ id: 1, po_item_id: 101, quantity_received: 7 }, { id: 2, po_item_id: 103, quantity_received: 3 }],
+    delivery_permits: [{ permit_id: 1, permit_no: "DP-1", status: "DELIVERED", sales_order_id: 6 }],
+    delivery_permit_items: [{ item_id: 1, permit_id: 1, product_id: null, item_name_snapshot: "Hose", quantity: 1 }],
+  })
+  const out: any = await run(db, "propose_delivery_permit", { so_number: "SO-6" })
+  assert.deepEqual(out.proposal.items, [
+    { product_id: null, so_item_id: 11, name: "Water cart", quantity: 7, warehouse_id: null },
+    { product_id: null, so_item_id: 13, name: "Hose", quantity: 2, warehouse_id: null },
+  ])
+  assert.deepEqual(out.proposal.notArrived, ["Grease pump"])
+  // nothing received at all: says so, never "already on a permit"
+  db.tables.goods_receipt_lines.length = 0
+  const none: any = await run(db, "propose_delivery_permit", { so_number: "SO-6" })
+  assert.equal(none.proposal, undefined)
+  assert.match(none.result.error, /not been received yet/)
+  assert.match(none.result.error, /Water cart/)
+})
+
 test("propose_invoice_from_delivery lists only permits not yet invoiced", async () => {
   const db = seed({
     delivery_permits: [
