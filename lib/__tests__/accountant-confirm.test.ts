@@ -137,6 +137,21 @@ test("confirm delivery_permit: saves through the permit route with the order's u
   assert.deepEqual([item.product_id, item.quantity, item.unit_price, item.total, item.item_name_snapshot], [7, 4, 1500, 6000, "Drill 20V"])
 })
 
+test("confirm delivery_permit: an outside-bought line saves with the order price, its name and supplier; more than arrived → 409", async () => {
+  const db = seed()
+  db.tables.sales_order_items.push({ so_item_id: 2, so_id: 4, product_id: null, outsourced_name: "Water cart", outsourced_description: "Supplier: AMA | x", quantity: 7, unit_price: 14200, item_type: "outsourced" })
+  db.tables.purchase_order_items = [{ po_item_id: 101, source_so_item_id: 2 }]
+  db.tables.goods_receipt_lines = [{ id: 1, po_item_id: 101, quantity_received: 5 }]
+  const line = (quantity: number) => ({ product_id: null, so_item_id: 2, name: "Water cart", quantity, warehouse_id: null })
+  const over = await confirm(permitCard({ key: "chat-oooooo-1", items: [line(6)] }), ACC)
+  assert.equal(over.status, 409)
+  assert.equal(db.tables.delivery_permit_items.length, 0)
+  const r = await confirm(permitCard({ key: "chat-oooooo-2", items: [line(5)] }), ACC)
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  const item = db.tables.delivery_permit_items[0]
+  assert.deepEqual([item.product_id, item.quantity, item.unit_price, item.total, item.item_name_snapshot, item.outsourced_name], [null, 5, 14200, 71000, "Water cart", "AMA"])
+})
+
 test("confirm invoice_from_delivery: a DELIVERED permit is refused (only APPROVED is invoiced)", async () => {
   const db = seed()
   db.tables.delivery_permits[0].status = "DELIVERED"

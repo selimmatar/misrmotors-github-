@@ -15,7 +15,7 @@ type Db = any
 type ApMethod = (typeof AP_PAYMENT_METHODS)[number]
 
 export type AccountantProposal =
-  | { kind: "delivery_permit"; title: string; key: string; soId: number; soNumber: string; customerId: number; recipientName: string; recipientPhone: string; deliveryAddress: string; items: { product_id: number | null; name: string; quantity: number; warehouse_id: number | null }[] }
+  | { kind: "delivery_permit"; title: string; key: string; soId: number; soNumber: string; customerId: number; recipientName: string; recipientPhone: string; deliveryAddress: string; items: { product_id: number | null; so_item_id?: number; name: string; quantity: number; warehouse_id: number | null }[]; notArrived?: string[] }
   | { kind: "permit_approve"; title: string; permitId: number; number: string; customer: string }
   | { kind: "invoice_from_delivery"; title: string; soNumber: string; permitIds: number[]; permitNumbers: string[]; total: number }
   | { kind: "supplier_bills"; title: string; method: ApMethod; bills: { invoiceId: number; invoiceNumber: string; amount: number; paidBefore: number; key: string }[]; total: number }
@@ -76,36 +76,93 @@ async function salesOrderByNumber(db: Db, soNumber: unknown) {
   return oneByNumber(rows, "so_number", String(soNumber || ""))
 }
 
-/** What is left of each stock line of a sales order that is not on a permit yet (the quantity rule of POST /api/delivery-permits). */
+export type DeliverableLine = { product_id: number | null; so_item_id: number | null; name: string; quantity: number; unitPrice: number; supplierName: string | null; warehouse_id: number | null }
+
+/**
+ * What can still go on a delivery permit for a sales order, by the permit screen's rules:
+ * - a stock line: what is left of the order line (POST /api/delivery-permits caps it again);
+ * - an outside-bought line: only what has been received so far (its PO lines' goods receipts), or all of it once
+ *   the line is marked fulfilled (owner rule 2026-11-12: the accountant makes permits only from received goods).
+ * `notArrived` names the outside-bought lines with nothing received yet. Shared with the confirm route.
+ */
+export async function deliverableLines(db: Db, soId: number): Promise<{ lines: DeliverableLine[]; notArrived: string[] }> {
+  const all = await readAll(db, "sales_order_items", "so_item_id, product_id, quantity, unit_price, outsourced_name, outsourced_description, fulfilled_at", "so_item_id", (q) => q.eq("so_id", soId))
+  const permits = (await readAll(db, "delivery_permits", "permit_id, status", "permit_id", (q) => q.eq("sales_order_id", soId))).filter((p) => p.status !== "REJECTED")
+  const used = new Map<string, number>()
+  if (permits.length) {
+    const ids = permits.map((p) => Number(p.permit_id))
+    const items = await readAll(db, "delivery_permit_items", "item_id, permit_id, product_id, item_name_snapshot, quantity", "item_id", (q) => q.in("permit_id", ids))
+    for (const it of items) {
+      const k = lineKey(it.product_id ? Number(it.product_id) : null, it.item_name_snapshot)
+      used.set(k, (used.get(k) || 0) + num(it.quantity))
+    }
+    // a returned quantity is not with the customer: it may go out again
+    for (const [k, qty] of returnedByKey(await loadReturnLines(db, ids))) if (used.has(k)) used.set(k, Math.max(0, (used.get(k) || 0) - qty))
+  }
+  const take = (k: string, want: number) => {
+    const free = Math.max(0, want - (used.get(k) || 0))
+    used.set(k, Math.max(0, (used.get(k) || 0) - want))
+    return money(free)
+  }
+  const lines: DeliverableLine[] = []
+  const notArrived: string[] = []
+
+  // stock lines, one per product
+  const stockLines = all.filter((l) => l.product_id)
+  const ordered = new Map<number, { qty: number; prices: Set<number> }>()
+  for (const l of stockLines) {
+    const cur = ordered.get(Number(l.product_id)) || { qty: 0, prices: new Set<number>() }
+    cur.qty += num(l.quantity)
+    cur.prices.add(money(num(l.unit_price)))
+    ordered.set(Number(l.product_id), cur)
+  }
+  const productIds = [...ordered.keys()]
+  const products = productIds.length ? await readAll(db, "products", "product_id, product_name", "product_id", (q) => q.in("product_id", productIds)) : []
+  const stock = productIds.length ? await readAll(db, "inventory", "inventory_id, product_id, warehouse_id, quantity, is_returned", "inventory_id", (q) => q.in("product_id", productIds)) : []
+  const productName = new Map<number, string>(products.map((p) => [Number(p.product_id), String(p.product_name ?? "")]))
+  for (const [productId, { qty, prices }] of ordered) {
+    const remaining = take(lineKey(productId, null), qty)
+    if (remaining <= EPS) continue
+    // the warehouse with the most of this product on hand; none when it is not in stock anywhere
+    const best = stock.filter((s) => Number(s.product_id) === productId && !s.is_returned && num(s.quantity) > 0).sort((a, b) => num(b.quantity) - num(a.quantity))[0]
+    lines.push({ product_id: productId, so_item_id: null, name: productName.get(productId) || `Product ${productId}`, quantity: remaining, unitPrice: prices.size === 1 ? [...prices][0] : NaN, supplierName: null, warehouse_id: best ? Number(best.warehouse_id) : null })
+  }
+
+  // outside-bought lines: received so far through their PO lines
+  const outsourced = all.filter((l) => !l.product_id)
+  const received = new Map<number, number>()
+  if (outsourced.length) {
+    const poLines = await readAll(db, "purchase_order_items", "po_item_id, source_so_item_id", "po_item_id", (q) => q.in("source_so_item_id", outsourced.map((l) => Number(l.so_item_id))))
+    const soItemOf = new Map<number, number>(poLines.map((l) => [Number(l.po_item_id), Number(l.source_so_item_id)]))
+    if (soItemOf.size) {
+      const got = await readAll(db, "goods_receipt_lines", "id, po_item_id, quantity_received", "id", (q) => q.in("po_item_id", [...soItemOf.keys()]))
+      for (const r of got) {
+        const so = soItemOf.get(Number(r.po_item_id))
+        if (so) received.set(so, (received.get(so) || 0) + num(r.quantity_received))
+      }
+    }
+  }
+  for (const l of outsourced) {
+    const name = String(l.outsourced_name || "").trim()
+    const arrived = received.get(Number(l.so_item_id)) || 0
+    if (!l.fulfilled_at && arrived <= EPS) { notArrived.push(name); continue }
+    const remaining = take(lineKey(null, name), l.fulfilled_at ? num(l.quantity) : Math.min(num(l.quantity), arrived))
+    if (remaining <= EPS) continue
+    const supplier = String(l.outsourced_description || "").match(/Supplier:\s*([^|]+)/)
+    lines.push({ product_id: null, so_item_id: Number(l.so_item_id), name, quantity: remaining, unitPrice: money(num(l.unit_price)), supplierName: supplier ? supplier[1].trim() : null, warehouse_id: null })
+  }
+  return { lines, notArrived }
+}
+
+/** A permit card for what can go out now: stock lines left, and outside-bought goods already received. */
 async function proposeDeliveryPermit(db: Db, args: any): Promise<AccountantProposal | { error: string }> {
   const found = await salesOrderByNumber(db, args?.so_number)
   if ("error" in found) return { error: `${found.error} among the sales orders` }
   const so = found.row
   const soId = Number(so.so_id)
-  const lines = (await readAll(db, "sales_order_items", "so_item_id, product_id, quantity", "so_item_id", (q) => q.eq("so_id", soId))).filter((l) => l.product_id)
-  const permits = (await readAll(db, "delivery_permits", "permit_id, status", "permit_id", (q) => q.eq("sales_order_id", soId))).filter((p) => p.status !== "REJECTED")
-  const used = new Map<string, number>()
-  if (permits.length) {
-    const ids = permits.map((p) => Number(p.permit_id))
-    const items = await readAll(db, "delivery_permit_items", "item_id, permit_id, product_id, quantity", "item_id", (q) => q.in("permit_id", ids))
-    for (const it of items) if (it.product_id) used.set(lineKey(Number(it.product_id), null), (used.get(lineKey(Number(it.product_id), null)) || 0) + num(it.quantity))
-    // a returned quantity is not with the customer: it may go out again
-    for (const [k, qty] of returnedByKey(await loadReturnLines(db, ids))) if (used.has(k)) used.set(k, Math.max(0, (used.get(k) || 0) - qty))
-  }
-  const ordered = new Map<number, number>()
-  for (const l of lines) ordered.set(Number(l.product_id), (ordered.get(Number(l.product_id)) || 0) + num(l.quantity))
-  const productIds = [...ordered.keys()]
-  const products = productIds.length ? await readAll(db, "products", "product_id, product_name", "product_id", (q) => q.in("product_id", productIds)) : []
-  const stock = productIds.length ? await readAll(db, "inventory", "inventory_id, product_id, warehouse_id, quantity, is_returned", "inventory_id", (q) => q.in("product_id", productIds)) : []
-  const productName = new Map<number, string>(products.map((p) => [Number(p.product_id), String(p.product_name ?? "")]))
-  const items: { product_id: number | null; name: string; quantity: number; warehouse_id: number | null }[] = []
-  for (const [productId, qty] of ordered) {
-    const remaining = money(qty - (used.get(lineKey(productId, null)) || 0))
-    if (remaining <= EPS) continue
-    // the warehouse with the most of this product on hand; none when it is not in stock anywhere
-    const best = stock.filter((s) => Number(s.product_id) === productId && !s.is_returned && num(s.quantity) > 0).sort((a, b) => num(b.quantity) - num(a.quantity))[0]
-    items.push({ product_id: productId, name: productName.get(productId) || `Product ${productId}`, quantity: remaining, warehouse_id: best ? Number(best.warehouse_id) : null })
-  }
+  const { lines, notArrived } = await deliverableLines(db, soId)
+  const items = lines.map((l) => ({ product_id: l.product_id, ...(l.so_item_id ? { so_item_id: l.so_item_id } : {}), name: l.name, quantity: l.quantity, warehouse_id: l.warehouse_id }))
+  if (!items.length && notArrived.length) return { error: `Nothing on ${so.so_number} can go out: these have not been received yet: ${notArrived.join(", ")}` }
   if (!items.length) return { error: `Everything on ${so.so_number} is already on a delivery permit` }
   const customer = (await customerNames(db)).get(Number(so.customer_id)) || ""
   return {
@@ -119,6 +176,7 @@ async function proposeDeliveryPermit(db: Db, args: any): Promise<AccountantPropo
     recipientPhone: String(so.delivery_contact_phone || ""),
     deliveryAddress: String(so.delivery_address || ""),
     items,
+    ...(notArrived.length ? { notArrived } : {}),
   }
 }
 
@@ -233,7 +291,7 @@ function specs(): Spec[] {
     reused("propose_email"),
     {
       name: "propose_delivery_permit",
-      description: "Propose a new delivery permit for a sales order with the quantity of each stock line that is not on a permit yet (warehouse picked from stock). Recipient, phone and address come from the order. Shown to the user to confirm; nothing is saved before.",
+      description: "Propose a new delivery permit for a sales order with what can go out now: each stock line not on a permit yet, and outside-bought (outsourced) lines only up to what has been received. Lines not received yet are left off and named in notArrived; tell the user. Recipient, phone and address come from the order. Shown to the user to confirm; nothing is saved before.",
       schema: { type: "object", properties: { so_number: STRING }, required: ["so_number"] },
       run: proposing(proposeDeliveryPermit),
     },

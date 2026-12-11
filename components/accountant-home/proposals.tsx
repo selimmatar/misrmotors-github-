@@ -103,6 +103,9 @@ export function ChatProposalCard({ proposal, lang, onOutcome }: { proposal: Chat
           ))}
         </ul>
       )}
+      {p.kind === "delivery_permit" && Array.isArray(p.notArrived) && p.notArrived.length > 0 && (
+        <p className="text-xs text-amber-700">{c.cardNotArrived} {p.notArrived.join("، ")}</p>
+      )}
       {p.kind === "invoice_from_delivery" && (
         <p className="text-xs">
           {p.permitNumbers.join(", ")} · <bdi dir="ltr">{fmtMoney(p.total, lang)}</bdi>
