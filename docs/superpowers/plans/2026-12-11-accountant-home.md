@@ -16,7 +16,7 @@
 - Nothing is saved without Confirm. The assistant never deletes, never touches users/roles/settings, never submits to ETA.
 - Every confirm checks `allows(ruleFor(path), method, roles)` for the route it is about to call, using the request's `x-mm-roles`; refuses with 403 "You do not have access to this" otherwise.
 - Signed permits are approved one per card. No "approve all".
-- Supplier payment methods: `AP_PAYMENT_METHODS` (cash, cheque, bank_transfer). Receipt photo required (same `isReceiptUrl` rule as the CEO chat).
+- Supplier payment methods: `AP_PAYMENT_METHODS` = cash, cheque, bank_transfer, instapay (Task 0 adds instapay). Receipt photo required (same `isReceiptUrl` rule as the CEO chat).
 - Each saved action writes a `workflow_events` NOTE `"Done from the accountant assistant"` with `metadata: { source: "accountant-chat" }` (the `markFromChat` pattern).
 - Card cap: `SHOW = 3` single cards, then "show N more". Supplier bills pre-ticked when `due_date <= today (Cairo)`.
 - Arabic default, English switch stored in `localStorage` key `mm-acct-home-lang` (wrapped in try/catch); `dir="rtl"` in Arabic.
@@ -32,6 +32,14 @@
 5. A permit proposal for more than the order still has open → refused by the existing permit route's quantity cap; the card shows its error. Test in Task 4.
 
 ---
+
+### Task 0: InstaPay as a supplier payment method
+
+**Files:** Modify `lib/ap-payments.ts:26` (add `"instapay"`), the supplier payment form in `components/modules/accounts-payable*` (new option "InstaPay / إنستاباي"), `components/modules/finance-reports-module.tsx:79` (label), the i18n key `payment.instapay` in `lib/i18n-context.tsx`. Test: add to the existing AP payments test file.
+
+- [ ] **Step 1:** Failing tests `ap payment accepts instapay` and `ap payment still refuses an unknown method`.
+- [ ] **Step 2:** Run `bash lib/__tests__/run-tests.sh` → the new test FAILS.
+- [ ] **Step 3:** Implement. **Step 4:** Run → PASS. **Step 5:** Commit `feat: InstaPay for supplier payments`.
 
 ### Task 1: Extract the chat engine and confirm helpers (no behaviour change)
 
@@ -93,9 +101,9 @@
   | { kind: "delivery_permit"; title: string; soId: number; soNumber: string; customerId: number; recipientName: string; recipientPhone: string; deliveryAddress: string; items: { product_id: number | null; name: string; quantity: number; warehouse_id: number | null }[] }
   | { kind: "permit_approve"; title: string; permitId: number; number: string; customer: string }
   | { kind: "invoice_from_delivery"; title: string; soNumber: string; permitIds: number[]; permitNumbers: string[]; total: number }
-  | { kind: "supplier_bills"; title: string; method: "cash" | "cheque" | "bank_transfer"; bills: { invoiceId: number; invoiceNumber: string; amount: number; paidBefore: number; key: string }[]; total: number }
+  | { kind: "supplier_bills"; title: string; method: "cash" | "cheque" | "bank_transfer" | "instapay"; bills: { invoiceId: number; invoiceNumber: string; amount: number; paidBefore: number; key: string }[]; total: number }
   ```
-- Tool list: lookups `find_sales_orders, payments_due, customer_balance, supplier_balance, stock_lookup` reused; new lookups `find_delivery_permits(number|so_number|customer)`, `signed_permits_waiting()`. Proposals reused: `propose_customer_payment, propose_supplier_payment, propose_email`; new `propose_delivery_permit(so_number)` (remaining un-permitted quantity per SO line, warehouse from the line's stock), `propose_permit_approve(number)` (only if status SUBMITTED_SIGNED), `propose_invoice_from_delivery(so_number)`, `propose_supplier_bills(invoice_numbers[], method)` (default method `bank_transfer`). No `sales_report`, `purchases_report`, profit, PO or quotation tools.
+- Tool list: lookups `find_sales_orders, payments_due, customer_balance, supplier_balance, stock_lookup` reused; new lookups `find_delivery_permits(number|so_number|customer)`, `signed_permits_waiting()`. Proposals reused: `propose_customer_payment, propose_supplier_payment, propose_email`; new `propose_delivery_permit(so_number)` (remaining un-permitted quantity per SO line, warehouse from the line's stock), `propose_permit_approve(number)` (only if status SUBMITTED_SIGNED), `propose_invoice_from_delivery(so_number)`, `propose_supplier_bills(invoice_numbers[], method)` (default method = the last `payment_method` used for that supplier in `ap_payments`/its payments table, else `bank_transfer`). No `sales_report`, `purchases_report`, profit, PO or quotation tools.
 - System prompt: the CEO prompt's rules, addressed to the accountant, plus: "Answer in the language the person writes in. For a large or unusual job, say to open the full page."
 
 - [ ] **Step 1: Write failing tests** `tools: no profit or report tools in the accountant list`, `propose_permit_approve refuses a permit not SUBMITTED_SIGNED`, `propose_delivery_permit proposes only quantity not yet on a permit`, `propose_invoice_from_delivery lists only permits not yet invoiced`, `propose_supplier_bills totals the left amounts and refuses a paid bill`, `chat route: a sales-rep is refused by the permission rules` (`allows(ruleFor("/api/ai/accountant-chat"), "POST", ["sales-rep"]) === false`).

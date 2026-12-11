@@ -114,7 +114,8 @@ stock checks, numbering) still applies.
 - How "Open the full page" passes the filled-in details (query string or saved draft — whichever the target page already supports).
 
 ## Owner decisions (2026-12-11)
-- Supplier bill cards offer the same three methods as the page (`AP_PAYMENT_METHODS`: cash, cheque, bank transfer).
-  The card pre-selects cash when the cash box covers the total, otherwise bank transfer; the accountant can change it.
-  Receipt photo still required.
+- Supplier payments are made by cheque, InstaPay, bank transfer or cash (owner, 2026-12-11). InstaPay is added to
+  `AP_PAYMENT_METHODS` (code only: the live database has no limit on supplier payment methods). The card pre-selects
+  the method last used for that supplier, else bank transfer; the accountant can change it. Receipt photo still required.
+  The system keeps no cash-box balance, so the top pill shows "collected today" instead of a cash-box figure.
 - "Make the invoice" uses the existing invoice-from-delivered-permits route (`accounts-receivable/create-from-dps`).
