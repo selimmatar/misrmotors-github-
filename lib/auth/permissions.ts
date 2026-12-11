@@ -113,6 +113,7 @@ export const RULES: Rule[] = [
   rule("/api/metrics/validate", ONLY_TOP, ONLY_TOP),
   // AI assistant
   rule("/api/ai", ONLY_TOP, ONLY_TOP),
+  rule("/api/ai/accountant-chat", ACCOUNTANT, ACCOUNTANT),
   rule("/api/ai/po-assistant", PURCHASING, PURCHASING),
   rule("/api/ai/extract-invoice", PURCHASING, PURCHASING),
   rule("/api/ai/analyze-inventory", PURCHASING, PURCHASING),

@@ -24,6 +24,26 @@ function addDays(day: string, days: number): string {
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000)
 const day = (v: unknown) => (v ? String(v).slice(0, 10) : "")
 
+/**
+ * Delivered or approved permits no invoice covers yet, grouped by sales order id. A whole-order invoice has so_id and
+ * no permit links (lib/invoicing.ts); a permit invoice also has links. Cancelled / replaced receivables do not count.
+ * Shared with the accountant chat (lib/ai/accountant-tools.ts) so both say "already invoiced" the same way.
+ */
+export function permitsAwaitingInvoice(permits: any[], links: any[], receivable: any[]): Map<number, any[]> {
+  const isLive = (r: any) => !["cancelled", "replaced"].includes(String(r.status))
+  const invoiced = new Set(links.map((l) => Number(l.permit_id)))
+  const linkedInvoices = new Set(links.map((l) => Number(l.invoice_id)))
+  const wholeOrderInvoiced = new Set(receivable.filter((r) => isLive(r) && r.so_id && !linkedInvoices.has(Number(r.invoice_id))).map((r) => Number(r.so_id)))
+  const waiting = new Map<number, any[]>()
+  for (const p of permits) {
+    if (!["DELIVERED", "APPROVED"].includes(String(p.status)) || invoiced.has(Number(p.permit_id)) || p.invoice_id || !p.sales_order_id || wholeOrderInvoiced.has(Number(p.sales_order_id))) continue
+    const list = waiting.get(Number(p.sales_order_id)) || []
+    list.push(p)
+    waiting.set(Number(p.sales_order_id), list)
+  }
+  return waiting
+}
+
 export async function loadHomeCards(db: Db, today: string): Promise<HomeCards> {
   const [customers, suppliers, payable, receivable, permits, orders, links, payments] = await Promise.all([
     readAll(db, "customers", "customer_id, customer_name", "customer_id"),
@@ -82,17 +102,7 @@ export async function loadHomeCards(db: Db, today: string): Promise<HomeCards> {
   }))
 
   // ---- delivered or approved permits no invoice covers yet, one card per sales order
-  // A whole-order invoice has so_id and no permit links (lib/invoicing.ts); a permit invoice also has links.
-  const invoiced = new Set(links.map((l) => Number(l.permit_id)))
-  const linkedInvoices = new Set(links.map((l) => Number(l.invoice_id)))
-  const wholeOrderInvoiced = new Set(receivable.filter((r) => isLive(r) && r.so_id && !linkedInvoices.has(Number(r.invoice_id))).map((r) => Number(r.so_id)))
-  const waiting = new Map<number, any[]>()
-  for (const p of permits) {
-    if (!["DELIVERED", "APPROVED"].includes(String(p.status)) || invoiced.has(Number(p.permit_id)) || p.invoice_id || !p.sales_order_id || wholeOrderInvoiced.has(Number(p.sales_order_id))) continue
-    const list = waiting.get(Number(p.sales_order_id)) || []
-    list.push(p)
-    waiting.set(Number(p.sales_order_id), list)
-  }
+  const waiting = permitsAwaitingInvoice(permits, links, receivable)
   const readyCards = [...waiting.entries()].map(([soId, list]) => ({
     kind: "invoice_ready" as const,
     key: `invoice-${soId}`,
