@@ -246,7 +246,9 @@ test("backup reader: an xAI key in grokAPI uses Grok; any other key uses Groq", 
 })
 
 test("CEO assistant: Claude first, the backup when Claude cannot answer", () => {
-  const chat = src("app/api/ai/ceo-chat/route.ts")
+  // the model loop lives in the shared chat engine; the CEO route hands it the prompt and tools
+  assert.match(src("app/api/ai/ceo-chat/route.ts"), /runChat\(/)
+  const chat = src("lib/ai/chat-engine.ts")
   assert.match(chat, /await askClaude\(/)
   assert.match(chat, /await askBackup\(/)
   assert.doesNotMatch(chat, /gemini/i)
