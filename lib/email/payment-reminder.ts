@@ -1,6 +1,7 @@
 // A polite payment reminder to a customer with invoices past their due date (owner, 2026-12-11), sent from the
 // accountant's AI Assistant card after Confirm. Formal Arabic first, English below. Sent through the same Gmail
 // sender as the other e-mails; one card sends at most once (idempotency_log, operation "payment_reminder_email").
+import { excludeReplaced } from "@/lib/ar-live"
 import { gmailTransport, isEmailAddress, type MailTransport } from "./smtp"
 import { emailConfig, MAX_RECIPIENTS, type EmailEnvVars } from "../eta/invoice-email"
 
@@ -27,7 +28,7 @@ const must = (result: any, what: string): any => {
 
 /** The customer's invoices still owed and past their due date (the same rule as the home's late-customer card). */
 export async function lateInvoices(db: Db, customerId: number, today = cairoToday()): Promise<LateInvoice[]> {
-  const rows = must(await db.from("accounts_receivable").select("invoice_id, invoice_number, customer_id, amount, balance, due_date, status").eq("customer_id", customerId), "late invoices") as any[]
+  const rows = must(await excludeReplaced(db.from("accounts_receivable").select("invoice_id, invoice_number, customer_id, amount, balance, due_date, status").eq("customer_id", customerId)), "late invoices") as any[]
   return rows
     .filter((r) => !["cancelled", "replaced", "paid"].includes(String(r.status)) && r.due_date && day(r.due_date) < today)
     .map((r) => ({ invoiceId: Number(r.invoice_id), number: String(r.invoice_number ?? ""), due: day(r.due_date), left: money(num(r.balance ?? r.amount)) }))
