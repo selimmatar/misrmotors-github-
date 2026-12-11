@@ -33,7 +33,8 @@ export async function sameDoc(db: any, table: string, idCol: string, numberCol: 
   return data
 }
 /** A receipt the card uploaded through /api/upload (Vercel Blob); nothing else is accepted as a receipt. */
-export const isReceiptUrl = (v: unknown) => typeof v === "string" && v.length <= 1000 && /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\/[^\s?#]+$/i.test(v)
+export { isReceiptUrl } from "@/lib/ai/attachments"
+import { isReceiptUrl, isoDay } from "@/lib/ai/attachments"
 export const sameMoney = (a: unknown, b: unknown) => Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.005
 export const CARD_KEY = /^chat-[a-z0-9-]{6,60}$/
 // the payment is dated the day Confirm is pressed (Cairo), not the day the card was made
@@ -66,6 +67,13 @@ export async function confirmPayment(request: Request, db: any, p: any, receiptU
   if (!customer && !(AP_PAYMENT_METHODS as readonly string[]).includes(p.method)) return refuse("This payment card is not valid")
   if (!isReceiptUrl(receiptUrl)) return refuse("Attach the payment receipt first")
   const reference = typeof p.reference === "string" ? p.reference.trim().slice(0, 50) : ""
+  // the person chooses the payment date on the card (post-dated cheques, owner 2026-12-11); empty = today (Cairo)
+  let paymentDate = cairoToday()
+  if (p.paymentDate !== undefined && p.paymentDate !== null && p.paymentDate !== "") {
+    const day = isoDay(p.paymentDate)
+    if (!day || Math.abs(Date.parse(day) - Date.parse(paymentDate)) > 366 * 86_400_000) return refuse("The payment date is not valid: choose a day up to one year before or after today")
+    paymentDate = day
+  }
   const table = customer ? "accounts_receivable" : "accounts_payable"
   const inv = await sameDoc(db, table, "invoice_id", "invoice_number", p.invoiceId, p.invoiceNumber)
   if (!inv) return refuse("This invoice has changed or is gone. Ask the chat again.", 409)
@@ -85,8 +93,8 @@ export async function confirmPayment(request: Request, db: any, p: any, receiptU
     body.label = label
   } else {
     body.paymentMethod = p.method
-    body.paymentDate = cairoToday()
   }
+  body.paymentDate = paymentDate
   const route = customer ? arPaymentsRoute : apPaymentsRoute
   const path = customer ? "/api/accounts-receivable/payments" : "/api/accounts-payable/payments"
   const r = await answer(await route.POST(sameUser(request, path, body) as any))

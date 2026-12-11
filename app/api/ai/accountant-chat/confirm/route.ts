@@ -15,6 +15,7 @@ import { excludeReplaced } from "@/lib/ar-live"
 import { permitsAwaitingInvoice } from "@/lib/accountant-home/cards"
 import { readAll } from "@/lib/reports/views"
 import { deliverableLines } from "@/lib/ai/accountant-tools"
+import { sendPaymentReminder } from "@/lib/email/payment-reminder"
 import { answer, CARD_KEY, confirmEmail, confirmPayment, isReceiptUrl, markFromChat, pos, refuse, sameDoc, sameUser, sameUserPut } from "@/lib/ai/confirm-helpers"
 
 export const dynamic = "force-dynamic"
@@ -158,6 +159,22 @@ export async function POST(request: Request) {
       const res = await confirmEmail(request, db, p)
       if (res.ok && pos(p.id)) await markFromChat(db, p.docKind === "quotation" ? "SALES_QUOTATION" : "SALES_ORDER", Number(p.id), userId, NOTE, SOURCE)
       return res
+    }
+
+    if (p.kind === "payment_reminder") {
+      if (!may("/api/document-email", "POST")) return refuse(NO_ACCESS, 403)
+      if (!pos(p.customerId) || !CARD_KEY.test(String(p.key || "")) || !Array.isArray(p.to)) return refuse("This reminder card is not valid")
+      const { data: c } = await db.from("customers").select("customer_id, customer_name").eq("customer_id", Number(p.customerId)).maybeSingle()
+      if (!c) return refuse("This customer is gone. Ask the chat again.", 409)
+      const customer = String(c.customer_name ?? "").trim()
+      const out = await sendPaymentReminder(db, { customerId: Number(c.customer_id), customer, to: p.to.map(String), key: p.key })
+      if (out.status === "sent") return NextResponse.json({ ok: true, message: `Reminder sent to ${out.to.join(", ")} (${out.count} late invoice${out.count > 1 ? "s" : ""})` })
+      if (out.status === "already_sent") return NextResponse.json({ ok: true, message: `This reminder to ${customer} was already sent` })
+      if (out.status === "busy") return refuse("This reminder is being sent now. Wait a moment.", 409)
+      if (out.status === "nothing_late") return refuse(`${customer} has no late invoice now; nothing was sent.`, 409)
+      if (out.status === "bad_address") return refuse("The e-mail addresses on this card are not valid")
+      if (out.status === "not_configured") return refuse("E-mail is not set up yet. Ask the admin.", 503)
+      return refuse("The e-mail could not be sent. Try again later.", 502)
     }
 
     if (p.kind === "supplier_bills") {

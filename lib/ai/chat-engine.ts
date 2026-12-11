@@ -2,13 +2,16 @@
 // Claude answers; when Claude cannot, the backup (Grok / Groq) answers. The caller builds the system prompt and the
 // tools; this runs the loop and returns the streamed-text body: lines `0:"<text>"`, `p:{proposal}` per card, `0:`.
 import { askBackup, askClaude, backup, claudeKey, failureWhy, isTimeout, NOT_SETUP_MESSAGE, type Backup } from "@/lib/ai-providers"
+import { claudeBlocks, FILES_SHOWN_IN_LAST, filesNote, parseFiles, type ChatFile } from "@/lib/ai/attachments"
 
 const MAX_STEPS = 6
 const MAX_RESULT_CHARS = 24_000
 
-export type Msg = { role: "user" | "assistant"; text: string }
+/** files: photos / PDFs the person attached (links to our Blob store), only on the person's messages */
+export type Msg = { role: "user" | "assistant"; text: string; files?: ChatFile[] }
 export type ChatTools = { claude: any[]; backup: any[]; run(name: string, args: unknown): Promise<{ result: unknown; proposal?: any }> }
-type Ctx = { tools: ChatTools; system: string; deadline: number }
+/** receipt: the newest file the person attached, offered as the receipt on a payment card made in this reply */
+type Ctx = { tools: ChatTools; system: string; deadline: number; receipt?: ChatFile }
 
 export const json = (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
 
@@ -27,7 +30,12 @@ export function notSetUp(): Response | null {
 /** The person's conversation: the last 20 messages, starting with the person. null = the last message is not from the person. */
 export function parseHistory(messages: unknown): Msg[] | null {
   const history: Msg[] = (Array.isArray(messages) ? messages : [])
-    .map((m): Msg => ({ role: m?.role === "user" ? "user" : "assistant", text: String(m?.content ?? "").trim() }))
+    .map((m): Msg => {
+      const role = m?.role === "user" ? "user" : "assistant"
+      const files = role === "user" ? parseFiles(m?.attachments) : []
+      const text = String(m?.content ?? "").trim() || (files.length ? "(see the attached file)" : "")
+      return files.length ? { role, text, files } : { role, text }
+    })
     .filter((m) => m.text)
     .slice(-20)
   // Claude needs the conversation to start with the person, not the assistant.
@@ -36,9 +44,25 @@ export function parseHistory(messages: unknown): Msg[] | null {
   return history
 }
 
+/** The newest file in the conversation, or undefined. */
+export function newestFile(history: Msg[]): ChatFile | undefined {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const f = history[i].files
+    if (f?.length) return f[f.length - 1]
+  }
+  return undefined
+}
+
+/** The text a model that cannot see the file gets: the message plus a note naming the files. */
+const asText = (m: Msg) => (m.files?.length ? `${m.text}\n${filesNote(m.files)}` : m.text)
+
 async function callTool(c: Ctx, name: string, args: unknown, proposals: any[]) {
   const { result, proposal } = await c.tools.run(name, args ?? {})
-  if (proposal) proposals.push(proposal)
+  if (proposal) {
+    // a money card made after the person attached a file: that file is offered as the receipt (they can change it)
+    if (c.receipt && (proposal.kind === "payment" || proposal.kind === "supplier_bills")) proposal.receiptUrl = c.receipt.url
+    proposals.push(proposal)
+  }
   let text = JSON.stringify(result ?? null)
   if (text.length > MAX_RESULT_CHARS) text = JSON.stringify({ note: "result shortened", data: text.slice(0, MAX_RESULT_CHARS) })
   return text
@@ -47,7 +71,8 @@ async function callTool(c: Ctx, name: string, args: unknown, proposals: any[]) {
 const left = (c: Ctx) => c.deadline - Date.now()
 
 async function withClaude(c: Ctx, history: Msg[], timeoutMs: number) {
-  const messages: any[] = history.map((m) => ({ role: m.role, content: m.text }))
+  const firstShown = history.length - FILES_SHOWN_IN_LAST
+  const messages: any[] = history.map((m, i) => ({ role: m.role, content: m.files?.length ? (i >= firstShown ? claudeBlocks(m.text, m.files) : asText(m)) : m.text }))
   const proposals: any[] = []
   const until = Date.now() + timeoutMs
   for (let step = 0; step < MAX_STEPS; step++) {
@@ -74,7 +99,7 @@ async function withClaude(c: Ctx, history: Msg[], timeoutMs: number) {
 }
 
 async function withBackup(c: Ctx, b: Backup, history: Msg[]) {
-  const messages: any[] = [{ role: "system", content: c.system }, ...history.map((m) => ({ role: m.role, content: m.text }))]
+  const messages: any[] = [{ role: "system", content: c.system }, ...history.map((m) => ({ role: m.role, content: asText(m) }))]
   const proposals: any[] = []
   for (let step = 0; step < MAX_STEPS; step++) {
     let response: Response
@@ -111,7 +136,7 @@ export async function runChat(opts: { system: string; tools: ChatTools; history:
   const { label, history } = opts
   try {
     const b = backup()
-    const c: Ctx = { tools: opts.tools, system: opts.system, deadline: Date.now() + 55_000 }
+    const c: Ctx = { tools: opts.tools, system: opts.system, deadline: Date.now() + 55_000, receipt: newestFile(history.slice(-FILES_SHOWN_IN_LAST)) }
 
     let out: { answer: string; proposals: any[] } | null = null
     let lastFailure: ServiceFailed | null = null

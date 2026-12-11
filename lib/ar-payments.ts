@@ -104,6 +104,15 @@ export async function recordArPayment(supabase: any, body: any, options: ArPayme
   const clientReference = typeof body?.referenceNumber === "string" ? body.referenceNumber.trim() : ""
   if (clientReference.length > 50) return fail(400, "referenceNumber must be at most 50 characters")
 
+  // Optional payment date (YYYY-MM-DD), e.g. a post-dated cheque chosen on the assistant's card; else today.
+  let paymentDate = new Date().toISOString().split("T")[0]
+  if (body?.paymentDate !== undefined && body?.paymentDate !== null && body?.paymentDate !== "") {
+    if (typeof body.paymentDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(body.paymentDate) || Number.isNaN(Date.parse(body.paymentDate))) {
+      return fail(400, "paymentDate must be YYYY-MM-DD")
+    }
+    paymentDate = body.paymentDate
+  }
+
   // scheduleId: only a persisted schedule (integer id) is written to payment_schedules; client-side
   // generated ids ("gen-...") are ignored here.
   let scheduleId: number | null = null
@@ -350,7 +359,7 @@ export async function recordArPayment(supabase: any, body: any, options: ArPayme
         invoice_id: invoiceId,
         customer_id: invoice.customer_id,
         amount: paymentAmount,
-        payment_date: new Date().toISOString().split("T")[0],
+        payment_date: paymentDate,
         payment_method: paymentMethod,
         reference_number: referenceNumber,
         receipt_url: receiptUrl,
@@ -418,7 +427,7 @@ export async function recordArPayment(supabase: any, body: any, options: ArPayme
           .from("payment_schedules")
           .update({
             paid_amount: newPaid,
-            payment_date: new Date().toISOString().split("T")[0],
+            payment_date: paymentDate,
             status: scheduleDone ? "paid" : "partial",
             receipt_url: receiptUrl || scheduleRow.receipt_url,
             payment_idempotency_key: idempotencyKey,

@@ -15,6 +15,7 @@ import { selectInChunks } from "../stock-hold"
 import { loadOutsourcedLineCosts } from "../outsourced-pending"
 import { docEmailView, type DocKind } from "../email/document-email"
 import { getQuotationLockReason } from "../sales-quotations/converted"
+import { isoDay } from "./attachments"
 import { isJobQuotation } from "../job-orders/quote-actions"
 import { AP_PAYMENT_METHODS } from "../ap-payments"
 import { isPoClosed } from "../po-bill"
@@ -521,6 +522,12 @@ export type Proposal =
       reference: string
       /** made once with the card: a second Confirm of the same card can never record the money twice */
       key: string
+      /** a date read from the attached cheque (YYYY-MM-DD): the card offers it as the payment date */
+      chequeDate?: string
+      /** the payment date the person chose on the card (empty = today) */
+      paymentDate?: string
+      /** the attached file, offered as the receipt (set by the chat engine) */
+      receiptUrl?: string
     }
   | {
       kind: "po_advance"
@@ -707,6 +714,7 @@ async function proposePayment(db: Db, args: any, side: "customer" | "supplier"):
   if (!method) return { error: "Ask how it was paid: cash, cheque or bank_transfer" }
   const reference = String(args?.reference || "").trim()
   if (reference.length > 50) return { error: "The reference is too long (50 characters at most)" }
+  const chequeDate = isoDay(args?.cheque_date)
   const table = side === "customer" ? "accounts_receivable" : "accounts_payable"
   const paidCol = side === "customer" ? "collected_amount" : "paid_amount"
   const partyCol = side === "customer" ? "customer_id" : "supplier_id"
@@ -734,6 +742,7 @@ async function proposePayment(db: Db, args: any, side: "customer" | "supplier"):
     method,
     reference,
     key: cardKey(),
+    ...(chequeDate ? { chequeDate } : {}),
   }
 }
 
@@ -797,6 +806,7 @@ type Exec = (db: Db, args: any, ctx: ToolContext) => Promise<unknown>
 
 const STRING = { type: "string" }
 const NUMBER = { type: "number" }
+const CHEQUE_DATE = { type: "string", description: "YYYY-MM-DD: only the date written on an attached cheque, if there is one" }
 
 export const LOOKUP_TOOLS: Record<string, { description: string; parameters?: any; run: Exec }> = {
   find_sales_orders: {
@@ -919,13 +929,13 @@ export const PROPOSAL_TOOLS: Record<string, { description: string; parameters: a
   propose_customer_payment: {
     description:
       "Propose recording money a customer paid us against one open invoice (number from customer_balance). Not more than what is still owed. The user attaches the receipt on the card and confirms; nothing is saved before.",
-    parameters: { type: "object", properties: { invoice_number: STRING, amount: NUMBER, reference: STRING }, required: ["invoice_number", "amount"] },
+    parameters: { type: "object", properties: { invoice_number: STRING, amount: NUMBER, reference: STRING, cheque_date: CHEQUE_DATE }, required: ["invoice_number", "amount"] },
     run: (db, a) => proposePayment(db, a, "customer"),
   },
   propose_supplier_payment: {
     description:
       "Propose recording a payment we made to a supplier against one open bill (number from supplier_balance). method: cash, cheque or bank_transfer (ask if not said). Not more than what is still owed. The user attaches the receipt on the card and confirms.",
-    parameters: { type: "object", properties: { invoice_number: STRING, amount: NUMBER, method: { type: "string", enum: ["cash", "cheque", "bank_transfer", "instapay"] }, reference: STRING }, required: ["invoice_number", "amount", "method"] },
+    parameters: { type: "object", properties: { invoice_number: STRING, amount: NUMBER, method: { type: "string", enum: ["cash", "cheque", "bank_transfer", "instapay"] }, reference: STRING, cheque_date: CHEQUE_DATE }, required: ["invoice_number", "amount", "method"] },
     run: (db, a) => proposePayment(db, a, "supplier"),
   },
   propose_po_advance: {
