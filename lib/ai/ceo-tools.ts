@@ -925,13 +925,13 @@ export const PROPOSAL_TOOLS: Record<string, { description: string; parameters: a
   propose_supplier_payment: {
     description:
       "Propose recording a payment we made to a supplier against one open bill (number from supplier_balance). method: cash, cheque or bank_transfer (ask if not said). Not more than what is still owed. The user attaches the receipt on the card and confirms.",
-    parameters: { type: "object", properties: { invoice_number: STRING, amount: NUMBER, method: { type: "string", enum: ["cash", "cheque", "bank_transfer"] }, reference: STRING }, required: ["invoice_number", "amount", "method"] },
+    parameters: { type: "object", properties: { invoice_number: STRING, amount: NUMBER, method: { type: "string", enum: ["cash", "cheque", "bank_transfer", "instapay"] }, reference: STRING }, required: ["invoice_number", "amount", "method"] },
     run: (db, a) => proposePayment(db, a, "supplier"),
   },
   propose_po_advance: {
     description:
       "Propose paying the supplier an advance on an open (not closed) purchase order. method: cash, cheque or bank_transfer. Advances on a PO cannot exceed its total. Shown to the user to confirm.",
-    parameters: { type: "object", properties: { po_number: STRING, amount: NUMBER, method: { type: "string", enum: ["cash", "cheque", "bank_transfer"] }, reference: STRING }, required: ["po_number", "amount", "method"] },
+    parameters: { type: "object", properties: { po_number: STRING, amount: NUMBER, method: { type: "string", enum: ["cash", "cheque", "bank_transfer", "instapay"] }, reference: STRING }, required: ["po_number", "amount", "method"] },
     run: proposePoAdvance,
   },
   propose_email: {

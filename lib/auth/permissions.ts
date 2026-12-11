@@ -79,6 +79,7 @@ export const RULES: Rule[] = [
   rule("/api/customer-credits", CUSTOMER_MONEY, ACCOUNTANT),
   rule("/api/invoices/ar", CUSTOMER_MONEY, ACCOUNTANT),
   // Supplier money
+  rule("/api/accountant-home", ACCOUNTANT, ACCOUNTANT),
   rule("/api/accounts-payable", ACCOUNTANT, ACCOUNTANT),
   rule("/api/supplier-payments", ACCOUNTANT, ACCOUNTANT),
   rule("/api/supplier-credits", ACCOUNTANT, ACCOUNTANT),
@@ -112,6 +113,7 @@ export const RULES: Rule[] = [
   rule("/api/metrics/validate", ONLY_TOP, ONLY_TOP),
   // AI assistant
   rule("/api/ai", ONLY_TOP, ONLY_TOP),
+  rule("/api/ai/accountant-chat", ACCOUNTANT, ACCOUNTANT),
   rule("/api/ai/po-assistant", PURCHASING, PURCHASING),
   rule("/api/ai/extract-invoice", PURCHASING, PURCHASING),
   rule("/api/ai/analyze-inventory", PURCHASING, PURCHASING),

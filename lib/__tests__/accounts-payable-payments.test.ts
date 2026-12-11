@@ -125,6 +125,20 @@ test("P5. invalid or missing method, missing receipt, bad key, bad invoice id ar
   assert.equal(db.tables.supplier_payments.length, 0)
 })
 
+test("ap payment accepts instapay", async () => {
+  const db = baseDb()
+  const r = await pay(1, 100, { paymentMethod: "instapay" })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.equal(db.tables.supplier_payments.length, 1)
+  assert.equal(db.tables.supplier_payments[0].payment_method, "instapay")
+})
+
+test("ap payment still refuses an unknown method", async () => {
+  const db = baseDb()
+  assert.equal((await pay(1, 100, { paymentMethod: "bitcoin" })).status, 400)
+  assert.equal(db.tables.supplier_payments.length, 0)
+})
+
 test("P6. replay with the same key returns the stored result and records nothing twice", async () => {
   const db = baseDb()
   const key = newKey()

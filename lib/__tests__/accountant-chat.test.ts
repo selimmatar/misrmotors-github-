@@ -1,0 +1,168 @@
+// Accountant assistant: its tool list, the four new proposals, and who may reach the chat route.
+import "./route-harness"
+import test from "node:test"
+import assert from "node:assert/strict"
+import { FakeDb } from "./fake-db"
+import { useDb } from "./route-harness"
+import { accountantTools } from "../ai/accountant-tools"
+import { allows, ruleFor } from "../auth/permissions"
+import * as chatRoute from "../../app/api/ai/accountant-chat/route"
+
+function seed(extra: Record<string, any[]> = {}) {
+  const db = new FakeDb({
+    customers: [{ customer_id: 5, customer_name: "Bostanji", phone: "010" }],
+    suppliers: [{ supplier_id: 9, supplier_name: "Mostafa" }, { supplier_id: 10, supplier_name: "AMA" }],
+    products: [{ product_id: 7, product_name: "Drill 20V", sku: "DR-20", unit_price: 1500 }, { product_id: 8, product_name: "Saw", sku: "SW", unit_price: 700 }],
+    warehouses: [{ warehouse_id: 1, warehouse_name: "Main" }, { warehouse_id: 2, warehouse_name: "Second" }],
+    inventory: [
+      { inventory_id: 1, product_id: 7, warehouse_id: 1, quantity: 2, is_returned: false },
+      { inventory_id: 2, product_id: 7, warehouse_id: 2, quantity: 9, is_returned: false },
+    ],
+    sales_orders: [{ so_id: 4, so_number: "SO-4", customer_id: 5, delivery_contact_name: "Ali", delivery_contact_phone: "011", delivery_address: "Cairo" }],
+    sales_order_items: [
+      { so_item_id: 1, so_id: 4, product_id: 7, quantity: 10, unit_price: 1500, total: 15000, item_type: "inventory" },
+      { so_item_id: 2, so_id: 4, product_id: 8, quantity: 3, unit_price: 700, total: 2100, item_type: "inventory" },
+    ],
+    delivery_permits: [],
+    delivery_permit_items: [],
+    product_returns: [],
+    return_items: [],
+    invoice_delivery_permits: [],
+    accounts_receivable: [],
+    accounts_payable: [],
+    supplier_payments: [],
+    purchase_orders: [],
+    balance_entries: [],
+    ...extra,
+  })
+  useDb(db)
+  return db
+}
+const run = (db: any, name: string, args: any) => accountantTools(db).run(name, args)
+const names = (list: any[]) => list.map((t) => t.name)
+
+test("tools: no profit or report tools in the accountant list", () => {
+  const list = names(accountantTools(seed()).claude)
+  for (const bad of ["sales_report", "purchases_report", "sales_history", "order_overview", "propose_po_advance", "propose_purchase_order", "propose_quotation", "propose_quotation_decision", "propose_po_decision", "find_quotations", "find_purchase_orders", "purchase_order_details", "orders_needing_po", "propose_note"]) {
+    assert.ok(!list.includes(bad), bad)
+  }
+  for (const good of ["find_sales_orders", "payments_due", "customer_balance", "supplier_balance", "stock_lookup", "find_delivery_permits", "signed_permits_waiting", "propose_customer_payment", "propose_supplier_payment", "propose_email", "propose_delivery_permit", "propose_permit_approve", "propose_invoice_from_delivery", "propose_supplier_bills"]) {
+    assert.ok(list.includes(good), good)
+  }
+  assert.deepEqual(names(accountantTools(seed()).backup.map((t) => t.function)), list)
+  const pay = accountantTools(seed()).claude.find((t) => t.name === "propose_supplier_payment")
+  assert.match(pay.description, /instapay/i)
+})
+
+test("propose_permit_approve refuses a permit not SUBMITTED_SIGNED", async () => {
+  const db = seed({ delivery_permits: [{ permit_id: 1, permit_no: "DP-1", status: "DRAFT", sales_order_id: 4, customer_id: 5 }, { permit_id: 2, permit_no: "DP-2", status: "SUBMITTED_SIGNED", sales_order_id: 4, customer_id: 5 }] })
+  const before = JSON.stringify(db.tables)
+  const bad: any = await run(db, "propose_permit_approve", { number: "DP-1" })
+  assert.equal(bad.proposal, undefined)
+  assert.match(JSON.stringify(bad.result), /DRAFT/)
+  const ok: any = await run(db, "propose_permit_approve", { number: "DP-2" })
+  assert.deepEqual(ok.proposal, { kind: "permit_approve", title: "Approve delivery permit DP-2 (Bostanji)", permitId: 2, number: "DP-2", customer: "Bostanji" })
+  assert.equal(JSON.stringify(db.tables), before)
+})
+
+test("propose_delivery_permit proposes only quantity not yet on a permit", async () => {
+  const db = seed({
+    delivery_permits: [{ permit_id: 1, permit_no: "DP-1", status: "DELIVERED", sales_order_id: 4 }, { permit_id: 2, permit_no: "DP-2", status: "REJECTED", sales_order_id: 4 }],
+    delivery_permit_items: [{ item_id: 1, permit_id: 1, product_id: 7, quantity: 4 }, { item_id: 2, permit_id: 2, product_id: 7, quantity: 6 }, { item_id: 3, permit_id: 1, product_id: 8, quantity: 3 }],
+  })
+  const out: any = await run(db, "propose_delivery_permit", { so_number: "SO-4" })
+  assert.equal(out.proposal.kind, "delivery_permit")
+  assert.deepEqual(out.proposal.items, [{ product_id: 7, name: "Drill 20V", quantity: 6, warehouse_id: 2 }])
+  assert.deepEqual([out.proposal.soId, out.proposal.soNumber, out.proposal.customerId, out.proposal.recipientName, out.proposal.recipientPhone, out.proposal.deliveryAddress], [4, "SO-4", 5, "Ali", "011", "Cairo"])
+  // everything already on permits
+  db.tables.delivery_permit_items.push({ item_id: 4, permit_id: 1, product_id: 7, quantity: 6 })
+  const none: any = await run(db, "propose_delivery_permit", { so_number: "SO-4" })
+  assert.equal(none.proposal, undefined)
+  assert.deepEqual(none.result, { error: "Everything on SO-4 is already on a delivery permit" })
+})
+
+test("propose_invoice_from_delivery lists only permits not yet invoiced", async () => {
+  const db = seed({
+    delivery_permits: [
+      { permit_id: 1, permit_no: "DP-1", status: "APPROVED", sales_order_id: 4, customer_id: 5, invoice_id: null },
+      { permit_id: 5, permit_no: "DP-5", status: "DELIVERED", sales_order_id: 4, customer_id: 5, invoice_id: null },
+      { permit_id: 2, permit_no: "DP-2", status: "APPROVED", sales_order_id: 4, customer_id: 5, invoice_id: null },
+      { permit_id: 3, permit_no: "DP-3", status: "APPROVED", sales_order_id: 4, customer_id: 5, invoice_id: 77 },
+      { permit_id: 4, permit_no: "DP-4", status: "DRAFT", sales_order_id: 4, customer_id: 5, invoice_id: null },
+    ],
+    delivery_permit_items: [{ item_id: 1, permit_id: 1, product_id: 7, quantity: 2, unit_price: 100, total: 200 }, { item_id: 2, permit_id: 2, product_id: 7, quantity: 1, unit_price: 100, total: 100 }, { item_id: 3, permit_id: 2, product_id: 8, quantity: 1, unit_price: 50, total: 50 }],
+    invoice_delivery_permits: [{ invoice_id: 5, permit_id: 1 }],
+    accounts_receivable: [{ invoice_id: 5, invoice_number: "INV-5", customer_id: 5, so_id: 4, amount: 200, balance: 200, status: "pending" }],
+  })
+  const out: any = await run(db, "propose_invoice_from_delivery", { so_number: "SO-4" })
+  assert.deepEqual(out.proposal, { kind: "invoice_from_delivery", title: "Invoice SO-4 for delivery permit DP-2", soNumber: "SO-4", permitIds: [2], permitNumbers: ["DP-2"], total: 150 })
+  // a whole-order invoice means nothing is left to invoice
+  db.tables.accounts_receivable.push({ invoice_id: 6, invoice_number: "INV-6", customer_id: 5, so_id: 4, amount: 1, balance: 1, status: "pending" })
+  const none: any = await run(db, "propose_invoice_from_delivery", { so_number: "SO-4" })
+  assert.equal(none.proposal, undefined)
+  assert.match(JSON.stringify(none.result), /error/)
+})
+
+const bill = (id: number, supplier: number, amount: number, paid: number, status = "pending") => ({ invoice_id: id, invoice_number: `B-${id}`, supplier_id: supplier, amount, paid_amount: paid, status })
+
+test("propose_supplier_bills totals the left amounts and refuses a paid bill", async () => {
+  const db = seed({
+    accounts_payable: [bill(1, 9, 500, 100), bill(2, 9, 300, 0), bill(3, 9, 200, 200, "paid")],
+    supplier_payments: [
+      { payment_id: 1, supplier_id: 9, payment_method: "cash", payment_date: "2026-11-01" },
+      { payment_id: 2, supplier_id: 9, payment_method: "instapay", payment_date: "2026-12-01" },
+      { payment_id: 3, supplier_id: 10, payment_method: "cheque", payment_date: "2026-12-05" },
+    ],
+  })
+  const out: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-1", "B-2"] })
+  assert.equal(out.proposal.kind, "supplier_bills")
+  assert.equal(out.proposal.method, "instapay") // the last method used for that supplier
+  assert.equal(out.proposal.total, 700)
+  assert.deepEqual(out.proposal.bills.map((b: any) => [b.invoiceId, b.invoiceNumber, b.amount, b.paidBefore]), [[1, "B-1", 400, 100], [2, "B-2", 300, 0]])
+  assert.ok(out.proposal.bills.every((b: any) => b.key))
+  const given: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-2"], method: "cash" })
+  assert.equal(given.proposal.method, "cash")
+  const paid: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-1", "B-3"] })
+  assert.equal(paid.proposal, undefined)
+  assert.match(JSON.stringify(paid.result), /B-3/)
+  const fresh: any = await run(seed({ accounts_payable: [bill(1, 9, 500, 0)] }), "propose_supplier_bills", { invoice_numbers: ["B-1"] })
+  assert.equal(fresh.proposal.method, "bank_transfer")
+})
+
+test("chat route: a sales-rep is refused by the permission rules", () => {
+  const rule = ruleFor("/api/ai/accountant-chat")!
+  assert.equal(rule.prefix, "/api/ai/accountant-chat")
+  assert.equal(allows(rule, "POST", ["sales-rep"]), false)
+  assert.equal(allows(rule, "POST", ["accountant"]), true)
+  assert.equal(allows(rule, "POST", ["ceo"]), true)
+  assert.equal(allows(ruleFor("/api/ai/ceo-chat")!, "POST", ["accountant"]), false)
+})
+
+test("chat route: answers in the person's language and never writes", async () => {
+  process.env.CLAUDE_API_KEY = "test-key"
+  for (const name of ["grokAPI", "GROQ_API_KEY", "XAI_API_KEY"]) delete process.env[name]
+  const db = seed({ delivery_permits: [{ permit_id: 2, permit_no: "DP-2", status: "SUBMITTED_SIGNED", sales_order_id: 4, customer_id: 5 }] })
+  const before = JSON.stringify(db.tables)
+  const sent: any[] = []
+  const answers: any[] = [
+    { type: "message", role: "assistant", content: [{ type: "tool_use", id: "t1", name: "propose_permit_approve", input: { number: "DP-2" } }], stop_reason: "tool_use" },
+    { type: "message", role: "assistant", content: [{ type: "text", text: "Prepared." }], stop_reason: "end_turn" },
+  ]
+  const real = globalThis.fetch
+  globalThis.fetch = (async (_u: any, init: any) => {
+    sent.push(JSON.parse(init.body))
+    return new Response(JSON.stringify(answers.shift()), { status: 200, headers: { "content-type": "application/json" } })
+  }) as any
+  try {
+    const r = await chatRoute.POST(new Request("http://test.local/api/ai/accountant-chat", { method: "POST", headers: { "x-mm-roles": "accountant" }, body: JSON.stringify({ messages: [{ role: "user", content: "وافق على DP-2" }] }) }))
+    const body = await r.text()
+    assert.match(body, /\np:\{"kind":"permit_approve"/)
+    assert.match(JSON.stringify(sent[0].system), /language the person writes in/)
+    assert.match(JSON.stringify(sent[0].system), /full page/)
+    const toolNames = sent[0].tools.map((t: any) => t.name)
+    assert.ok(!toolNames.includes("sales_report"))
+  } finally {
+    globalThis.fetch = real
+  }
+  assert.equal(JSON.stringify(db.tables), before)
+})

@@ -37,7 +37,7 @@ export const OWNED: Record<Area, string[]> = {
   ],
   finance: [
     ...mods(["accounts-receivable", "accounts-payable", "payment-schedule", "balance", "maintenance-invoices", "maintenance-quick-invoice", "maintenance-workers", "job-orders", "maintenance-dashboard", "accountant", "finance-reports", "e-invoice-settings"]),
-    "components/accounting/", "components/maintenance/", "components/job-orders/",
+    "components/accounting/", "components/accountant-home/", "components/maintenance/", "components/job-orders/",
     // the maintenance worker's photo upload page (owner, 2026-11-19)
     "components/worker-upload/", "app/m/",
   ],

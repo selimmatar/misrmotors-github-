@@ -10,73 +10,19 @@ import { knownUserId } from "@/lib/po-history"
 import * as notesRoute from "@/app/api/notes/route"
 import * as purchaseOrdersRoute from "@/app/api/purchase-orders/route"
 import * as quotationsRoute from "@/app/api/sales-quotations/route"
-import * as documentEmailRoute from "@/app/api/document-email/route"
 import * as quotationApproveRoute from "@/app/api/sales-quotations/approve/route"
 import * as quotationRejectRoute from "@/app/api/sales-quotations/reject/route"
-import * as arPaymentsRoute from "@/app/api/accounts-receivable/payments/route"
-import * as apPaymentsRoute from "@/app/api/accounts-payable/payments/route"
 import * as poAdvanceRoute from "@/app/api/purchase-orders/advance/route"
-import { arPaymentLogKey } from "@/lib/ar-payments"
 import { AP_PAYMENT_METHODS } from "@/lib/ap-payments"
 import { reservedCreditTotal } from "@/lib/supplier-credit-apply"
-import { docFacts } from "@/lib/email/document-email"
-import { emailList, MAX_RECIPIENTS } from "@/lib/eta/invoice-email"
+import { answer, CARD_KEY, cairoToday, confirmEmail, confirmPayment, markFromChat, pos, recipients, refuse, sameDoc, sameMoney, sameUser, sameUserPut, sendEmail } from "@/lib/ai/confirm-helpers"
 
 export const dynamic = "force-dynamic"
 // a card can e-mail a PDF, made by a headless browser (like /api/document-email)
 export const maxDuration = 60
 
-const refuse = (error: string, status = 400) => NextResponse.json({ ok: false, error }, { status })
-const pos = (v: unknown) => Number.isInteger(Number(v)) && Number(v) > 0
 const amount = (v: unknown) => Number.isFinite(Number(v)) && Number(v) >= 0
 const text = (v: unknown, max: number) => typeof v === "string" && v.trim().length > 0 && v.length <= max
-
-function sameUserPut(request: Request, path: string, body: unknown): Request {
-  const r = sameUser(request, path, body)
-  return new Request(r.url, { method: "PUT", headers: r.headers, body: JSON.stringify(body) })
-}
-/** The card's document, reloaded by id: it must still carry the number the person saw on the card. */
-async function sameDoc(db: any, table: string, idCol: string, numberCol: string, id: unknown, number: unknown) {
-  if (!pos(id) || typeof number !== "string") return null
-  const { data, error } = await db.from(table).select("*").eq(idCol, Number(id)).maybeSingle()
-  if (error || !data || String(data[numberCol]) !== number) return null
-  return data
-}
-
-/** The same request the screen would send, with the person's login (cookie and identity headers) passed on. */
-function sameUser(request: Request, path: string, body: unknown): Request {
-  const headers = new Headers({ "content-type": "application/json" })
-  for (const [k, v] of request.headers) if (k === "cookie" || k.startsWith("x-mm-")) headers.set(k, v)
-  return new Request(new URL(path, request.url), { method: "POST", headers, body: JSON.stringify(body) })
-}
-async function answer(res: Response) {
-  const body = await res.json().catch(() => ({}))
-  return { ok: res.ok, status: res.status, body }
-}
-/** Addresses on a card, re-checked: a list of valid e-mails, 1..MAX_RECIPIENTS. null when the card's list is not valid. */
-function recipients(v: unknown): string[] | null {
-  if (!Array.isArray(v) || v.some((x) => typeof x !== "string")) return null
-  const list = emailList(v.join(","))
-  return list.length > 0 && list.length === v.length && list.length <= MAX_RECIPIENTS ? list : null
-}
-/** E-mails a quotation / sales order as PDF through the same route as the screen's E-mail button. */
-async function sendEmail(request: Request, kind: "quotation" | "sales-order", id: number, to: string[]) {
-  return answer(await documentEmailRoute.POST(sameUser(request, "/api/document-email", { kind, id, to: to.join(", ") }) as any))
-}
-/** A receipt the card uploaded through /api/upload (Vercel Blob); nothing else is accepted as a receipt. */
-const isReceiptUrl = (v: unknown) => typeof v === "string" && v.length <= 1000 && /^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\/[^\s?#]+$/i.test(v)
-const sameMoney = (a: unknown, b: unknown) => Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.005
-const CARD_KEY = /^chat-[a-z0-9-]{6,60}$/
-// the payment is dated the day Confirm is pressed (Cairo), not the day the card was made
-const cairoToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" })
-const PARTLY_SAVED = (doc: string) => `Part of this was saved on ${doc} but not all of it. It will not be repeated: check ${doc} on its screen and tell the administrator.`
-
-async function markFromChat(db: any, entity: string, id: number, userId: number | null, note = "Created from the CEO chat") {
-  const { error } = await db
-    .from("workflow_events")
-    .insert({ entity_type: entity, entity_id: id, event_type: "NOTE", notes: note, performed_by: userId, metadata: { source: "ceo-chat" } })
-  if (error) console.error("CEO chat confirm: could not add the note", error)
-}
 
 export async function POST(request: Request) {
   let p: any
@@ -171,16 +117,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, message: `${created} and e-mailed to ${sendTo.join(", ")}` })
     }
 
-    if (p.kind === "email") {
-      if (!["quotation", "sales-order"].includes(p.docKind) || !pos(p.id)) return refuse("This e-mail card is not valid")
-      const to = recipients(p.to)
-      if (!to) return refuse("The e-mail addresses on this card are not valid")
-      const facts = await docFacts(db, p.docKind, Number(p.id))
-      if (!facts || facts.number !== p.number) return refuse("This document has changed or is gone. Ask the chat again.", 409)
-      const e = await sendEmail(request, p.docKind, Number(p.id), to)
-      if (!e.ok || e.body?.status !== "sent") return refuse(e.body?.error || `Not sent (${e.body?.status || "error"})`, e.status >= 400 ? e.status : 502)
-      return NextResponse.json({ ok: true, message: `${facts.number} e-mailed to ${to.join(", ")}` })
-    }
+    if (p.kind === "email") return confirmEmail(request, db, p)
 
     if (p.kind === "quotation_decision") {
       if (!["approve", "reject"].includes(p.decision)) return refuse("This card is not valid")
@@ -218,47 +155,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, message: `Purchase order ${po.po_number} ${p.decision === "approve" ? "approved" : "rejected"}` })
     }
 
-    if (p.kind === "payment") {
-      const customer = p.side === "customer"
-      if (!["customer", "supplier"].includes(p.side) || !pos(p.invoiceId) || !(Number(p.amount) > 0) || !CARD_KEY.test(String(p.key || ""))) return refuse("This payment card is not valid")
-      if (!customer && !(AP_PAYMENT_METHODS as readonly string[]).includes(p.method)) return refuse("This payment card is not valid")
-      if (!isReceiptUrl(receiptUrl)) return refuse("Attach the payment receipt first")
-      const reference = typeof p.reference === "string" ? p.reference.trim().slice(0, 50) : ""
-      const table = customer ? "accounts_receivable" : "accounts_payable"
-      const inv = await sameDoc(db, table, "invoice_id", "invoice_number", p.invoiceId, p.invoiceNumber)
-      if (!inv) return refuse("This invoice has changed or is gone. Ask the chat again.", 409)
-      const logKey = customer ? arPaymentLogKey(inv.invoice_id, p.key) : `ap_pay_${inv.invoice_id}_${p.key}`
-      if (!sameMoney(customer ? inv.collected_amount : inv.paid_amount, p.paidBefore)) {
-        // the invoice moved since the card was made: either this card was already saved, or someone else paid
-        const { data: done } = await db.from("idempotency_log").select("status").eq("operation_type", "payment").eq("idempotency_key", logKey).maybeSingle()
-        if (done?.status === "completed") return NextResponse.json({ ok: true, message: `This payment on ${inv.invoice_number} was already recorded` })
-        if (done?.status === "partial_failure") return refuse(PARTLY_SAVED(inv.invoice_number), 409)
-        return refuse(`${inv.invoice_number} has had another payment since this card was made. Ask the chat again.`, 409)
-      }
-      // the same body as the screen's "Record payment" (accounts-receivable / accounts-payable modules); never an overpayment
-      const body: any = { invoiceId: Number(inv.invoice_id), amount: Number(p.amount), receiptUrl, idempotencyKey: p.key }
-      if (reference) body.referenceNumber = reference
-      if (customer) {
-        body.paymentMethod = "installment_payment"
-        body.label = "Recorded from the CEO chat"
-      } else {
-        body.paymentMethod = p.method
-        body.paymentDate = cairoToday()
-      }
-      const route = customer ? arPaymentsRoute : apPaymentsRoute
-      const path = customer ? "/api/accounts-receivable/payments" : "/api/accounts-payable/payments"
-      const r = await answer(await route.POST(sameUser(request, path, body) as any))
-      if (r.body?.partialFailure) return refuse(PARTLY_SAVED(inv.invoice_number), 409)
-      if (!r.ok) {
-        const why =
-          r.body?.code === "DUPLICATE_PAYMENT" || r.body?.error?.includes?.("DUPLICATE")
-            ? "A payment with the same receipt or reference is already on this invoice. If it is really a second payment, record it on the screen."
-            : r.body?.error || "Could not record the payment"
-        return refuse(why, r.status)
-      }
-      if (r.body?.isDuplicate) return NextResponse.json({ ok: true, message: `This payment on ${inv.invoice_number} was already recorded` })
-      return NextResponse.json({ ok: true, message: `Payment of ${Number(p.amount).toLocaleString("en-US", { minimumFractionDigits: 2 })} recorded on ${inv.invoice_number}` })
-    }
+    if (p.kind === "payment") return confirmPayment(request, db, p, receiptUrl)
 
     if (p.kind === "po_advance") {
       if (!(Number(p.amount) > 0) || !(AP_PAYMENT_METHODS as readonly string[]).includes(p.method) || !CARD_KEY.test(String(p.key || ""))) return refuse("This advance card is not valid")
