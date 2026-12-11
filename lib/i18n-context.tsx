@@ -202,6 +202,7 @@ const translations: Record<Language, Record<string, string>> = {
     "module.upcoming-orders": "Upcoming Orders",
     "module.previous-orders": "Previous Orders",
     "module.accountant": "Accountant",
+    "module.accountant-home": "Home",
     // Navigation frame (sidebar groups, phone tabs, user chip)
     "group.overview": "Overview",
     "group.sales": "Sales",
@@ -4708,6 +4709,7 @@ const translations: Record<Language, Record<string, string>> = {
     "module.upcoming-orders": "الطلبات القادمة",
     "module.previous-orders": "الطلبات السابقة",
     "module.accountant": "المحاسب",
+    "module.accountant-home": "الرئيسية",
     // Navigation frame (sidebar groups, phone tabs, user chip)
     "group.overview": "نظرة عامة",
     "group.sales": "المبيعات",

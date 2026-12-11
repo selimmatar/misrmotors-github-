@@ -53,6 +53,7 @@ import { MaintenanceWorkersModule } from "@/components/modules/maintenance-worke
 import { JobOrdersModule } from "@/components/modules/job-orders-module"
 import { AdvancesScreen } from "@/components/job-orders/advances-screen"
 import { MaintenanceDashboardModule, type JobTab } from "@/components/modules/maintenance-dashboard-module"
+import { AccountantHome } from "@/components/accountant-home/accountant-home"
 import type { User } from "@/lib/types"
 
 interface DashboardProps {
@@ -105,6 +106,7 @@ type ModuleType =
   | "job-orders"
   | "maintenance-dashboard"
   | "job-advances"
+  | "accountant-home"
 
 export function Dashboard({ user: account, onLogout }: DashboardProps) {
   // A person can hold several roles: the menu shows all their screens, and each screen opens with the role that owns it.
@@ -115,6 +117,8 @@ export function Dashboard({ user: account, onLogout }: DashboardProps) {
     if (mainRole === "shipment") return "shipment"
     if (mainRole === "maintenance") return "maintenance-quick-invoice"
     if (mainRole === "admin") return "user-management"
+    // the accountant opens on the assistant-first home screen (owner-approved mockup, 2026-12-11)
+    if (mainRole === "accountant") return "accountant-home"
     const items = navItemsForRoles(roles)
     // approval screens hide themselves while nothing waits, so they are never the first screen
     const first = items.find((i) => !i.id.startsWith("approve-")) || items[0]
@@ -197,6 +201,9 @@ export function Dashboard({ user: account, onLogout }: DashboardProps) {
       return <UserManagementModule />
     }
     switch (activeModule) {
+      case "accountant-home":
+        // only the accountant's menu lists it; anyone else who reaches it falls back to their own first screen
+        return roles.includes("accountant") ? <AccountantHome userName={account.name} onNavigate={(id) => setActiveModule(id as ModuleType)} onOpenMenu={() => setMobileSidebarOpen(true)} /> : <FinancialDashboard user={user} />
       case "analytics":
         return <AnalyticsDashboard userRole={user.role} />
 case "po-requests":

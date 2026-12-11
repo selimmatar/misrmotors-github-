@@ -1,0 +1,180 @@
+"use client"
+// One place that sends a card to /api/ai/accountant-chat/confirm (nothing is saved before this), plus the card shown
+// under an assistant answer in the home chat. The home cards' own buttons use confirmProposal() too.
+import { useRef, useState } from "react"
+import { Check, Loader2, Paperclip, X } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Money } from "@/components/erp/money"
+import { useI18n } from "@/lib/i18n-context"
+import type { Proposal } from "@/lib/ai/ceo-tools"
+import type { AccountantProposal } from "@/lib/ai/accountant-tools"
+import type { CardOutcome } from "@/lib/ai/card-notes"
+import { COPY, type Lang } from "./copy"
+
+export type ChatProposal = AccountantProposal | Proposal
+export type BillResult = { invoiceNumber: string; ok: boolean; message: string }
+export type ConfirmOutcome = { ok: boolean; message: string; results?: BillResult[] }
+
+/** Uploads a receipt the way the payment screens and the CEO card do (Vercel Blob through /api/upload). */
+export async function uploadReceipt(file: File, failed: string): Promise<{ url: string } | { error: string }> {
+  const form = new FormData()
+  form.append("file", file)
+  form.append("folder", "payment-receipts")
+  const up = await fetch("/api/upload", { method: "POST", body: form })
+  const body = await up.json().catch(() => ({}))
+  if (!up.ok || !body.url) return { error: body.error || failed }
+  return { url: body.url as string }
+}
+
+export async function confirmProposal(proposal: unknown, receiptUrl: string | null, fallback: string): Promise<ConfirmOutcome> {
+  try {
+    const res = await fetch("/api/ai/accountant-chat/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proposal, ...(receiptUrl ? { receiptUrl } : {}) }) })
+    const body = await res.json().catch(() => ({}))
+    const results = Array.isArray(body.results) ? (body.results as BillResult[]) : undefined
+    if (!res.ok || !body.ok) return { ok: false, message: body.error || (results ? "" : fallback), results }
+    return { ok: true, message: body.message || "", results }
+  } catch {
+    return { ok: false, message: fallback }
+  }
+}
+
+export function BillResults({ results, lang }: { results: BillResult[]; lang: Lang }) {
+  const c = COPY[lang]
+  return (
+    <ul className="mt-2 space-y-1 text-xs" aria-label={c.saved}>
+      {results.map((r, i) => (
+        <li key={i} className={`flex items-start gap-1.5 ${r.ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"}`}>
+          {r.ok ? <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <X className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+          <span>
+            <span dir="ltr" className="font-medium">{r.invoiceNumber}</span> · {r.ok ? c.saved : c.failed}: {r.message}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+type State = { kind: "open" } | { kind: "saving" } | { kind: "done"; message: string; results?: BillResult[] } | { kind: "cancelled" } | { kind: "failed"; message: string; results?: BillResult[] }
+
+export function ChatProposalCard({ proposal, lang, onOutcome }: { proposal: ChatProposal; lang: Lang; onOutcome: (o: CardOutcome) => void }) {
+  const { t } = useI18n()
+  const c = COPY[lang]
+  const [state, setStateRaw] = useState<State>({ kind: "open" })
+  const [file, setFile] = useState<File | null>(null)
+  const [receiptUrl, setReceiptUrl] = useState<string | null>(null)
+  const inFlight = useRef(false)
+  const needsReceipt = proposal.kind === "payment" || proposal.kind === "supplier_bills"
+  const setState = (s: State) => {
+    setStateRaw(s)
+    if (s.kind === "done") onOutcome({ state: "confirmed", message: s.message })
+    else if (s.kind === "failed") onOutcome({ state: "failed", message: s.message })
+    else if (s.kind === "cancelled") onOutcome({ state: "cancelled", message: "" })
+  }
+
+  const confirm = async () => {
+    if (inFlight.current) return
+    if (needsReceipt && !file && !receiptUrl) return setState({ kind: "failed", message: c.receiptNeeded })
+    inFlight.current = true
+    setStateRaw({ kind: "saving" })
+    try {
+      let url = receiptUrl
+      if (needsReceipt && !url && file) {
+        const up = await uploadReceipt(file, c.receiptFailed)
+        if ("error" in up) return setState({ kind: "failed", message: up.error })
+        url = up.url
+        setReceiptUrl(url)
+      }
+      const out = await confirmProposal(proposal, url, t("message.error"))
+      if (out.ok) setState({ kind: "done", message: out.message || c.saved, results: out.results })
+      else setState({ kind: "failed", message: out.message || c.paidSome, results: out.results })
+    } finally {
+      inFlight.current = false
+    }
+  }
+
+  const p: any = proposal
+  return (
+    <div className="mt-2 space-y-2 rounded-xl border bg-card p-3 text-sm text-foreground">
+      <p className="font-semibold">{p.title}</p>
+      {p.kind === "delivery_permit" && (
+        <ul className="space-y-0.5 text-xs">
+          {p.items.map((it: any, i: number) => (
+            <li key={i} className="flex justify-between gap-3 border-b py-1 last:border-0">
+              <span>{it.name}</span>
+              <span className="tabular-nums">{c.cardQty} {it.quantity}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {p.kind === "invoice_from_delivery" && (
+        <p className="text-xs">
+          {p.permitNumbers.join(", ")} · <Money value={p.total} />
+        </p>
+      )}
+      {p.kind === "supplier_bills" && (
+        <ul className="space-y-0.5 text-xs">
+          {p.bills.map((b: any) => (
+            <li key={b.key} className="flex justify-between gap-3 border-b py-1 last:border-0">
+              <span dir="ltr">{b.invoiceNumber}</span>
+              <Money value={b.amount} />
+            </li>
+          ))}
+          <li className="flex justify-between gap-3 pt-1 font-semibold">
+            <span>{t(`payment.${p.method}`)}</span>
+            <Money value={p.total} />
+          </li>
+        </ul>
+      )}
+      {p.kind === "payment" && (
+        <p className="text-xs">
+          {p.party} · <span dir="ltr">{p.invoiceNumber}</span> · <Money value={p.amount} />
+          {p.side === "supplier" && <span> · {t(`payment.${p.method}`)}</span>}
+        </p>
+      )}
+      {p.kind === "email" && (
+        <p className="text-xs">
+          <span dir="ltr">{p.to.join(", ")}</span>
+        </p>
+      )}
+      {needsReceipt && (state.kind === "open" || state.kind === "failed") && (
+        <label className="flex flex-wrap items-center gap-2 text-xs">
+          <Paperclip className="h-3.5 w-3.5" aria-hidden="true" /> {c.receipt}
+          <input
+            type="file"
+            accept="image/*,application/pdf"
+            className="max-w-full text-xs"
+            onChange={(e) => {
+              setFile(e.target.files?.[0] || null)
+              setReceiptUrl(null)
+            }}
+          />
+        </label>
+      )}
+      {state.kind === "open" || state.kind === "saving" ? (
+        <div className="flex flex-wrap justify-end gap-2 pt-1">
+          <Button size="sm" variant="outline" onClick={() => setState({ kind: "cancelled" })} disabled={state.kind === "saving"}>
+            <X className="me-1 h-4 w-4" /> {c.cancel}
+          </Button>
+          <Button size="sm" onClick={confirm} disabled={state.kind === "saving"}>
+            {state.kind === "saving" ? <Loader2 className="me-1 h-4 w-4 animate-spin" /> : <Check className="me-1 h-4 w-4" />} {c.confirm}
+          </Button>
+        </div>
+      ) : state.kind === "done" ? (
+        <div role="status" className="font-medium text-emerald-700 dark:text-emerald-400">
+          <p className="flex items-center gap-1"><Check className="h-4 w-4" /> {state.message}</p>
+          {state.results && <BillResults results={state.results} lang={lang} />}
+        </div>
+      ) : state.kind === "cancelled" ? (
+        <p className="text-muted-foreground" role="status">{c.cancel}</p>
+      ) : (
+        <div role="alert" className="space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-destructive">{state.message}</p>
+            <Button size="sm" variant="outline" onClick={() => setStateRaw({ kind: "open" })}>{c.tryAgain}</Button>
+          </div>
+          {state.results && <BillResults results={state.results} lang={lang} />}
+        </div>
+      )}
+    </div>
+  )
+}

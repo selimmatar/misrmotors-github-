@@ -1,0 +1,197 @@
+// Accountant home screen: all the wording (Arabic and English, from the owner-approved mockup) and the small pure helpers.
+// No React and no heavy imports here, so the tests can load it on its own.
+export type Lang = "ar" | "en"
+export type ApMethod = "cash" | "cheque" | "bank_transfer" | "instapay"
+export const AP_METHODS: ApMethod[] = ["bank_transfer", "cash", "cheque", "instapay"]
+
+export type HomeBill = { invoiceId: number; number: string; supplier: string; due: string; left: number; urgent: boolean; paidBefore: number }
+export type HomePermit = { permitId: number; number: string; customer: string; soNumber: string; signedAt: string | null }
+export type HomeSingle = { kind: "overdue_customer" | "invoice_ready"; key: string; urgency: number; data: any }
+
+export type BillsProposal = { kind: "supplier_bills"; title: string; method: ApMethod; bills: { invoiceId: number; invoiceNumber: string; amount: number; paidBefore: number; key: string }[]; total: number }
+export type PermitApproveProposal = { kind: "permit_approve"; title: string; permitId: number; number: string; customer: string }
+
+const text = {
+  greetMorning: ["صباح الخير", "Good morning"],
+  greetEvening: ["مساء الخير", "Good evening"],
+  langLabel: ["اللغة", "Language"],
+  headlineSome: ["راجعتُ كل ما جدَّ منذ أمس وجهَّزتُ لك {n}. راجِع كل مهمة واضغط الزر الأزرق، فلا يُحفظ شيء قبل أن تضغط.", "I went through everything since yesterday and prepared {n} for you. Check each one and press the blue button. Nothing is saved until you do."],
+  thingOne: ["مهمة واحدة", "1 thing"],
+  thingMany: ["{n} مهام", "{n} things"],
+  headlineNone: ["انتهت كل المهام التي جهَّزتُها. اسألني عن أي شيء.", "Everything I prepared is handled. Ask me anything."],
+  pillLate: ["متأخرات العملاء", "Customers late"],
+  pillBills: ["فواتير الموردين هذا الأسبوع", "Supplier bills this week"],
+  pillCollected: ["المحصَّل اليوم", "Collected today"],
+  currency: ["ج.م", "EGP"],
+  loadFailed: ["تعذّر تحميل المهام. حاول مرة أخرى.", "Could not load your tasks. Try again."],
+  retry: ["إعادة المحاولة", "Try again"],
+  loading: ["جارٍ التحميل…", "Loading…"],
+  askPlaceholder: ["اكتب ما تحتاجه بكلماتك", "Tell me what you need, in your own words"],
+  send: ["إرسال", "Send"],
+  tryLabel: ["جرِّب:", "Try:"],
+  tryPermit: ["اعمل إذن تسليم لأمر البيع…", "Make a delivery permit for sales order…"],
+  tryOwe: ["مَن أكثر العملاء مديونية؟", "Who owes us the most?"],
+  tryStatement: ["كشف حساب عميل", "Statement for a customer"],
+  trySales: ["مبيعات هذا الشهر", "Sales this month"],
+  tryBills: ["ما فواتير الموردين المستحقة؟", "Which supplier bills are due?"],
+  thinking: ["أفكّر…", "Thinking…"],
+  chatFailed: ["تعذّر الرد الآن. حاول مرة أخرى.", "Could not answer now. Try again."],
+  ready: ["جاهز لك", "Ready for you"],
+  progress: ["تم {done} من {total}", "{done} of {total} done"],
+  allDoneT: ["انتهيت من كل شيء الآن.", "All done for now."],
+  allDoneS: ["سأخبرك عندما يصل شيء جديد.", "I will tell you when something new comes in."],
+  later: ["لاحقاً", "Later"],
+  laterH: ["لاحقاً اليوم", "Later today"],
+  back: ["إرجاع", "Bring back"],
+  doneH: ["تم اليوم", "Done today"],
+  menu: ["فتح القائمة الكاملة", "Open the full menu"],
+  openPage: ["فتح الصفحة الكاملة", "Open the full page"],
+  cancel: ["إلغاء", "Cancel"],
+  confirm: ["تأكيد", "Confirm"],
+  tryAgain: ["إعادة المحاولة", "Retry"],
+  // permits
+  permitsTag: ["للاعتماد · راجِع كل إذن", "TO APPROVE · LOOK AT EACH ONE"],
+  permitsTitle: ["عادت {n} أذون تسليم موقَّعة من السائقين", "{n} signed delivery permits are back from the drivers"],
+  permitsTitleOne: ["عاد إذن تسليم موقَّع من السائق", "1 signed delivery permit is back from the driver"],
+  permitsWhy: ["افتح الورقة الموقَّعة ثم اعتمد كل إذن على حدة. لا يوجد اعتماد للكل.", "Open the signed paper, then approve each permit on its own. There is no approve-all."],
+  seePaper: ["عرض الورقة الموقَّعة", "See signed paper"],
+  hidePaper: ["إخفاء الورقة", "Hide paper"],
+  paperLoading: ["جارٍ تحميل الورقة…", "Loading the paper…"],
+  paperNone: ["لا توجد ورقة موقَّعة لهذا الإذن.", "No signed paper for this permit."],
+  paperFailed: ["تعذّر تحميل الورقة.", "Could not load the paper."],
+  approve: ["اعتماد", "Approve"],
+  approved: ["تم الاعتماد", "Approved"],
+  approving: ["جارٍ الاعتماد…", "Approving…"],
+  permitsDone: ["تم اعتماد الأذون الموقَّعة. أوامرها جاهزة للفوترة.", "Approved the signed permits. Their orders are ready to invoice."],
+  permitDone: ["اعتُمد الإذن {n}.", "Approved permit {n}."],
+  // bills
+  billsTag: ["فواتير الموردين · {n}", "SUPPLIER BILLS · {n}"],
+  billsTitle: ["{n} فاتورة مورد، منها {u} يجب سدادها الآن.", "{n} supplier bills. {u} need paying now."],
+  billsTitleNone: ["{n} فاتورة مورد مستحقة خلال 30 يوماً، ولا شيء متأخر.", "{n} supplier bills due within 30 days. Nothing is late."],
+  billsWhy: ["حدَّدتُ المتأخرة والمستحقة اليوم. ألغِ تحديد ما تريد تأجيله، واختر طريقة الدفع وأرفق الإيصال.", "I ticked the ones that are late or due today. Untick any you want to leave for later, pick the way you pay and attach the receipt."],
+  dueToday: ["مستحقة اليوم", "Due today"],
+  lateDays: ["متأخرة {n} أيام", "{n} days late"],
+  lateOne: ["متأخرة يوماً واحداً", "1 day late"],
+  dueOn: ["تستحق {d}", "Due {d}"],
+  showMore: ["عرض {n} أخرى (لم تستحق بعد)", "Show {n} more (not due yet)"],
+  hideMore: ["إخفاء غير المستحقة", "Hide the ones not due yet"],
+  method: ["طريقة الدفع", "Pay by"],
+  receipt: ["إيصال الدفع", "Payment receipt"],
+  receiptNeeded: ["أرفق إيصال الدفع أولاً.", "Attach the payment receipt first."],
+  receiptFailed: ["تعذّر رفع الإيصال.", "Could not upload the receipt."],
+  payTick: ["حدِّد الفواتير المراد سدادها", "Tick the bills to pay"],
+  pay: ["سداد {w} · {amount}", "Pay {w} · {amount}"],
+  paying: ["جارٍ السداد…", "Paying…"],
+  paidAll: ["سُدِّدت {w} للموردين ({amount}).", "Paid {w} to suppliers ({amount})."],
+  paidSome: ["سُدِّد بعضها فقط. راجع القائمة أدناه.", "Only some were saved. Check the list below."],
+  saved: ["تم الحفظ", "Saved"],
+  failed: ["لم يُحفظ", "Not saved"],
+  // singles
+  tagOverdue: ["دفعة متأخرة", "LATE PAYMENT"],
+  tagInvoice: ["جاهز للفوترة", "READY TO INVOICE"],
+  overdueTitle: ["{c} متأخر في السداد", "{c} is late paying"],
+  overdueWhy: ["عليهم {amount} عن {n} من الفواتير المتأخرة، أقدمها منذ {days} يوماً. أستطيع كتابة رسالة تذكير مهذَّبة.", "They owe {amount} on {n} late invoices, the oldest {days} days old. I can write a polite reminder e-mail."],
+  owed: ["المستحق", "Owed"],
+  oldestDue: ["أقدم استحقاق", "Oldest due"],
+  invoicesN: ["الفواتير المتأخرة", "Late invoices"],
+  overdueAsk: ["اكتب رسالة تذكير بالبريد لـ {c} عن المتأخرات", "Draft a reminder e-mail to {c} about what they owe"],
+  overdueButton: ["كتابة رسالة التذكير", "Write the reminder"],
+  invoiceTitle: ["أمر البيع {so} سُلِّم وجاهز للفوترة", "{so} is delivered and ready to invoice"],
+  invoiceWhy: ["أذون التسليم التالية بلا فاتورة بعد. أجهِّز الفاتورة بنفس أسعار الأمر.", "These delivery permits have no invoice yet. I prepare the invoice with the same prices as the order."],
+  customer: ["العميل", "Customer"],
+  permits: ["الأذون", "Permits"],
+  invoiceAsk: ["اعمل فاتورة لأمر البيع {so}", "Make the invoice for {so}"],
+  invoiceButton: ["تجهيز الفاتورة", "Prepare the invoice"],
+  showMoreCards: ["عرض {n} مهام أخرى أقل استعجالاً", "Show {n} more, less urgent"],
+  asked: ["طلبتُ من المساعد. الرد أعلاه.", "Asked the assistant. The answer is above."],
+  // chat card
+  cardNewPermit: ["إنشاء الإذن", "Make the permit"],
+  cardInvoice: ["إصدار الفاتورة", "Make the invoice"],
+  cardEmail: ["إرسال البريد", "Send the e-mail"],
+  cardPay: ["تسجيل الدفعة", "Record the payment"],
+  cardQty: ["الكمية", "Qty"],
+} as const
+
+type Key = keyof typeof text
+const build = (i: 0 | 1) => Object.fromEntries(Object.entries(text).map(([k, v]) => [k, v[i]])) as Record<Key, string>
+export const COPY: Record<Lang, Record<Key, string>> = { ar: build(0), en: build(1) }
+
+export const fill = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ""))
+
+/** "1 bill" / Arabic: واحدة, فاتورتين, 3-10 فواتير, 11+ فاتورة. */
+export function billsWord(n: number, lang: Lang): string {
+  if (lang === "en") return n === 1 ? "1 bill" : `${n} bills`
+  if (n === 1) return "فاتورة واحدة"
+  if (n === 2) return "فاتورتين"
+  return n >= 3 && n <= 10 ? `${n} فواتير` : `${n} فاتورة`
+}
+
+export const SINGLES_CAP = 3
+
+/** Never more than 3 single cards at once; the rest wait behind one button. */
+export function visibleSingles<T>(singles: T[], showAll: boolean): { shown: T[]; hidden: number } {
+  if (showAll || singles.length <= SINGLES_CAP) return { shown: singles, hidden: 0 }
+  return { shown: singles.slice(0, SINGLES_CAP), hidden: singles.length - SINGLES_CAP }
+}
+
+/** The urgent bills (late or due today) start ticked. */
+export const pretick = (bills: { invoiceId: number; urgent: boolean }[]): Set<number> => new Set(bills.filter((b) => b.urgent).map((b) => b.invoiceId))
+
+const money = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+
+/** A card key the confirm route accepts (CARD_KEY = /^chat-[a-z0-9-]{6,60}$/), one per bill. */
+export const newBillKey = () => `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+
+/** One supplier_bills proposal for the ticked bills, each paid in full (what is left). */
+export function billsProposal(bills: HomeBill[], ticked: Set<number>, method: ApMethod, title: string): BillsProposal {
+  const chosen = bills.filter((b) => ticked.has(b.invoiceId))
+  return {
+    kind: "supplier_bills",
+    title,
+    method,
+    bills: chosen.map((b) => ({ invoiceId: b.invoiceId, invoiceNumber: b.number, amount: b.left, paidBefore: b.paidBefore, key: newBillKey() })),
+    total: money(chosen.reduce((s, b) => s + b.left, 0)),
+  }
+}
+
+export function permitApproveProposal(p: HomePermit, verb: string): PermitApproveProposal {
+  return { kind: "permit_approve", title: `${verb} ${p.number}${p.customer ? ` (${p.customer})` : ""}`, permitId: p.permitId, number: p.number, customer: p.customer }
+}
+
+// ---- storage (always try/catch: a private window or blocked site data must not break the screen)
+type Store = { getItem(k: string): string | null; setItem(k: string, v: string): void }
+export const LANG_KEY = "mm-acct-home-lang"
+export const laterKey = (day: string) => `mm-acct-home-later-${day}`
+
+export function readLang(store: Store | null): Lang {
+  try {
+    return store?.getItem(LANG_KEY) === "en" ? "en" : "ar"
+  } catch {
+    return "ar"
+  }
+}
+export function writeLang(store: Store | null, lang: Lang) {
+  try {
+    store?.setItem(LANG_KEY, lang)
+  } catch {
+    /* nothing to do */
+  }
+}
+export function readLater(store: Store | null, day: string): string[] {
+  try {
+    const v = JSON.parse(store?.getItem(laterKey(day)) || "[]")
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []
+  } catch {
+    return []
+  }
+}
+export function writeLater(store: Store | null, day: string, keys: string[]) {
+  try {
+    store?.setItem(laterKey(day), JSON.stringify(keys))
+  } catch {
+    /* nothing to do */
+  }
+}
+
+/** Today as YYYY-MM-DD in Cairo (where the business is), so "today" flips at local midnight. */
+export const cairoDay = (now = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now)

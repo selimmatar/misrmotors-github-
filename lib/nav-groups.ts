@@ -8,6 +8,7 @@ export type GroupId = (typeof GROUP_ORDER)[number]
 export const MODULE_GROUP: Readonly<Record<string, GroupId>> = {
   dashboard: "overview",
   analytics: "overview",
+  "accountant-home": "overview",
   "ceo-chat": "overview",
   "ai-assistant": "overview",
   "sales-quotations": "sales",

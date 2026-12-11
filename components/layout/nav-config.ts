@@ -1,6 +1,7 @@
 // Role → sidebar items, moved out of sidebar.tsx so plain-TS logic and tests can read them.
 // The item set per role is golden data: lib/__tests__/sidebar-groups.test.ts pins it to main.
 import {
+  Home,
   LayoutDashboard,
   ShoppingCart,
   Building2,
@@ -92,6 +93,7 @@ export const ROLE_MODULES: Record<UserRole, NavItem[]> = {
   // Accountant (owner request, 2026-11-14): no dashboard, analytics, balance, pricing review, costing settings,
   // payment schedule or maintenance invoices.
   accountant: [
+    { id: "accountant-home", label: "module.accountant-home", icon: Home },
     { id: "approve-sales-orders", label: "module.approve-sales-orders", icon: CheckSquare },
     { id: "sales-orders", label: "module.sales-orders", icon: TrendingUp },
     { id: "purchase-orders", label: "module.purchase-orders", icon: ShoppingCart },
