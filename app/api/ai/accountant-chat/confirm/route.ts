@@ -23,6 +23,8 @@ export const maxDuration = 60
 const NO_ACCESS = "You do not have access to this"
 const NOTE = "Done from the accountant assistant"
 const SOURCE = "accountant-chat"
+/** A payment that answers "already recorded" saved nothing now, so it gets no second note. */
+const replayed = async (res: Response) => /already recorded/.test(String((await res.clone().json().catch(() => ({})))?.message))
 const money = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 
 export async function POST(request: Request) {
@@ -49,19 +51,20 @@ export async function POST(request: Request) {
   try {
     if (p.kind === "delivery_permit") {
       const items = Array.isArray(p.items) ? p.items : []
-      if (!pos(p.soId) || !pos(p.customerId) || items.length === 0 || items.length > 50) return refuse("This delivery permit card is not valid")
+      if (!pos(p.soId) || !pos(p.customerId) || !CARD_KEY.test(String(p.key || "")) || items.length === 0 || items.length > 50) return refuse("This delivery permit card is not valid")
       for (const it of items) if (!pos(it?.product_id) || !(Number(it?.quantity) > 0) || typeof it?.name !== "string" || !it.name.trim()) return refuse("A line on this card is not valid")
       const so = await sameDoc(db, "sales_orders", "so_id", "so_number", p.soId, p.soNumber)
       if (!so || Number(so.customer_id) !== Number(p.customerId)) return refuse("This sales order has changed or is gone. Ask again.", 409)
       if (!may("/api/delivery-permits", "POST")) return refuse(NO_ACCESS, 403)
-      // unit prices come from the order's own lines, as the permit screen takes them (an order may carry one product on several lines: the average)
+      // the unit price is the order line's own (what the permit screen sends); one product at two prices is not guessed
       const lines = await readAll(db, "sales_order_items", "so_item_id, product_id, quantity, unit_price", "so_item_id", (q) => q.eq("so_id", Number(so.so_id)))
-      const price = (productId: number) => {
-        const own = lines.filter((l) => Number(l.product_id) === productId)
-        const qty = own.reduce((s, l) => s + (Number(l.quantity) || 0), 0)
-        return qty > 0 ? money(own.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.unit_price) || 0), 0) / qty) : 0
+      const prices = new Map<number, number>()
+      for (const it of items) {
+        const own = lines.filter((l) => Number(l.product_id) === Number(it.product_id))
+        if (own.length === 0) return refuse("A line on this card is no longer on the sales order. Ask again.", 409)
+        if (new Set(own.map((l) => money(Number(l.unit_price) || 0))).size > 1) return refuse("This order has the same item at different prices. Make the permit on its page.", 409)
+        prices.set(Number(it.product_id), Number(own[0].unit_price) || 0)
       }
-      if (items.some((it: any) => !lines.some((l) => Number(l.product_id) === Number(it.product_id)))) return refuse("A line on this card is no longer on the sales order. Ask again.", 409)
       const body = {
         salesOrderId: Number(so.so_id),
         customerId: Number(so.customer_id),
@@ -70,12 +73,30 @@ export async function POST(request: Request) {
         deliveryAddress: String(p.deliveryAddress ?? ""),
         // exactly what the screen's create form sends for each line
         items: items.map((it: any) => {
-          const unitPrice = price(Number(it.product_id))
+          const unitPrice = prices.get(Number(it.product_id)) || 0
           return { productId: Number(it.product_id), productName: it.name, quantity: Number(it.quantity), unitPrice, total: money(Number(it.quantity) * unitPrice) }
         }),
       }
+      // the permit route has no replay key, so the card claims its own key first (the same UNIQUE row the payment routes claim)
+      const OP = "accountant_chat_delivery_permit"
+      const claim = await db.from("idempotency_log").insert({ operation_type: OP, idempotency_key: p.key, entity_type: "sales_order", entity_id: Number(so.so_id), status: "processing" })
+      if (claim.error) {
+        if (claim.error.code !== "23505") throw new Error(claim.error.message)
+        const { data: prev } = await db.from("idempotency_log").select("status").eq("operation_type", OP).eq("idempotency_key", p.key).maybeSingle()
+        if (prev?.status === "completed") return NextResponse.json({ ok: true, message: "This delivery permit was already made" })
+        // refused before anything was saved: the same card may try again
+        const { data: again } = prev?.status === "failed" ? await db.from("idempotency_log").update({ status: "processing", error_message: null }).eq("operation_type", OP).eq("idempotency_key", p.key).eq("status", "failed").select("id") : { data: null }
+        if (!again || again.length !== 1) return refuse(`This delivery permit on ${so.so_number} is already being saved, or stopped half way. Check the order before trying again.`, 409)
+      }
+      const finish = (status: "completed" | "failed", error?: string) =>
+        db.from("idempotency_log").update({ status, error_message: error ?? null, completed_at: new Date().toISOString() }).eq("operation_type", OP).eq("idempotency_key", p.key)
+      // if this throws, the claim stays "processing": a second Confirm is refused until someone checks the order
       const r = await answer(await permitsRoute.POST(sameUser(request, "/api/delivery-permits", body) as any))
-      if (!r.ok) return refuse(r.body?.error || "Could not create the delivery permit", r.status)
+      if (!r.ok) {
+        await finish("failed", String(r.body?.error || r.status))
+        return refuse(r.body?.error || "Could not create the delivery permit", r.status)
+      }
+      await finish("completed")
       const id = Number(r.body?.id)
       if (pos(id)) await markFromChat(db, "DELIVERY_PERMIT", id, userId, NOTE, SOURCE)
       return NextResponse.json({ ok: true, message: `Delivery permit ${r.body?.permitNo || ""} created for ${so.so_number}`.replace("  ", " ") })
@@ -101,18 +122,20 @@ export async function POST(request: Request) {
       const so = await sameDoc(db, "sales_orders", "so_id", "so_number", soId, p.soNumber)
       if (!so) return stale()
       // the same "waiting for an invoice" rule as the home cards: every permit on the card must still be waiting
-      const [permits, links, receivable] = await Promise.all([
+      const [permits, receivable] = await Promise.all([
         readAll(db, "delivery_permits", "permit_id, permit_no, status, sales_order_id, invoice_id", "permit_id", (q) => q.eq("sales_order_id", soId)),
-        readAll(db, "invoice_delivery_permits", "invoice_id, permit_id", "permit_id"),
         readAll(db, "accounts_receivable", "invoice_id, so_id, status", "invoice_id", (q) => excludeReplaced(q.eq("so_id", soId))),
       ])
+      // links of this order's permits only (the rule needs them all to tell a whole-order invoice from a delivery one)
+      const links = permits.length ? await readAll(db, "invoice_delivery_permits", "invoice_id, permit_id", "permit_id", (q) => q.in("permit_id", permits.map((x) => Number(x.permit_id)))) : []
       const waiting = new Set((permitsAwaitingInvoice(permits, links, receivable).get(soId) || []).map((x) => Number(x.permit_id)))
       if (ids.some((i) => !waiting.has(i))) return stale()
       if (!may("/api/accounts-receivable/create-from-dps", "POST")) return refuse(NO_ACCESS, 403)
       const r = await answer(await createFromDpsRoute.POST(sameUser(request, "/api/accounts-receivable/create-from-dps", { permit_ids: ids }) as any))
       if (!r.ok) return refuse(r.body?.error || "Could not create the invoice", r.status)
-      await markFromChat(db, "DELIVERY_PERMIT", ids[0], userId, NOTE, SOURCE)
-      const inv = Array.isArray(r.body?.invoices) ? r.body.invoices.map((i: any) => i.invoiceNumber || i.invoice_number).filter(Boolean).join(", ") : ""
+      const made: any[] = Array.isArray(r.body?.invoices) ? r.body.invoices : []
+      for (const i of made) if (pos(i?.invoice_id)) await markFromChat(db, "CUSTOMER_INVOICE", Number(i.invoice_id), userId, NOTE, SOURCE)
+      const inv = made.map((i: any) => i.invoiceNumber || i.invoice_number).filter(Boolean).join(", ")
       return NextResponse.json({ ok: true, message: `Invoice ${inv} created for ${so.so_number}`.replace("  ", " ") })
     }
 
@@ -121,7 +144,7 @@ export async function POST(request: Request) {
       const path = customer ? "/api/accounts-receivable/payments" : "/api/accounts-payable/payments"
       if (!may(path, "POST")) return refuse(NO_ACCESS, 403)
       const res = await confirmPayment(request, db, p, receiptUrl, "Recorded from the accountant assistant")
-      if (res.ok && pos(p.invoiceId)) await markFromChat(db, customer ? "CUSTOMER_INVOICE" : "AP_INVOICE", Number(p.invoiceId), userId, NOTE, SOURCE)
+      if (res.ok && pos(p.invoiceId) && !(await replayed(res))) await markFromChat(db, customer ? "CUSTOMER_INVOICE" : "AP_INVOICE", Number(p.invoiceId), userId, NOTE, SOURCE)
       return res
     }
 
@@ -146,7 +169,7 @@ export async function POST(request: Request) {
         try {
           const one = await answer(await confirmPayment(request, db, { kind: "payment", side: "supplier", method: p.method, invoiceId: b.invoiceId, invoiceNumber: b.invoiceNumber, amount: b.amount, paidBefore: b.paidBefore, key: b.key }, receiptUrl))
           results.push({ invoiceNumber, ok: one.ok, message: String(one.ok ? one.body?.message : one.body?.error || "Could not record the payment") })
-          if (one.ok) await markFromChat(db, "AP_INVOICE", Number(b.invoiceId), userId, NOTE, SOURCE)
+          if (one.ok && !/already recorded/.test(String(one.body?.message))) await markFromChat(db, "AP_INVOICE", Number(b.invoiceId), userId, NOTE, SOURCE)
         } catch (error) {
           console.error("Accountant chat confirm (bill) error:", error)
           results.push({ invoiceNumber, ok: false, message: "Could not save. Check this bill on its screen before trying again." })

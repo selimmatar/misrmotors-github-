@@ -15,7 +15,7 @@ type Db = any
 type ApMethod = (typeof AP_PAYMENT_METHODS)[number]
 
 export type AccountantProposal =
-  | { kind: "delivery_permit"; title: string; soId: number; soNumber: string; customerId: number; recipientName: string; recipientPhone: string; deliveryAddress: string; items: { product_id: number | null; name: string; quantity: number; warehouse_id: number | null }[] }
+  | { kind: "delivery_permit"; title: string; key: string; soId: number; soNumber: string; customerId: number; recipientName: string; recipientPhone: string; deliveryAddress: string; items: { product_id: number | null; name: string; quantity: number; warehouse_id: number | null }[] }
   | { kind: "permit_approve"; title: string; permitId: number; number: string; customer: string }
   | { kind: "invoice_from_delivery"; title: string; soNumber: string; permitIds: number[]; permitNumbers: string[]; total: number }
   | { kind: "supplier_bills"; title: string; method: ApMethod; bills: { invoiceId: number; invoiceNumber: string; amount: number; paidBefore: number; key: string }[]; total: number }
@@ -110,6 +110,7 @@ async function proposeDeliveryPermit(db: Db, args: any): Promise<AccountantPropo
   const customer = (await customerNames(db)).get(Number(so.customer_id)) || ""
   return {
     kind: "delivery_permit",
+    key: cardKey(),
     title: `New delivery permit for ${so.so_number}${customer ? ` (${customer})` : ""}`,
     soId,
     soNumber: String(so.so_number),

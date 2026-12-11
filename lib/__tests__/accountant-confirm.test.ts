@@ -4,6 +4,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { FakeDb } from "./fake-db"
 import { useDb } from "./route-harness"
+import { RULES } from "../auth/permissions"
 import * as confirmRoute from "../../app/api/ai/accountant-chat/confirm/route"
 
 const RECEIPT = "https://abc123.public.blob.vercel-storage.com/1700-receipt.jpg"
@@ -49,7 +50,7 @@ async function confirm(proposal: any, opts: { roles?: string; receiptUrl?: strin
   return { status: res.status, body: (await res.json()) as any }
 }
 const ACC = { roles: "accountant" }
-const permitCard = (over: any = {}) => ({ kind: "delivery_permit", title: "x", soId: 4, soNumber: "SO-4", customerId: 5, recipientName: "Ali", recipientPhone: "011", deliveryAddress: "Cairo", items: [{ product_id: 7, name: "Drill 20V", quantity: 4, warehouse_id: 1 }], ...over })
+const permitCard = (over: any = {}) => ({ kind: "delivery_permit", title: "x", key: "chat-pppppp-1", soId: 4, soNumber: "SO-4", customerId: 5, recipientName: "Ali", recipientPhone: "011", deliveryAddress: "Cairo", items: [{ product_id: 7, name: "Drill 20V", quantity: 4, warehouse_id: 1 }], ...over })
 const billCard = (id: number, number: string, amount: number, paidBefore: number, key: string) => ({ invoiceId: id, invoiceNumber: number, amount, paidBefore, key })
 
 test("confirm: sales-rep gets 403 and nothing is written", async () => {
@@ -159,6 +160,90 @@ test("confirm writes the accountant-assistant note", async () => {
   const p = await confirm(permitCard(), ACC)
   assert.equal(p.status, 200)
   assert.ok(db.tables.workflow_events.some((e: any) => e.entity_type === "DELIVERY_PERMIT" && e.metadata?.source === "accountant-chat"))
+})
+
+test("confirm delivery_permit: pressing Confirm twice makes one permit", async () => {
+  const db = seed()
+  const one = await confirm(permitCard(), ACC)
+  assert.equal(one.status, 200, JSON.stringify(one.body))
+  const two = await confirm(permitCard(), ACC)
+  assert.equal(two.status, 200)
+  assert.equal(two.body.message, "This delivery permit was already made")
+  assert.equal(db.tables.delivery_permits.length, 2, "one new permit, not two")
+  assert.equal(db.tables.delivery_permit_items.length, 1)
+  assert.equal(db.tables.workflow_events.filter((e: any) => e.metadata?.source === "accountant-chat").length, 1, "one note")
+  assert.equal((await confirm(permitCard({ key: "bad key" }), ACC)).status, 400, "a card without a valid key is refused")
+  // stuck half way: refused, never repeated
+  db.tables.idempotency_log.push({ id: 900, operation_type: "accountant_chat_delivery_permit", idempotency_key: "chat-stuck-123", status: "processing" })
+  assert.equal((await confirm(permitCard({ key: "chat-stuck-123" }), ACC)).status, 409)
+  assert.equal(db.tables.delivery_permits.length, 2)
+  // refused by the permit route (over quantity): the card may be tried again after the order changes
+  const over = permitCard({ key: "chat-retry-123", items: [{ product_id: 7, name: "Drill 20V", quantity: 99, warehouse_id: 1 }] })
+  assert.equal((await confirm(over, ACC)).status, 409)
+  assert.equal((await confirm({ ...over, items: [{ product_id: 7, name: "Drill 20V", quantity: 1, warehouse_id: 1 }] }, ACC)).status, 200)
+})
+
+test("confirm delivery_permit: unit price is the order line's own; the same item at two prices is refused", async () => {
+  const db = seed()
+  db.tables.sales_order_items.push({ so_item_id: 3, so_id: 4, product_id: 7, quantity: 2, unit_price: 1400, total: 2800, item_type: "inventory" })
+  const r = await confirm(permitCard(), ACC)
+  assert.equal(r.status, 409)
+  assert.equal(r.body.error, "This order has the same item at different prices. Make the permit on its page.")
+  assert.equal(db.tables.delivery_permits.length, 1)
+  assert.equal(db.tables.idempotency_log.length, 0, "nothing claimed")
+})
+
+test("confirm: the target route is checked on its own, after the chat gate", async () => {
+  const db = seed()
+  const strict = { prefix: "/api/delivery-permits", read: "signed-in" as const, write: ["warehouse-rep" as const] }
+  RULES.unshift(strict)
+  try {
+    const r = await confirm(permitCard(), ACC)
+    assert.equal(r.status, 403)
+    assert.equal(r.body.error, "You do not have access to this")
+    assert.equal((await confirm({ kind: "permit_approve", permitId: 20, number: "DP-20" }, ACC)).status, 403)
+    assert.equal(db.tables.delivery_permits.length, 1)
+    assert.equal(db.tables.delivery_permits[0].status, "SUBMITTED_SIGNED")
+    assert.equal(db.tables.idempotency_log.length, 0)
+    assert.equal(db.tables.workflow_events.length, 0)
+  } finally {
+    RULES.splice(RULES.indexOf(strict), 1)
+  }
+  assert.equal((await confirm(permitCard(), ACC)).status, 200, "the rule is back")
+})
+
+test("confirm permit_approve: approves a signed permit and writes the note", async () => {
+  const db = seed()
+  const r = await confirm({ kind: "permit_approve", title: "x", permitId: 20, number: "DP-20", customer: "Bostanji" }, ACC)
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.equal(r.body.message, "Delivery permit DP-20 approved")
+  assert.equal(db.tables.delivery_permits[0].status, "APPROVED")
+  const ev = db.tables.workflow_events.filter((e: any) => e.metadata?.source === "accountant-chat")
+  assert.deepEqual(ev.map((e: any) => [e.entity_type, e.entity_id, e.notes]), [["DELIVERY_PERMIT", 20, "Done from the accountant assistant"]])
+})
+
+test("confirm invoice_from_delivery: invoices the approved permit, note on the new invoice", async () => {
+  const db = seed()
+  db.tables.delivery_permits[0].status = "APPROVED"
+  db.tables.delivery_permit_items.push({ item_id: 1, permit_id: 20, product_id: 7, item_name_snapshot: "Drill 20V", quantity: 4, unit_price: 1500, total: 6000 })
+  const r = await confirm({ kind: "invoice_from_delivery", title: "x", soNumber: "SO-4", permitIds: [20], permitNumbers: ["DP-20"], total: 6000 }, ACC)
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.equal(db.tables.accounts_receivable.length, 1)
+  assert.match(r.body.message, /^Invoice \S+ created for SO-4$/)
+  const ev = db.tables.workflow_events.filter((e: any) => e.metadata?.source === "accountant-chat")
+  assert.deepEqual(ev.map((e: any) => [e.entity_type, e.entity_id]), [["CUSTOMER_INVOICE", db.tables.accounts_receivable[0].invoice_id]])
+  const again = await confirm({ kind: "invoice_from_delivery", title: "x", soNumber: "SO-4", permitIds: [20], permitNumbers: ["DP-20"], total: 6000 }, ACC)
+  assert.equal(again.status, 409, "now it is invoiced")
+  assert.equal(db.tables.accounts_receivable.length, 1)
+})
+
+test("confirm payment: a replay says already recorded and writes no second note", async () => {
+  const db = seed()
+  const card = { kind: "payment", title: "x", side: "supplier", method: "cash", invoiceId: 31, invoiceNumber: "AP-1", amount: 400, paidBefore: 0, key: "chat-eeeeee-1" }
+  assert.equal((await confirm(card, { ...ACC, receiptUrl: RECEIPT })).status, 200)
+  const again = await confirm(card, { ...ACC, receiptUrl: RECEIPT })
+  assert.match(again.body.message, /already recorded/)
+  assert.equal(db.tables.workflow_events.filter((e: any) => e.metadata?.source === "accountant-chat").length, 1)
 })
 
 test("confirm: unknown or empty card is refused", async () => {
