@@ -3,7 +3,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
-import { billsWord, visibleSingles, pretick, billsProposal, permitApproveProposal, laterKey, readLater, writeLater, newBillKey, COPY } from "../../components/accountant-home/copy"
+import { doneText, readDone, writeDone, progressOf, fmtMoney, methodLabel, num, billsWord, visibleSingles, pretick, billsProposal, permitApproveProposal, laterKey, readLater, writeLater, newBillKey, COPY } from "../../components/accountant-home/copy"
 
 const ROOT = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
 const CARD_KEY = /^chat-[a-z0-9-]{6,60}$/
@@ -11,9 +11,10 @@ const CARD_KEY = /^chat-[a-z0-9-]{6,60}$/
 test("billsWord: Arabic 1, 2, 3-10 and 11+ forms", () => {
   assert.equal(billsWord(1, "ar"), "فاتورة واحدة")
   assert.equal(billsWord(2, "ar"), "فاتورتين")
-  assert.equal(billsWord(3, "ar"), "3 فواتير")
-  assert.equal(billsWord(10, "ar"), "10 فواتير")
-  assert.equal(billsWord(11, "ar"), "11 فاتورة")
+  assert.equal(billsWord(3, "ar"), `${num(3, "ar")} فواتير`)
+  assert.equal(billsWord(10, "ar"), `${num(10, "ar")} فواتير`)
+  assert.equal(billsWord(11, "ar"), `${num(11, "ar")} فاتورة`)
+  assert.match(billsWord(3, "ar"), /^٣ /, "Arabic digits, like the amounts")
   assert.equal(billsWord(1, "en"), "1 bill")
   assert.equal(billsWord(5, "en"), "5 bills")
 })
@@ -57,6 +58,50 @@ test("billsProposal: ticked bills only, one valid key each, total adds up, metho
   for (let i = 0; i < 50; i++) assert.match(newBillKey(), CARD_KEY)
 })
 
+test("billsProposal reuses the key given for a bill (a retry never pays it twice)", () => {
+  const bills = [{ invoiceId: 1, number: "B-1", supplier: "A", due: "2026-12-10", left: 10, urgent: true, paidBefore: 0 }]
+  const a = billsProposal(bills, new Set([1]), "cash", "t", () => "chat-fixed-key")
+  const b = billsProposal(bills, new Set([1]), "cash", "t", () => "chat-fixed-key")
+  assert.equal(a.bills[0].key, b.bills[0].key)
+})
+
+test("method labels and amounts follow the home language", () => {
+  assert.equal(methodLabel("cheque", "ar"), "شيك")
+  assert.equal(methodLabel("cheque", "en"), "Cheque")
+  assert.equal(methodLabel("instapay", "ar"), COPY.ar.mInstapay)
+  assert.match(fmtMoney(1500, "ar"), /^١٬٥٠٠ ج\.م$/)
+  assert.equal(fmtMoney(1500, "en"), "1,500 EGP")
+})
+
+test("Done today: kept per day, written in the language shown, bad storage ignored", () => {
+  const mem = new Map<string, string>()
+  const store = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) }
+  const entries = [
+    { id: "permit-1", unit: "permits", kind: "permit" as const, name: "DP-1" },
+    { id: "paid-1", unit: "bills", kind: "paid" as const, n: 2, total: 150 },
+    { id: "single-x", unit: "x", kind: "overdue" as const, name: "Nile" },
+  ]
+  writeDone(store, "2026-12-11", entries)
+  assert.deepEqual(readDone(store, "2026-12-11"), entries)
+  assert.deepEqual(readDone(store, "2026-12-12"), [])
+  mem.set("mm-acct-home-done-2026-12-13", JSON.stringify([{ id: 1 }, { id: "a", unit: "u", kind: "nope" }]))
+  assert.deepEqual(readDone(store, "2026-12-13"), [])
+  assert.deepEqual(readDone(null, "2026-12-11"), [])
+  assert.match(doneText(entries[1], "en"), /2 bills.*150 EGP/)
+  assert.match(doneText(entries[1], "ar"), /فاتورتين/)
+  assert.match(doneText(entries[0], "en"), /DP-1/)
+})
+
+test("progress: handled work still counts after the cards reload", () => {
+  // two permits approved, bills paid and gone, one single still open, one parked
+  assert.deepEqual(progressOf(["permits", "bills"], ["s1"], ["s2"]), { done: 2, left: 1, later: 1, total: 4 })
+  // bills paid but others still open: not done yet
+  assert.deepEqual(progressOf(["bills"], ["bills"], []), { done: 0, left: 1, later: 0, total: 1 })
+  assert.deepEqual(progressOf([], [], []), { done: 0, left: 0, later: 0, total: 0 })
+  // a unit handled twice counts once
+  assert.equal(progressOf(["bills", "bills"], [], []).done, 1)
+})
+
 test("permitApproveProposal: one permit per card", () => {
   const p = permitApproveProposal({ permitId: 9, number: "DP-9", customer: "X", soNumber: "SO-1", signedAt: null }, "Approve")
   assert.deepEqual(p, { kind: "permit_approve", title: "Approve DP-9 (X)", permitId: 9, number: "DP-9", customer: "X" })
@@ -87,4 +132,6 @@ test("wiring: dashboard opens it for the accountant, menu lists it first, cards 
   assert.match(read("components/layout/nav-config.ts"), /accountant: \[\s*\{ id: "accountant-home"/)
   assert.match(read("components/accountant-home/accountant-home.tsx"), /\/api\/accountant-home\/cards/)
   assert.match(read("components/accountant-home/proposals.tsx"), /\/api\/ai\/accountant-chat\/confirm/)
+  // no text from the app's own language on the home screen (it has its own switch)
+  for (const f of ["cards", "proposals"]) assert.doesNotMatch(read(`components/accountant-home/${f}.tsx`), /useI18n|<Money|t\(`payment|t\("message/)
 })

@@ -4,10 +4,8 @@
 import { useRef, useState } from "react"
 import { Check, ChevronDown, ChevronUp, Loader2, Paperclip } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Money } from "@/components/erp/money"
-import { useI18n } from "@/lib/i18n-context"
 import { sentSignedFiles } from "@/lib/dp-signed-choice"
-import { AP_METHODS, billsProposal, billsWord, COPY, fill, permitApproveProposal, pretick, type ApMethod, type HomeBill, type HomePermit, type HomeSingle, type Lang } from "./copy"
+import { AP_METHODS, billsProposal, billsWord, COPY, fill, fmtMoney, methodLabel, num, newBillKey, permitApproveProposal, pretick, type ApMethod, type HomeBill, type HomePermit, type HomeSingle, type Lang } from "./copy"
 import { BillResults, confirmProposal, uploadReceipt, type BillResult } from "./proposals"
 
 const TAG = "text-[11px] font-semibold tracking-wide"
@@ -17,7 +15,6 @@ export const Card = ({ children, label }: { children: React.ReactNode; label: st
 
 // ---------------------------------------------------------------- permits
 function PermitRow({ p, lang, onApproved }: { p: HomePermit; lang: Lang; onApproved: (p: HomePermit) => void }) {
-  const { t } = useI18n()
   const c = COPY[lang]
   const [paper, setPaper] = useState<{ state: "closed" } | { state: "loading" } | { state: "ready"; files: { url: string; name: string }[] } | { state: "failed"; message: string }>({ state: "closed" })
   const [saving, setSaving] = useState(false)
@@ -47,13 +44,13 @@ function PermitRow({ p, lang, onApproved }: { p: HomePermit; lang: Lang; onAppro
     inFlight.current = true
     setSaving(true)
     setError(null)
-    const out = await confirmProposal(permitApproveProposal(p, c.approve), null, t("message.error"))
+    const out = await confirmProposal(permitApproveProposal(p, c.approve), null, c.genericError)
     inFlight.current = false
     setSaving(false)
     if (out.ok) {
       setOk(true)
       onApproved(p)
-    } else setError(out.message || t("message.error"))
+    } else setError(out.message || c.genericError)
   }
 
   return (
@@ -100,7 +97,7 @@ export function PermitsCard({ permits, lang, onApproved, onLater, onOpenPage }: 
     <Card label={c.permitsTag}>
       <div>
         <span className={`${TAG} text-primary`}>{c.permitsTag}</span>
-        <h3 className="text-lg font-semibold">{permits.length === 1 ? c.permitsTitleOne : fill(c.permitsTitle, { n: permits.length })}</h3>
+        <h3 className="text-lg font-semibold">{permits.length === 1 ? c.permitsTitleOne : fill(c.permitsTitle, { n: num(permits.length, lang) })}</h3>
         <p className="text-sm text-muted-foreground">{c.permitsWhy}</p>
       </div>
       {permits.map((p) => <PermitRow key={p.permitId} p={p} lang={lang} onApproved={onApproved} />)}
@@ -114,7 +111,6 @@ export function PermitsCard({ permits, lang, onApproved, onLater, onOpenPage }: 
 
 // ---------------------------------------------------------------- supplier bills
 export function BillsCard({ bills, lang, onPaid, onLater, onOpenPage }: { bills: HomeBill[]; lang: Lang; onPaid: (paidCount: number, total: number) => void; onLater: () => void; onOpenPage: () => void }) {
-  const { t } = useI18n()
   const c = COPY[lang]
   const [ticked, setTicked] = useState<Set<number>>(() => pretick(bills))
   const [more, setMore] = useState(false)
@@ -125,18 +121,19 @@ export function BillsCard({ bills, lang, onPaid, onLater, onOpenPage }: { bills:
   const [error, setError] = useState<string | null>(null)
   const [results, setResults] = useState<BillResult[] | null>(null)
   // a retry after a partial failure re-sends the SAME proposal (same keys), so a bill that was saved is not paid twice
-  const sent = useRef<{ ids: string; method: ApMethod; proposal: ReturnType<typeof billsProposal> } | null>(null)
+  const keys = useRef(new Map<number, { left: number; key: string }>())
   const inFlight = useRef(false)
 
   const urgent = bills.filter((b) => b.urgent)
   const later = bills.filter((b) => !b.urgent)
-  const shown = more ? bills : urgent.length ? urgent : bills.slice(0, 5)
+  const folded = urgent.length ? urgent : bills.slice(0, 5)
+  const shown = more ? bills : folded
   const hiddenCount = bills.length - shown.length
   const picked = bills.filter((b) => ticked.has(b.invoiceId))
   const sum = Math.round(picked.reduce((s, b) => s + b.left, 0) * 100) / 100
   const lateText = (due: string) => {
     const days = Math.round((Date.now() - Date.parse(`${due}T00:00:00Z`)) / 86400000)
-    return days > 1 ? fill(c.lateDays, { n: days }) : days === 1 ? c.lateOne : days === 0 ? c.dueToday : fill(c.dueOn, { d: due })
+    return days > 1 ? fill(c.lateDays, { n: num(days, lang) }) : days === 1 ? c.lateOne : days === 0 ? c.dueToday : fill(c.dueOn, { d: due })
   }
 
   const pay = async () => {
@@ -153,11 +150,16 @@ export function BillsCard({ bills, lang, onPaid, onLater, onOpenPage }: { bills:
         url = up.url
         setReceiptUrl(url)
       }
-      const ids = picked.map((b) => b.invoiceId).sort().join(",")
-      if (!sent.current || sent.current.ids !== ids || sent.current.method !== method) {
-        sent.current = { ids, method, proposal: billsProposal(bills, ticked, method, `${billsWord(picked.length, lang)} · ${t(`payment.${method}`)}`) }
+      // a bill whose data has not changed keeps its key, so Retry after a partial failure never pays it twice
+      const keyFor = (b: HomeBill) => {
+        const known = keys.current.get(b.invoiceId)
+        if (known && known.left === b.left) return known.key
+        const key = newBillKey()
+        keys.current.set(b.invoiceId, { left: b.left, key })
+        return key
       }
-      const out = await confirmProposal(sent.current.proposal, url, t("message.error"))
+      const proposal = billsProposal(bills, ticked, method, `${billsWord(picked.length, lang)} · ${methodLabel(method, lang)}`, keyFor)
+      const out = await confirmProposal(proposal, url, c.genericError)
       if (out.results) setResults(out.results)
       if (out.ok) {
         onPaid(picked.length, sum)
@@ -172,10 +174,10 @@ export function BillsCard({ bills, lang, onPaid, onLater, onOpenPage }: { bills:
   }
 
   return (
-    <Card label={fill(c.billsTag, { n: bills.length })}>
+    <Card label={fill(c.billsTag, { n: num(bills.length, lang) })}>
       <div>
-        <span className={`${TAG} text-amber-700 dark:text-amber-400`}>{fill(c.billsTag, { n: bills.length })}</span>
-        <h3 className="text-lg font-semibold">{urgent.length ? fill(c.billsTitle, { n: bills.length, u: urgent.length }) : fill(c.billsTitleNone, { n: bills.length })}</h3>
+        <span className={`${TAG} text-amber-700 dark:text-amber-400`}>{fill(c.billsTag, { n: num(bills.length, lang) })}</span>
+        <h3 className="text-lg font-semibold">{urgent.length ? fill(c.billsTitle, { n: num(bills.length, lang), u: num(urgent.length, lang) }) : fill(c.billsTitleNone, { n: num(bills.length, lang) })}</h3>
         <p className="text-sm text-muted-foreground">{c.billsWhy}</p>
       </div>
       <div className="divide-y rounded-xl border">
@@ -186,14 +188,18 @@ export function BillsCard({ bills, lang, onPaid, onLater, onOpenPage }: { bills:
               <span className="block truncate font-medium">{b.supplier} <span dir="ltr" className="text-xs text-muted-foreground">{b.number}</span></span>
               <span className={`block text-xs ${b.urgent ? "text-destructive" : "text-muted-foreground"}`}>{b.urgent ? lateText(b.due) : fill(c.dueOn, { d: b.due })}</span>
             </span>
-            <Money value={b.left} className="font-semibold" />
+            <span dir="ltr" className="whitespace-nowrap font-semibold tabular-nums">{fmtMoney(b.left, lang)}</span>
           </label>
         ))}
       </div>
       {(hiddenCount > 0 || (more && later.length > 0)) && (
-        <Button variant="ghost" size="sm" onClick={() => setMore((v) => !v)}>
+        <Button variant="ghost" size="sm" onClick={() => {
+          // folding the not-due bills away also unticks them, so only bills on screen are ever paid
+          if (more) setTicked((s) => new Set([...s].filter((id) => folded.some((b) => b.invoiceId === id))))
+          setMore((v) => !v)
+        }}>
           {more ? <ChevronUp className="me-1 h-4 w-4" /> : <ChevronDown className="me-1 h-4 w-4" />}
-          {more ? c.hideMore : fill(c.showMore, { n: hiddenCount })}
+          {more ? c.hideMore : fill(c.showMore, { n: num(hiddenCount, lang) })}
         </Button>
       )}
       <fieldset className="space-y-2" disabled={saving}>
@@ -201,7 +207,7 @@ export function BillsCard({ bills, lang, onPaid, onLater, onOpenPage }: { bills:
         <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={c.method}>
           {AP_METHODS.map((m) => (
             <button key={m} type="button" role="radio" aria-checked={method === m} onClick={() => setMethod(m)} className={`min-h-9 rounded-full border px-3 py-1 text-sm ${method === m ? "border-primary bg-primary text-primary-foreground" : "bg-card hover:border-primary"}`}>
-              {t(`payment.${m}`)}
+              {methodLabel(m, lang)}
             </button>
           ))}
         </div>
@@ -215,7 +221,7 @@ export function BillsCard({ bills, lang, onPaid, onLater, onOpenPage }: { bills:
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={pay} disabled={saving || !picked.length}>
           {saving ? <Loader2 className="me-1 h-4 w-4 animate-spin" /> : null}
-          {saving ? c.paying : picked.length ? fill(c.pay, { w: billsWord(picked.length, lang), amount: `${sum.toLocaleString(lang === "ar" ? "ar-EG" : "en-US")} ${c.currency}` }) : c.payTick}
+          {saving ? c.paying : picked.length ? fill(c.pay, { w: billsWord(picked.length, lang), amount: fmtMoney(sum, lang) }) : c.payTick}
         </Button>
         <Button variant="ghost" size="sm" onClick={onLater} disabled={saving}>{c.later}</Button>
         <Button variant="ghost" size="sm" onClick={onOpenPage}>{c.openPage}</Button>
@@ -230,7 +236,7 @@ export function SingleCard({ single, lang, onAsk, onLater, onOpenPage }: { singl
   const d = single.data || {}
   const overdue = single.kind === "overdue_customer"
   const days = overdue ? Math.max(0, Math.round((Date.now() - Date.parse(`${d.oldestDue}T00:00:00Z`)) / 86400000)) : 0
-  const money = (n: number) => `${Number(n).toLocaleString(lang === "ar" ? "ar-EG" : "en-US", { maximumFractionDigits: 2 })} ${c.currency}`
+  const money = (n: number) => fmtMoney(n, lang)
   // the invoice card's data has permit ids, but the invoice is made from a card the assistant builds and the person confirms
   const ask = overdue ? fill(c.overdueAsk, { c: d.customer }) : fill(c.invoiceAsk, { so: d.soNumber })
   return (
@@ -238,13 +244,13 @@ export function SingleCard({ single, lang, onAsk, onLater, onOpenPage }: { singl
       <div>
         <span className={`${TAG} ${overdue ? "text-destructive" : "text-primary"}`}>{overdue ? c.tagOverdue : c.tagInvoice}</span>
         <h3 className="text-lg font-semibold">{overdue ? fill(c.overdueTitle, { c: d.customer }) : fill(c.invoiceTitle, { so: d.soNumber })}</h3>
-        <p className="text-sm text-muted-foreground">{overdue ? fill(c.overdueWhy, { amount: money(d.left), n: d.invoices, days }) : c.invoiceWhy}</p>
+        <p className="text-sm text-muted-foreground">{overdue ? fill(c.overdueWhy, { amount: money(d.left), n: num(Number(d.invoices), lang), days: num(days, lang) }) : c.invoiceWhy}</p>
       </div>
       <dl className="space-y-1 rounded-xl bg-muted/40 p-3 text-sm">
         {overdue ? (
           <>
             <div className="flex justify-between gap-3"><dt>{c.owed}</dt><dd className="font-semibold">{money(d.left)}</dd></div>
-            <div className="flex justify-between gap-3"><dt>{c.invoicesN}</dt><dd>{d.invoices}</dd></div>
+            <div className="flex justify-between gap-3"><dt>{c.invoicesN}</dt><dd>{num(Number(d.invoices), lang)}</dd></div>
             <div className="flex justify-between gap-3"><dt>{c.oldestDue}</dt><dd dir="ltr">{d.oldestDue}</dd></div>
           </>
         ) : (

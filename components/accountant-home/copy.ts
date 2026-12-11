@@ -110,6 +110,13 @@ const text = {
   cardEmail: ["إرسال البريد", "Send the e-mail"],
   cardPay: ["تسجيل الدفعة", "Record the payment"],
   cardQty: ["الكمية", "Qty"],
+  genericError: ["حدث خطأ. حاول مرة أخرى.", "Something went wrong. Try again."],
+  mBank_transfer: ["تحويل بنكي", "Bank transfer"],
+  mCash: ["نقداً", "Cash"],
+  mCheque: ["شيك", "Cheque"],
+  mInstapay: ["إنستاباي", "InstaPay"],
+  handledOverdue: ["تمت متابعة {c} بشأن المتأخرات.", "Followed up with {c} about what they owe."],
+  handledInvoice: ["تمت معالجة أمر البيع {so}.", "Handled {so}."],
 } as const
 
 type Key = keyof typeof text
@@ -123,7 +130,7 @@ export function billsWord(n: number, lang: Lang): string {
   if (lang === "en") return n === 1 ? "1 bill" : `${n} bills`
   if (n === 1) return "فاتورة واحدة"
   if (n === 2) return "فاتورتين"
-  return n >= 3 && n <= 10 ? `${n} فواتير` : `${n} فاتورة`
+  return n >= 3 && n <= 10 ? `${num(n, "ar")} فواتير` : `${num(n, "ar")} فاتورة`
 }
 
 export const SINGLES_CAP = 3
@@ -137,19 +144,25 @@ export function visibleSingles<T>(singles: T[], showAll: boolean): { shown: T[];
 /** The urgent bills (late or due today) start ticked. */
 export const pretick = (bills: { invoiceId: number; urgent: boolean }[]): Set<number> => new Set(bills.filter((b) => b.urgent).map((b) => b.invoiceId))
 
+/** Digits follow the home language (Arabic-Indic in Arabic), like the amounts. */
+export const num = (n: number, lang: Lang) => n.toLocaleString(lang === "ar" ? "ar-EG" : "en-US")
+/** An amount with the currency, in the home language (never the app's own language). */
+export const fmtMoney = (n: number, lang: Lang, digits = 2) => `${Number(n).toLocaleString(lang === "ar" ? "ar-EG" : "en-US", { maximumFractionDigits: digits })} ${COPY[lang].currency}`
+export const methodLabel = (m: ApMethod, lang: Lang) => COPY[lang][({ bank_transfer: "mBank_transfer", cash: "mCash", cheque: "mCheque", instapay: "mInstapay" } as const)[m]]
+
 const money = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 
 /** A card key the confirm route accepts (CARD_KEY = /^chat-[a-z0-9-]{6,60}$/), one per bill. */
 export const newBillKey = () => `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
 
 /** One supplier_bills proposal for the ticked bills, each paid in full (what is left). */
-export function billsProposal(bills: HomeBill[], ticked: Set<number>, method: ApMethod, title: string): BillsProposal {
+export function billsProposal(bills: HomeBill[], ticked: Set<number>, method: ApMethod, title: string, keyFor: (b: HomeBill) => string = newBillKey): BillsProposal {
   const chosen = bills.filter((b) => ticked.has(b.invoiceId))
   return {
     kind: "supplier_bills",
     title,
     method,
-    bills: chosen.map((b) => ({ invoiceId: b.invoiceId, invoiceNumber: b.number, amount: b.left, paidBefore: b.paidBefore, key: newBillKey() })),
+    bills: chosen.map((b) => ({ invoiceId: b.invoiceId, invoiceNumber: b.number, amount: b.left, paidBefore: b.paidBefore, key: keyFor(b) })),
     total: money(chosen.reduce((s, b) => s + b.left, 0)),
   }
 }
@@ -195,3 +208,37 @@ export function writeLater(store: Store | null, day: string, keys: string[]) {
 
 /** Today as YYYY-MM-DD in Cairo (where the business is), so "today" flips at local midnight. */
 export const cairoDay = (now = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now)
+
+// ---- what was handled today: survives a reload of the cards and of the page (one list per day)
+export type DoneEntry = { id: string; unit: string; kind: "permit" | "paid" | "overdue" | "invoice"; n?: number; total?: number; name?: string }
+export const doneKey = (day: string) => `mm-acct-home-done-${day}`
+export function readDone(store: Store | null, day: string): DoneEntry[] {
+  try {
+    const v = JSON.parse(store?.getItem(doneKey(day)) || "[]")
+    return Array.isArray(v) ? v.filter((e) => e && typeof e.id === "string" && typeof e.unit === "string" && ["permit", "paid", "overdue", "invoice"].includes(e.kind)) : []
+  } catch {
+    return []
+  }
+}
+export function writeDone(store: Store | null, day: string, entries: DoneEntry[]) {
+  try {
+    store?.setItem(doneKey(day), JSON.stringify(entries))
+  } catch {
+    /* nothing to do */
+  }
+}
+/** The "Done today" line, written in the language shown now. */
+export function doneText(e: DoneEntry, lang: Lang): string {
+  const c = COPY[lang]
+  if (e.kind === "permit") return fill(c.permitDone, { n: e.name || "" })
+  if (e.kind === "paid") return fill(c.paidAll, { w: billsWord(e.n || 0, lang), amount: fmtMoney(e.total || 0, lang, 0) })
+  if (e.kind === "overdue") return fill(c.handledOverdue, { c: e.name || "" })
+  return fill(c.handledInvoice, { so: e.name || "" })
+}
+/** Progress: units handled and no longer open count as done; total = done + still open + parked for later. */
+export function progressOf(handledUnits: string[], openUnits: string[], laterUnits: string[]) {
+  const open = new Set(openUnits)
+  const later = new Set(laterUnits)
+  const done = new Set(handledUnits.filter((u) => u && !open.has(u) && !later.has(u))).size
+  return { done, left: open.size, later: later.size, total: done + open.size + later.size }
+}

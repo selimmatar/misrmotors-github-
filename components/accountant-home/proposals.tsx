@@ -4,12 +4,10 @@
 import { useRef, useState } from "react"
 import { Check, Loader2, Paperclip, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Money } from "@/components/erp/money"
-import { useI18n } from "@/lib/i18n-context"
 import type { Proposal } from "@/lib/ai/ceo-tools"
 import type { AccountantProposal } from "@/lib/ai/accountant-tools"
 import type { CardOutcome } from "@/lib/ai/card-notes"
-import { COPY, type Lang } from "./copy"
+import { COPY, fmtMoney, methodLabel, type Lang } from "./copy"
 
 export type ChatProposal = AccountantProposal | Proposal
 export type BillResult = { invoiceNumber: string; ok: boolean; message: string }
@@ -57,7 +55,6 @@ export function BillResults({ results, lang }: { results: BillResult[]; lang: La
 type State = { kind: "open" } | { kind: "saving" } | { kind: "done"; message: string; results?: BillResult[] } | { kind: "cancelled" } | { kind: "failed"; message: string; results?: BillResult[] }
 
 export function ChatProposalCard({ proposal, lang, onOutcome }: { proposal: ChatProposal; lang: Lang; onOutcome: (o: CardOutcome) => void }) {
-  const { t } = useI18n()
   const c = COPY[lang]
   const [state, setStateRaw] = useState<State>({ kind: "open" })
   const [file, setFile] = useState<File | null>(null)
@@ -84,7 +81,7 @@ export function ChatProposalCard({ proposal, lang, onOutcome }: { proposal: Chat
         url = up.url
         setReceiptUrl(url)
       }
-      const out = await confirmProposal(proposal, url, t("message.error"))
+      const out = await confirmProposal(proposal, url, c.genericError)
       if (out.ok) setState({ kind: "done", message: out.message || c.saved, results: out.results })
       else setState({ kind: "failed", message: out.message || c.paidSome, results: out.results })
     } finally {
@@ -108,7 +105,7 @@ export function ChatProposalCard({ proposal, lang, onOutcome }: { proposal: Chat
       )}
       {p.kind === "invoice_from_delivery" && (
         <p className="text-xs">
-          {p.permitNumbers.join(", ")} · <Money value={p.total} />
+          {p.permitNumbers.join(", ")} · <bdi dir="ltr">{fmtMoney(p.total, lang)}</bdi>
         </p>
       )}
       {p.kind === "supplier_bills" && (
@@ -116,19 +113,19 @@ export function ChatProposalCard({ proposal, lang, onOutcome }: { proposal: Chat
           {p.bills.map((b: any) => (
             <li key={b.key} className="flex justify-between gap-3 border-b py-1 last:border-0">
               <span dir="ltr">{b.invoiceNumber}</span>
-              <Money value={b.amount} />
+              <bdi dir="ltr">{fmtMoney(b.amount, lang)}</bdi>
             </li>
           ))}
           <li className="flex justify-between gap-3 pt-1 font-semibold">
-            <span>{t(`payment.${p.method}`)}</span>
-            <Money value={p.total} />
+            <span>{methodLabel(p.method, lang)}</span>
+            <bdi dir="ltr">{fmtMoney(p.total, lang)}</bdi>
           </li>
         </ul>
       )}
       {p.kind === "payment" && (
         <p className="text-xs">
-          {p.party} · <span dir="ltr">{p.invoiceNumber}</span> · <Money value={p.amount} />
-          {p.side === "supplier" && <span> · {t(`payment.${p.method}`)}</span>}
+          {p.party} · <span dir="ltr">{p.invoiceNumber}</span> · <bdi dir="ltr">{fmtMoney(p.amount, lang)}</bdi>
+          {p.side === "supplier" && <span> · {methodLabel(p.method, lang)}</span>}
         </p>
       )}
       {p.kind === "email" && (
