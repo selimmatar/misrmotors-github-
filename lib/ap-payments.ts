@@ -23,7 +23,7 @@
 // valid unpaid invoice: a row with status `paid` (including the historical `paid` rows with paid_amount 0) or a
 // NULL paid_amount is refused.
 
-export const AP_PAYMENT_METHODS = ["cash", "cheque", "bank_transfer"] as const
+export const AP_PAYMENT_METHODS = ["cash", "cheque", "bank_transfer", "instapay"] as const
 const CURRENCY_TOLERANCE = 0.005
 const MAX_ATTEMPTS = 2 // first attempt + one retry after losing a compare-and-swap race
 const OPERATION_TYPE = "payment"

@@ -79,7 +79,7 @@ export function AccountsPayableModule() {
   const [schedulePaymentFile, setSchedulePaymentFile] = useState<File | null>(null)
   // Payment form (shared by both payment dialogs). The idempotency key is generated once per dialog open.
   const [payAmount, setPayAmount] = useState("")
-  const [payMethod, setPayMethod] = useState<"cash" | "cheque" | "bank_transfer">("bank_transfer")
+  const [payMethod, setPayMethod] = useState<"cash" | "cheque" | "bank_transfer" | "instapay">("bank_transfer")
   const [payReference, setPayReference] = useState("")
   const payKeyRef = useRef<string>("")
   const submittingRef = useRef(false)
@@ -1221,6 +1221,7 @@ export function AccountsPayableModule() {
                     <SelectItem value="cash">{t("payment.cash")}</SelectItem>
                     <SelectItem value="cheque">{t("payment.cheque")}</SelectItem>
                     <SelectItem value="bank_transfer">{t("ap.bank-transfer")}</SelectItem>
+                    <SelectItem value="instapay">{t("payment.instapay")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -1301,6 +1302,7 @@ export function AccountsPayableModule() {
                     <SelectItem value="cash">{t("payment.cash")}</SelectItem>
                     <SelectItem value="cheque">{t("payment.cheque")}</SelectItem>
                     <SelectItem value="bank_transfer">{t("ap.bank-transfer")}</SelectItem>
+                    <SelectItem value="instapay">{t("payment.instapay")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

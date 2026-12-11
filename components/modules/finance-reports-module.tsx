@@ -77,6 +77,7 @@ export function FinanceReportsModule() {
   const methodLabel = (method: string) => {
     if (method === "cash") return t("payment.cash")
     if (method === "bank_transfer") return t("payment.bank_transfer")
+    if (method === "instapay") return t("payment.instapay")
     if (method === "cheque") return t("payment.cheque")
     if (method === "supplier_credit") return t("reports.method-supplier-credit")
     return t("reports.method-not-recorded")
