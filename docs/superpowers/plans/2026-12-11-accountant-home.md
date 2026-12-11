@@ -6,7 +6,7 @@
 
 **Architecture:** Cards come from one read-only route (`/api/accountant-home/cards`) built from plain queries (no AI). The ask box uses a new `/api/ai/accountant-chat` route that shares the CEO chat's engine (extracted to `lib/ai/chat-engine.ts`) with an accountant-only tool list; its confirm route checks the accountant's permission for the target route with `ruleFor`/`allows`, then calls that existing route as the same user (the CEO chat confirm pattern).
 
-**Tech Stack:** Next.js (app router), TypeScript, Supabase (supabase-js), node:test via `bash lib/__tests__/run-tests.sh <name>` with `FakeDb` and `route-harness`.
+**Tech Stack:** Next.js (app router), TypeScript, Supabase (supabase-js), node:test via `bash lib/__tests__/run-tests.sh` (runs every suite; its argument is a repeat count, not a name — read the named suite's lines in the output) with `FakeDb` and `route-harness`.
 
 **Spec:** `docs/superpowers/specs/2026-12-11-accountant-home-design.md`
 
@@ -47,9 +47,9 @@
   - `runChat(opts: { system: string; tools: ChatTools; history: Msg[]; label: string }): Promise<Response>` — the whole Claude-then-backup loop, error responses and `0:`/`p:` body now in `ceo-chat/route.ts`; `label` only for log lines.
 - Produces (`confirm-helpers.ts`): `refuse, pos, sameUser, sameUserPut, answer, sameDoc, isReceiptUrl, sameMoney, CARD_KEY, cairoToday, PARTLY_SAVED`, and `markFromChat(db, entity, id, userId, note, source = "ceo-chat")`.
 
-- [ ] **Step 1:** Run `bash lib/__tests__/run-tests.sh ceo-chat` → PASS (baseline).
+- [ ] **Step 1:** Run `bash lib/__tests__/run-tests.sh` and read the ceo-chat lines`` → PASS (baseline).
 - [ ] **Step 2:** Move the code into the two new files; CEO routes import from them. No wording, status or limit changes.
-- [ ] **Step 3:** Run `bash lib/__tests__/run-tests.sh ceo-chat` → PASS, same count as Step 1. Run `npx tsc --noEmit -p .` → no new errors.
+- [ ] **Step 3:** Run `bash lib/__tests__/run-tests.sh` and read the ceo-chat lines`` → PASS, same count as Step 1. Run `npx tsc --noEmit -p .` → no new errors.
 - [ ] **Step 4:** Commit `refactor: share the CEO chat engine and confirm helpers`.
 
 ### Task 2: Accountant cards route (no AI)
@@ -74,7 +74,7 @@
 - Rules: bills = `accounts_payable` with `amount - paid_amount > 0.005`, `due_date <= today + 30 days`, ordered by due date; `urgent = due_date <= today`. `overdue_customer` = customers with `accounts_receivable` balance > 0 and `due_date < today`, one card per customer, urgency = days late. `invoice_ready` = permits in `["DELIVERED","APPROVED"]` with no row in `invoice_delivery_permits`, one card per sales order, urgency 1.
 
 - [ ] **Step 1: Write failing tests** `cards: bills due today or late are urgent, later ones not`, `cards: fully paid bills are left out`, `cards: one overdue card per customer, most late first`, `cards: permits already on an invoice are not invoice_ready`, `cards: only SUBMITTED_SIGNED permits wait for approval`, `cards route works with no AI key set` (unset `CLAUDE_API_KEY`/backup env, GET → 200).
-- [ ] **Step 2:** Run `bash lib/__tests__/run-tests.sh accountant-home-cards` → FAIL (module missing).
+- [ ] **Step 2:** Run `bash lib/__tests__/run-tests.sh` and read the accountant-home-cards lines`` → FAIL (module missing).
 - [ ] **Step 3:** Implement `loadHomeCards` and the GET route.
 - [ ] **Step 4:** Run → PASS.
 - [ ] **Step 5:** Commit `feat: accountant home cards from the database`.
@@ -99,7 +99,7 @@
 - System prompt: the CEO prompt's rules, addressed to the accountant, plus: "Answer in the language the person writes in. For a large or unusual job, say to open the full page."
 
 - [ ] **Step 1: Write failing tests** `tools: no profit or report tools in the accountant list`, `propose_permit_approve refuses a permit not SUBMITTED_SIGNED`, `propose_delivery_permit proposes only quantity not yet on a permit`, `propose_invoice_from_delivery lists only permits not yet invoiced`, `propose_supplier_bills totals the left amounts and refuses a paid bill`, `chat route: a sales-rep is refused by the permission rules` (`allows(ruleFor("/api/ai/accountant-chat"), "POST", ["sales-rep"]) === false`).
-- [ ] **Step 2:** Run `bash lib/__tests__/run-tests.sh accountant-chat` → FAIL.
+- [ ] **Step 2:** Run `bash lib/__tests__/run-tests.sh` and read the accountant-chat lines`` → FAIL.
 - [ ] **Step 3:** Implement tools and the route (`runChat` with `accountantTools()`, `label: "Accountant chat"`).
 - [ ] **Step 4:** Run → PASS; run `ceo-chat` → PASS.
 - [ ] **Step 5:** Commit `feat: accountant assistant tools and chat`.
@@ -122,7 +122,7 @@
 - After each success, `markFromChat(..., "Done from the accountant assistant", "accountant-chat")`.
 
 - [ ] **Step 1: Write failing tests** `confirm: sales-rep gets 403 and nothing is written`, `confirm permit_approve: already approved permit → 409 ask again`, `confirm payment: bill paid since the card → 409, no second payment`, `confirm supplier_bills: second bill fails, first and third saved, results list all three`, `confirm delivery_permit: over the order quantity → the permit route's error is shown, nothing saved`, `confirm writes the accountant-assistant note`.
-- [ ] **Step 2:** Run `bash lib/__tests__/run-tests.sh accountant-confirm` → FAIL.
+- [ ] **Step 2:** Run `bash lib/__tests__/run-tests.sh` and read the accountant-confirm lines`` → FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Run → PASS; run `ceo-chat` → PASS.
 - [ ] **Step 5:** Commit `feat: accountant assistant confirm`.
@@ -141,7 +141,7 @@
 - "Open the full page" buttons navigate to the existing module (`delivery-permits`, `accounts-payable`, `accountant`) with the SO / invoice number passed the way that module already accepts a search; if a module takes none, open it plain.
 
 - [ ] **Step 1: Write failing tests** `billsWord: Arabic 1, 2, 3-10, 11+ forms`, `visibleSingles caps at 3`, `pretick ticks only urgent bills`.
-- [ ] **Step 2:** Run `bash lib/__tests__/run-tests.sh accountant-home-ui` → FAIL.
+- [ ] **Step 2:** Run `bash lib/__tests__/run-tests.sh` and read the accountant-home-ui lines`` → FAIL.
 - [ ] **Step 3:** Implement helpers and components.
 - [ ] **Step 4:** Run → PASS. Run `npx tsc --noEmit -p .` and `npm run lint` → no new errors. Run `npm run build` → succeeds.
 - [ ] **Step 5:** Look at it: run the dev server with a test login of role accountant, screenshot Arabic and English at 1200x800 and a phone size; no console errors.
@@ -149,5 +149,5 @@
 
 ### Task 6: Whole suite and hand-off
 
-- [ ] Run `bash lib/__tests__/run-tests.sh` (all) → all PASS.
+- [ ] Run `bash lib/__tests__/run-tests.sh` → all PASS.
 - [ ] Push branch `claude/accountant-home`; no merge to main without the owner's "go".
