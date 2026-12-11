@@ -113,5 +113,8 @@ stock checks, numbering) still applies.
 - Where "via assistant" is written for each action (follow each route's existing note/history field).
 - How "Open the full page" passes the filled-in details (query string or saved draft — whichever the target page already supports).
 
-## Open points for the owner (do not block round 1)
-- Supplier bills paid "from the bank": confirm which payment methods the accountant may choose in the card.
+## Owner decisions (2026-12-11)
+- Supplier bill cards offer the same three methods as the page (`AP_PAYMENT_METHODS`: cash, cheque, bank transfer).
+  The card pre-selects cash when the cash box covers the total, otherwise bank transfer; the accountant can change it.
+  Receipt photo still required.
+- "Make the invoice" uses the existing invoice-from-delivered-permits route (`accounts-receivable/create-from-dps`).
