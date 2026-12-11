@@ -1465,7 +1465,7 @@ const REPO6 = process.env.REPO_ROOT || process.cwd()
 // one more unfiltered reader anywhere (even in a file that already uses excludeReplaced) fails until it is filtered
 // or given a reason.
 export const UNFILTERED_READERS: Record<string, string[]> = {
-  "app/api/ai/ceo-chat/confirm/route.ts": ["reloads the one invoice on a payment card by id; the payment route refuses a replaced invoice"],
+  "lib/ai/confirm-helpers.ts": ["reloads the one invoice on a payment card by id; the payment route refuses a replaced invoice"],
   "app/api/accounts-receivable/route.ts": [
     "the receivables list shows a replaced invoice, labelled",
     "PUT: updates the VAT file of one invoice by id",
