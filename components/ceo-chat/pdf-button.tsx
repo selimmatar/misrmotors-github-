@@ -4,7 +4,7 @@ import { useState } from "react"
 import { FileDown, Loader2 } from "lucide-react"
 import { useI18n } from "@/lib/i18n-context"
 
-export function PdfButton({ text }: { text: string }) {
+export function PdfButton({ text, endpoint = "/api/ai/ceo-chat/pdf" }: { text: string; endpoint?: string }) {
   const { t } = useI18n()
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -13,10 +13,10 @@ export function PdfButton({ text }: { text: string }) {
     setBusy(true)
     setFailed(false)
     try {
-      const res = await fetch("/api/ai/ceo-chat/pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) })
+      const res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) })
       if (!res.ok) throw new Error(String(res.status))
       const blob = await res.blob()
-      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "ceo-report.pdf"
+      const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "report.pdf"
       const url = URL.createObjectURL(blob)
       const a = document.createElement("a")
       a.href = url
