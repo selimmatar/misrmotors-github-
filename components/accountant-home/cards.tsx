@@ -185,7 +185,7 @@ export function BillsCard({ bills, lang, onPaid, onLater, onOpenPage }: { bills:
       <div className="divide-y rounded-xl border">
         {shown.map((b) => (
           <label key={b.invoiceId} className="flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2">
-            <input type="checkbox" className="h-4 w-4" checked={ticked.has(b.invoiceId)} disabled={saving} onChange={() => setTicked((s) => { const n = new Set(s); if (n.has(b.invoiceId)) n.delete(b.invoiceId); else n.add(b.invoiceId); return n })} />
+            <input type="radio" name="home-bill" className="h-4 w-4" checked={ticked.has(b.invoiceId)} disabled={saving} onChange={() => setTicked(new Set([b.invoiceId]))} />
             <span className="min-w-0 flex-1">
               <span className="block truncate font-medium">{b.supplier} <span dir="ltr" className="text-xs text-muted-foreground">{b.number}</span></span>
               <span className={`block text-xs ${b.urgent ? "text-destructive" : "text-muted-foreground"}`}>{b.urgent ? lateText(b.due) : fill(c.dueOn, { d: b.due })}</span>

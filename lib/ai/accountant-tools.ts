@@ -261,6 +261,8 @@ async function proposeInvoiceFromDelivery(db: Db, args: any): Promise<Accountant
 async function proposeSupplierBills(db: Db, args: any): Promise<AccountantProposal | { error: string }> {
   const wanted: string[] = (Array.isArray(args?.invoice_numbers) ? args.invoice_numbers : []).map((n: unknown) => String(n).trim()).filter(Boolean)
   if (!wanted.length) return { error: "Give the numbers of the supplier bills to pay (supplier_balance lists the open ones)" }
+  // one bill per payment, each with its own receipt (owner, 2026-12-12)
+  if (new Set(wanted.map(norm)).size > 1) return { error: "Supplier bills are paid one bill at a time, each with its own receipt. Ask which bill to pay first." }
   if (args?.method && !(AP_PAYMENT_METHODS as readonly string[]).includes(String(args.method))) return { error: `method must be one of: ${AP_PAYMENT_METHODS.join(", ")}` }
   const rows = await readAll(db, "accounts_payable", "invoice_id, invoice_number, supplier_id, amount, paid_amount, status", "invoice_id")
   const bills: { invoiceId: number; invoiceNumber: string; amount: number; paidBefore: number; key: string }[] = []
@@ -314,6 +316,37 @@ async function proposePaymentReminder(db: Db, args: any): Promise<AccountantProp
   return { kind: "payment_reminder", title: `Payment reminder to ${customer}`, key: cardKey(), customerId: Number(c.customer_id), customer, to, invoices, total }
 }
 
+/** Every customer who still owes us, due or not yet due, biggest first (the "debtors list"). */
+async function customersOwing(db: Db) {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" })
+  const rows = await readAll(db, "accounts_receivable", "invoice_id, customer_id, amount, balance, due_date, status", "invoice_id", (q) => excludeReplaced(q))
+  const names = await customerNames(db)
+  const by = new Map<number, { still_owed: number; overdue: number; open_invoices: number; next_due: string | null }>()
+  for (const r of rows) {
+    if (["paid", "cancelled", "replaced"].includes(String(r.status))) continue
+    const left = num(r.balance ?? r.amount)
+    if (left <= EPS) continue
+    const id = Number(r.customer_id)
+    const c = by.get(id) || { still_owed: 0, overdue: 0, open_invoices: 0, next_due: null }
+    c.still_owed += left
+    if (r.due_date && String(r.due_date) < today) c.overdue += left
+    c.open_invoices += 1
+    const due = r.due_date ? String(r.due_date).slice(0, 10) : null
+    if (due && (!c.next_due || due < c.next_due)) c.next_due = due
+    by.set(id, c)
+  }
+  const list = [...by.entries()]
+    .map(([id, c]) => ({ customer: (names.get(id) || `Customer ${id}`).trim(), still_owed: money(c.still_owed), overdue: money(c.overdue), open_invoices: c.open_invoices, next_due: c.next_due }))
+    .sort((a, b) => b.still_owed - a.still_owed)
+  return {
+    total_owed: money(list.reduce((s, c) => s + c.still_owed, 0)),
+    total_overdue: money(list.reduce((s, c) => s + c.overdue, 0)),
+    customers_count: list.length,
+    customers: list.slice(0, 50),
+    more: Math.max(0, list.length - 50),
+  }
+}
+
 // ---------------------------------------------------------------- the tool list
 type Spec = { name: string; description: string; schema: any; run: (db: Db, args: any) => Promise<{ result: unknown; proposal?: any }> }
 
@@ -334,6 +367,12 @@ const proposing = (fn: (db: Db, args: any) => Promise<AccountantProposal | { err
 function specs(): Spec[] {
   return [
     ...REUSED_LOOKUPS.map((n) => reused(n)),
+    {
+      name: "customers_owing",
+      description: "Every customer who still owes us money, whether the due date has come or not: still owed, overdue part, open invoices, nearest due date; biggest first, with totals. Use for a debtors list / who owes us / who owes the most.",
+      schema: { type: "object", properties: {} },
+      run: async (db) => ({ result: await customersOwing(db) }),
+    },
     {
       name: "find_delivery_permits",
       description: "Find delivery permits by permit number, sales order number or customer name (any one): number, status, sales order, customer, recipient. Newest first.",
@@ -386,7 +425,7 @@ function specs(): Spec[] {
     },
     {
       name: "propose_supplier_bills",
-      description: "Propose paying several open supplier bills in full (what is left on each) in one card. invoice_numbers: bill numbers from supplier_balance. method: cash, cheque, bank_transfer or instapay; if not given, the way the supplier was last paid, else bank_transfer. The user attaches receipts and confirms.",
+      description: "Propose paying ONE open supplier bill in full (what is left on it); bills are paid one at a time, each with its own receipt. invoice_numbers: exactly one bill number from supplier_balance. method: cash, cheque, bank_transfer or instapay; if not given, the way the supplier was last paid, else bank_transfer. The user attaches receipts and confirms.",
       schema: { type: "object", properties: { invoice_numbers: { type: "array", items: STRING }, method: { type: "string", enum: [...AP_PAYMENT_METHODS] } }, required: ["invoice_numbers"] },
       run: proposing(proposeSupplierBills),
     },

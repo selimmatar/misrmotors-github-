@@ -599,11 +599,21 @@ export async function PUT(request: NextRequest) {
             }
           }
         }
-        newStatus = "READY_FOR_SHIPMENT"
-        updates.status = newStatus
         updates.allocated_at = new Date().toISOString()
         updates.allocated_by = actorId
-        soUpdates.fulfillment_status = "READY_FOR_SHIPMENT"
+        if (body.readyForPickup === true) {
+          // one-step prepare (owner, 2026-12-12: one person prepares and hands over): choosing the warehouses also
+          // makes the permit ready for pickup, in the same permit write as MARK_READY_FOR_PICKUP would make
+          newStatus = "READY_FOR_PICKUP"
+          updates.printed_at = updates.allocated_at
+          updates.printed_by = actorId
+          soUpdates.fulfillment_status = "READY_FOR_PICKUP"
+          soUpdates.status = "ready_for_delivery"
+        } else {
+          newStatus = "READY_FOR_SHIPMENT"
+          soUpdates.fulfillment_status = "READY_FOR_SHIPMENT"
+        }
+        updates.status = newStatus
         break
 
       case "MARK_READY_FOR_PICKUP":

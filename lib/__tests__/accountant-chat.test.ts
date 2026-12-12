@@ -190,15 +190,19 @@ test("propose_supplier_bills totals the left amounts and refuses a paid bill", a
       { payment_id: 3, supplier_id: 10, payment_method: "cheque", payment_date: "2026-12-05" },
     ],
   })
-  const out: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-1", "B-2"] })
+  // one bill per card (owner 2026-12-12)
+  const two: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-1", "B-2"] })
+  assert.equal(two.proposal, undefined)
+  assert.match(two.result.error, /one bill at a time/)
+  const out: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-1"] })
   assert.equal(out.proposal.kind, "supplier_bills")
   assert.equal(out.proposal.method, "instapay") // the last method used for that supplier
-  assert.equal(out.proposal.total, 700)
-  assert.deepEqual(out.proposal.bills.map((b: any) => [b.invoiceId, b.invoiceNumber, b.amount, b.paidBefore]), [[1, "B-1", 400, 100], [2, "B-2", 300, 0]])
+  assert.equal(out.proposal.total, 400)
+  assert.deepEqual(out.proposal.bills.map((b: any) => [b.invoiceId, b.invoiceNumber, b.amount, b.paidBefore]), [[1, "B-1", 400, 100]])
   assert.ok(out.proposal.bills.every((b: any) => b.key))
   const given: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-2"], method: "cash" })
   assert.equal(given.proposal.method, "cash")
-  const paid: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-1", "B-3"] })
+  const paid: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-3"] })
   assert.equal(paid.proposal, undefined)
   assert.match(JSON.stringify(paid.result), /B-3/)
   const fresh: any = await run(seed({ accounts_payable: [bill(1, 9, 500, 0)] }), "propose_supplier_bills", { invoice_numbers: ["B-1"] })
@@ -241,4 +245,37 @@ test("chat route: answers in the person's language and never writes", async () =
     globalThis.fetch = real
   }
   assert.equal(JSON.stringify(db.tables), before)
+})
+
+test("e-invoice questions: the assistant points to the right page, never reads the words as a customer name", () => {
+  const fs = require("node:fs")
+  const path = require("node:path")
+  const root = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
+  const route = fs.readFileSync(path.join(root, "app/api/ai/accountant-chat/route.ts"), "utf8")
+  assert.match(route, /E-invoices \(الفاتورة الإلكترونية/)
+  assert.match(route, /never search for these words as a customer or order/)
+  assert.match(route, /«إرسال إلى البوابة»/)
+})
+
+test("customers_owing: every customer who owes, due or not yet due, biggest first, with what is late", async () => {
+  // owner 2026-12-12: "اديني تقرير بكل المدينين حتى المعاد السداد مجاش" got "I can't list everyone from here"
+  const db = seed({
+    customers: [{ customer_id: 5, customer_name: "Bostanji" }, { customer_id: 6, customer_name: "Toyota" }, { customer_id: 7, customer_name: "Paid Co" }],
+    accounts_receivable: [
+      { invoice_id: 1, invoice_number: "INV-1", customer_id: 5, amount: 1000, balance: 400, due_date: "2020-01-01", status: "partially_paid" },
+      { invoice_id: 2, invoice_number: "INV-2", customer_id: 5, amount: 600, balance: 600, due_date: "2099-01-01", status: "pending" },
+      { invoice_id: 3, invoice_number: "INV-3", customer_id: 6, amount: 5000, balance: 5000, due_date: "2099-02-01", status: "pending" },
+      { invoice_id: 4, invoice_number: "INV-4", customer_id: 7, amount: 900, balance: 0, due_date: "2020-01-01", status: "paid" },
+      { invoice_id: 5, invoice_number: "INV-5", customer_id: 6, amount: 700, balance: 700, due_date: "2099-03-01", status: "cancelled" },
+    ],
+  })
+  const out: any = (await run(db, "customers_owing", {})).result
+  assert.equal(out.total_owed, 6000)
+  assert.equal(out.total_overdue, 400)
+  assert.equal(out.customers_count, 2)
+  assert.deepEqual(out.customers.map((c: any) => [c.customer, c.still_owed, c.overdue, c.open_invoices, c.next_due]), [
+    ["Toyota", 5000, 0, 1, "2099-02-01"],
+    ["Bostanji", 1000, 400, 2, "2020-01-01"],
+  ])
+  assert.ok(names(accountantTools(db).claude).includes("customers_owing"))
 })
