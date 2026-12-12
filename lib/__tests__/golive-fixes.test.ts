@@ -569,3 +569,30 @@ test("13. Arabic always calls a delivery permit إذن تسليم", () => {
   assert.match(ar, /"module\.delivery-permits": "أذونات التسليم"/)
   assert.match(ar, /"permit\.delivery-permit": "إذن تسليم"/)
 })
+
+test("3b. one-step prepare (owner, 2026-12-12): choosing the warehouses with readyForPickup makes the permit ready for pickup in the same save", async () => {
+  const db = splitDb()
+  const res = await dpPut({ action: "ALLOCATE_WAREHOUSES", readyForPickup: true, allocations: [{ itemId: 11, warehouseId: 1, quantity: 6 }, { itemId: 11, warehouseId: 2, quantity: 4 }] })
+  assert.equal(res.status, 200, JSON.stringify(res.body))
+  const p = db.tables.delivery_permits[0]
+  assert.equal(p.status, "READY_FOR_PICKUP")
+  assert.ok(p.allocated_at && p.printed_at)
+  assert.equal(db.tables.sales_orders[0].fulfillment_status, "READY_FOR_PICKUP")
+  // it can go out next, with no second warehouse step
+  assert.equal((await dpPut({ action: "MARK_OUT_FOR_DELIVERY" })).status, 200)
+  // a bad split changes nothing, the flag included
+  const db2 = splitDb()
+  const bad = await dpPut({ action: "ALLOCATE_WAREHOUSES", readyForPickup: true, allocations: [{ itemId: 11, warehouseId: 1, quantity: 6 }] })
+  assert.equal(bad.status, 400)
+  assert.equal(db2.tables.delivery_permits[0].status, "DRAFT")
+  // without the flag: the old two-step behaviour (a permit already half way keeps its button)
+  splitDb()
+  assert.equal((await dpPut({ action: "ALLOCATE_WAREHOUSES", allocations: [{ itemId: 11, warehouseId: 1, quantity: 6 }, { itemId: 11, warehouseId: 2, quantity: 4 }] })).status, 200)
+})
+
+test("3b. the warehouse screen saves the warehouses and readiness together", () => {
+  const s = src("components/modules/warehouse-delivery-module.tsx")
+  assert.match(s, /action: "ALLOCATE_WAREHOUSES",\n\s+readyForPickup: true,/)
+  // the green button stays for permits already between the two steps
+  assert.match(s, /action: "MARK_READY_FOR_PICKUP"/)
+})

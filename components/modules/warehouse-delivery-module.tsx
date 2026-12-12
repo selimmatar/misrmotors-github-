@@ -210,6 +210,7 @@ export function WarehouseDeliveryModule() {
         body: JSON.stringify({
           permitId: selectedPermitForAllocation.id,
           action: "ALLOCATE_WAREHOUSES",
+          readyForPickup: true,
           userId: user?.id,
           allocations: itemAllocations.flatMap(item => 
             item.allocations.map(alloc => ({

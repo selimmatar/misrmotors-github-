@@ -242,3 +242,13 @@ test("chat route: answers in the person's language and never writes", async () =
   }
   assert.equal(JSON.stringify(db.tables), before)
 })
+
+test("e-invoice questions: the assistant points to the right page, never reads the words as a customer name", () => {
+  const fs = require("node:fs")
+  const path = require("node:path")
+  const root = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
+  const route = fs.readFileSync(path.join(root, "app/api/ai/accountant-chat/route.ts"), "utf8")
+  assert.match(route, /E-invoices \(الفاتورة الإلكترونية/)
+  assert.match(route, /never search for these words as a customer or order/)
+  assert.match(route, /«إرسال إلى البوابة»/)
+})
