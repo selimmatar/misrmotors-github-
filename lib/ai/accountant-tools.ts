@@ -314,6 +314,37 @@ async function proposePaymentReminder(db: Db, args: any): Promise<AccountantProp
   return { kind: "payment_reminder", title: `Payment reminder to ${customer}`, key: cardKey(), customerId: Number(c.customer_id), customer, to, invoices, total }
 }
 
+/** Every customer who still owes us, due or not yet due, biggest first (the "debtors list"). */
+async function customersOwing(db: Db) {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" })
+  const rows = await readAll(db, "accounts_receivable", "invoice_id, customer_id, amount, balance, due_date, status", "invoice_id", (q) => excludeReplaced(q))
+  const names = await customerNames(db)
+  const by = new Map<number, { still_owed: number; overdue: number; open_invoices: number; next_due: string | null }>()
+  for (const r of rows) {
+    if (["paid", "cancelled", "replaced"].includes(String(r.status))) continue
+    const left = num(r.balance ?? r.amount)
+    if (left <= EPS) continue
+    const id = Number(r.customer_id)
+    const c = by.get(id) || { still_owed: 0, overdue: 0, open_invoices: 0, next_due: null }
+    c.still_owed += left
+    if (r.due_date && String(r.due_date) < today) c.overdue += left
+    c.open_invoices += 1
+    const due = r.due_date ? String(r.due_date).slice(0, 10) : null
+    if (due && (!c.next_due || due < c.next_due)) c.next_due = due
+    by.set(id, c)
+  }
+  const list = [...by.entries()]
+    .map(([id, c]) => ({ customer: (names.get(id) || `Customer ${id}`).trim(), still_owed: money(c.still_owed), overdue: money(c.overdue), open_invoices: c.open_invoices, next_due: c.next_due }))
+    .sort((a, b) => b.still_owed - a.still_owed)
+  return {
+    total_owed: money(list.reduce((s, c) => s + c.still_owed, 0)),
+    total_overdue: money(list.reduce((s, c) => s + c.overdue, 0)),
+    customers_count: list.length,
+    customers: list.slice(0, 50),
+    more: Math.max(0, list.length - 50),
+  }
+}
+
 // ---------------------------------------------------------------- the tool list
 type Spec = { name: string; description: string; schema: any; run: (db: Db, args: any) => Promise<{ result: unknown; proposal?: any }> }
 
@@ -334,6 +365,12 @@ const proposing = (fn: (db: Db, args: any) => Promise<AccountantProposal | { err
 function specs(): Spec[] {
   return [
     ...REUSED_LOOKUPS.map((n) => reused(n)),
+    {
+      name: "customers_owing",
+      description: "Every customer who still owes us money, whether the due date has come or not: still owed, overdue part, open invoices, nearest due date; biggest first, with totals. Use for a debtors list / who owes us / who owes the most.",
+      schema: { type: "object", properties: {} },
+      run: async (db) => ({ result: await customersOwing(db) }),
+    },
     {
       name: "find_delivery_permits",
       description: "Find delivery permits by permit number, sales order number or customer name (any one): number, status, sales order, customer, recipient. Newest first.",
