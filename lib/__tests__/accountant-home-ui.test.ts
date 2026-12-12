@@ -194,3 +194,15 @@ test("closing and reopening the chat: each card starts from what already happene
   assert.match(cards, /o\?\.state === "confirmed" \? \{ kind: "done"/)
   assert.match(cards, /o\?\.state === "cancelled" \? \{ kind: "cancelled" \}/)
 })
+
+test("receipt picker speaks the screen's language (no browser 'Choose File'); the ask bar sits on a solid band", () => {
+  const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8")
+  for (const f of ["components/accountant-home/cards.tsx", "components/accountant-home/proposals.tsx", "components/ceo-chat/proposal-card.tsx"]) {
+    const s = read(f)
+    assert.match(s, /<ReceiptPicker/, f)
+    assert.doesNotMatch(s, /type="file"/, f)
+  }
+  assert.match(read("components/ai-assistant/receipt-picker.tsx"), /className="hidden"/)
+  assert.equal(COPY.ar.chooseFile, "اختر صورة أو ملف")
+  assert.match(read("components/accountant-home/chat-sheet.tsx"), /sticky bottom-\[calc\(4\.25rem\+env\(safe-area-inset-bottom\)\)\] z-30 -mb-1 bg-background/)
+})

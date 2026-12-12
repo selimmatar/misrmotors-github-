@@ -1,8 +1,9 @@
 "use client"
 // The cards of "Ready for you" (mockup Option B): signed permits, supplier bills and the single cards.
 // Their buttons build the proposal here and send it to /api/ai/accountant-chat/confirm (nothing is saved before).
+import { ReceiptPicker } from "@/components/ai-assistant/receipt-picker"
 import { useRef, useState } from "react"
-import { Check, ChevronDown, ChevronUp, Loader2, Paperclip } from "lucide-react"
+import { Check, ChevronDown, ChevronUp, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { sentSignedFiles } from "@/lib/dp-signed-choice"
 import { AP_METHODS, billsProposal, billsWord, COPY, defaultMethod, fill, fmtMoney, methodLabel, num, newBillKey, permitApproveProposal, pretick, type ApMethod, type HomeBill, type HomePermit, type HomeSingle, type Lang } from "./copy"
@@ -212,10 +213,7 @@ export function BillsCard({ bills, lang, onPaid, onLater, onOpenPage }: { bills:
             </button>
           ))}
         </div>
-        <label className="flex flex-wrap items-center gap-2 text-sm">
-          <Paperclip className="h-4 w-4" aria-hidden="true" /> {c.receipt}
-          <input type="file" accept="image/*,application/pdf" className="max-w-full text-xs" onChange={(e) => { setFile(e.target.files?.[0] || null); setReceiptUrl(null) }} />
-        </label>
+        <ReceiptPicker label={c.receipt} choose={c.chooseFile} none={c.noFile} fileName={file?.name} onPick={(f) => { setFile(f); setReceiptUrl(null) }} />
       </fieldset>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {results && <BillResults results={results} lang={lang} />}

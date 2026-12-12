@@ -90,10 +90,12 @@ test("propose_delivery_permit: outside-bought lines go on only once received, up
       { so_item_id: 13, so_id: 6, product_id: null, outsourced_name: "Hose", quantity: 5, unit_price: 50, item_type: "outsourced" },
     ],
     purchase_order_items: [{ po_item_id: 101, source_so_item_id: 11 }, { po_item_id: 103, source_so_item_id: 13 }],
-    goods_receipt_lines: [{ id: 1, po_item_id: 101, quantity_received: 7 }, { id: 2, po_item_id: 103, quantity_received: 3 }],
+    goods_receipt_lines: [{ line_id: 1, po_item_id: 101, quantity_received: 7 }, { line_id: 2, po_item_id: 103, quantity_received: 3 }],
     delivery_permits: [{ permit_id: 1, permit_no: "DP-1", status: "DELIVERED", sales_order_id: 6 }],
     delivery_permit_items: [{ item_id: 1, permit_id: 1, product_id: null, item_name_snapshot: "Hose", quantity: 1 }],
   })
+  // the live table has line_id, no id column (live failure 2026-12-12: "column goods_receipt_lines.id does not exist")
+  db.missingColumns.goods_receipt_lines = ["id"]
   const out: any = await run(db, "propose_delivery_permit", { so_number: "SO-6" })
   assert.deepEqual(out.proposal.items, [
     { product_id: null, so_item_id: 11, name: "Water cart", quantity: 7, warehouse_id: null },

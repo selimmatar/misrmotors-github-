@@ -139,7 +139,7 @@ export async function deliverableLines(db: Db, soId: number): Promise<{ lines: D
     const poLines = await readAll(db, "purchase_order_items", "po_item_id, source_so_item_id", "po_item_id", (q) => q.in("source_so_item_id", outsourced.map((l) => Number(l.so_item_id))))
     const soItemOf = new Map<number, number>(poLines.map((l) => [Number(l.po_item_id), Number(l.source_so_item_id)]))
     if (soItemOf.size) {
-      const got = await readAll(db, "goods_receipt_lines", "id, po_item_id, quantity_received", "id", (q) => q.in("po_item_id", [...soItemOf.keys()]))
+      const got = await readAll(db, "goods_receipt_lines", "line_id, po_item_id, quantity_received", "line_id", (q) => q.in("po_item_id", [...soItemOf.keys()]))
       for (const r of got) {
         const so = soItemOf.get(Number(r.po_item_id))
         if (so) received.set(so, (received.get(so) || 0) + num(r.quantity_received))

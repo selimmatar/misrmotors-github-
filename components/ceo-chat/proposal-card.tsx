@@ -2,8 +2,9 @@
 
 // A card for an action the CEO chat proposes (owner request, 2026-11-14). Nothing is saved until Confirm:
 // it posts the card to /api/ai/ceo-chat/confirm, which runs the normal screen route with the person's login.
+import { ReceiptPicker } from "@/components/ai-assistant/receipt-picker"
 import { useRef, useState } from "react"
-import { Check, Loader2, StickyNote, ShoppingCart, FileText, Mail, X, ThumbsUp, ThumbsDown, Banknote, Paperclip, CalendarDays } from "lucide-react"
+import { Check, Loader2, StickyNote, ShoppingCart, FileText, Mail, X, ThumbsUp, ThumbsDown, Banknote, CalendarDays } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Money } from "@/components/erp/money"
 import { useI18n } from "@/lib/i18n-context"
@@ -223,19 +224,17 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
                   <a href={chatReceipt} target="_blank" rel="noreferrer" className="underline">{c.receiptAttached}</a>
                 </p>
               )}
-              <label className="flex flex-wrap items-center gap-2 text-xs">
-                <Paperclip className="w-3.5 h-3.5" aria-hidden="true" /> {chatReceipt ? c.receiptChange : t("ceo.card-receipt")}
-                <input
-                  type="file"
-                  accept="image/*,application/pdf"
-                  className="max-w-full text-xs"
-                  onChange={(e) => {
-                    const picked = e.target.files?.[0] || null
-                    setReceiptFile(picked)
-                    setReceiptUrl(picked ? null : chatReceipt)
-                  }}
-                />
-              </label>
+              <ReceiptPicker
+                small
+                label={chatReceipt ? c.receiptChange : t("ceo.card-receipt")}
+                choose={c.chooseFile}
+                none={c.noFile}
+                fileName={receiptFile?.name}
+                onPick={(picked) => {
+                  setReceiptFile(picked)
+                  setReceiptUrl(picked ? null : chatReceipt)
+                }}
+              />
             </>
           ) : null}
         </div>
