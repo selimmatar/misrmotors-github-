@@ -12,6 +12,7 @@ import { readAll } from "../reports/views"
 import { lateInvoices, type LateInvoice } from "../email/payment-reminder"
 import { emailList, MAX_RECIPIENTS } from "../eta/invoice-email"
 import { matches } from "./ceo-tools"
+import { invoicesIssued, partyStatement, paymentsReport } from "./accountant-reports"
 import { lineKey, loadReturnLines, netLineQuantities, returnedByKey } from "../return-lines"
 
 type Db = any
@@ -369,7 +370,7 @@ async function customersOwing(db: Db) {
 // ---------------------------------------------------------------- the tool list
 type Spec = { name: string; description: string; schema: any; run: (db: Db, args: any) => Promise<{ result: unknown; proposal?: any }> }
 
-const REUSED_LOOKUPS = ["find_sales_orders", "payments_due", "customer_balance", "supplier_balance", "stock_lookup"]
+const REUSED_LOOKUPS = ["find_sales_orders", "payments_due", "customer_balance", "supplier_balance", "stock_lookup", "sales_report", "purchases_report"]
 const REUSED_PROPOSALS = ["propose_customer_payment", "propose_supplier_payment", "propose_email"]
 const ctx = { seesProfit: false }
 
@@ -386,6 +387,30 @@ const proposing = (fn: (db: Db, args: any) => Promise<AccountantProposal | { err
 function specs(): Spec[] {
   return [
     ...REUSED_LOOKUPS.map((n) => reused(n)),
+    {
+      name: "customer_statement",
+      description: "Account statement (كشف حساب) of one customer between two dates: opening balance, every invoice and payment with the running balance, totals and closing balance. customer: the name; from/to YYYY-MM-DD (from empty = from the first record, to empty = today).",
+      schema: { type: "object", properties: { customer: STRING, from: STRING, to: STRING }, required: ["customer"] },
+      run: async (db, args) => ({ result: await partyStatement(db, "customer", args) }),
+    },
+    {
+      name: "supplier_statement",
+      description: "Account statement (كشف حساب) of one supplier between two dates: opening balance, every bill and payment we made with the running balance, totals and closing balance. supplier: the name; from/to YYYY-MM-DD.",
+      schema: { type: "object", properties: { supplier: STRING, from: STRING, to: STRING }, required: ["supplier"] },
+      run: async (db, args) => ({ result: await partyStatement(db, "supplier", args) }),
+    },
+    {
+      name: "payments_report",
+      description: "Money received from customers (side customer, the default) or paid to suppliers (side supplier) in a period (from/to YYYY-MM-DD; default this month so far): total, per customer/supplier, per payment method. name: optional, one customer/supplier only. Use for collections / تحصيلات / what we paid.",
+      schema: { type: "object", properties: { side: { type: "string", enum: ["customer", "supplier"] }, from: STRING, to: STRING, name: STRING } },
+      run: async (db, args) => ({ result: await paymentsReport(db, args) }),
+    },
+    {
+      name: "invoices_issued",
+      description: "Customer invoices issued in a period (from/to YYYY-MM-DD; default this month so far), optionally for one customer: each invoice with date, amount, still owed and due date, and the totals.",
+      schema: { type: "object", properties: { from: STRING, to: STRING, customer: STRING } },
+      run: async (db, args) => ({ result: await invoicesIssued(db, args) }),
+    },
     {
       name: "customers_owing",
       description: "Every customer who still owes us money, whether the due date has come or not: still owed, overdue part, open invoices, nearest due date; biggest first, with totals. Use for a debtors list / who owes us / who owes the most.",
