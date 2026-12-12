@@ -304,3 +304,16 @@ test("Download PDF in the assistant: own route for the same people, bundled PDF 
   const prompt = fs.readFileSync(path.join(root, "app/api/ai/accountant-chat/route.ts"), "utf8")
   assert.match(prompt, /Never say you cannot make a PDF/)
 })
+
+test("report PDF layout: logo and company names, first heading as title, numbers lined up, bold total row", async () => {
+  const { reportHtml } = await import("../ai/report-html")
+  const html = reportHtml("### المديونيات\nأقرب دفعة غداً (2026-12-14).\n\n| العميل | المتبقي |\n|---|---|\n| بستانجي | 510,144.15 |\n| **الإجمالي** | **510,144.15** |", "x", "accountant", "data:image/png;base64,AAAA")
+  assert.match(html, /<img class="logo" src="data:image\/png;base64,AAAA"/)
+  assert.match(html, /شركة مصر للمحركات/)
+  assert.match(html, /<h1>المديونيات<\/h1>/)
+  assert.equal((html.match(/المديونيات/g) || []).length, 1, "the title is not repeated in the body")
+  assert.match(html, /<td class="end num"><bdi dir="ltr">510,144.15<\/bdi><\/td>/)
+  assert.match(html, /<tr class="total">/)
+  assert.match(html, /\(<bdi dir="ltr">2026-12-14<\/bdi>\)/)
+  assert.doesNotMatch(reportHtml("x", "y", "accountant", "javascript:alert(1)"), /<img/, "only an image data URL is used as the logo")
+})

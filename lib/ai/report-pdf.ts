@@ -2,6 +2,7 @@
 // Nothing is read from or written to the database: the PDF holds exactly what the person already sees on screen.
 import { reportHtml, type ReportSource } from "./report-html"
 import { htmlToPdf } from "../pdf/html-to-pdf"
+import { loadLogo } from "../print-logo"
 
 const MAX_CHARS = 60_000
 
@@ -16,7 +17,8 @@ export async function reportPdfResponse(req: Request, source: ReportSource, file
   if (text.length > MAX_CHARS) return Response.json({ error: "This answer is too long for one PDF" }, { status: 413 })
   const printedOn = new Date().toLocaleString("en-GB", { timeZone: "Africa/Cairo", dateStyle: "medium", timeStyle: "short" })
   try {
-    const pdf = await htmlToPdf(reportHtml(text, printedOn, source))
+    const logo = await loadLogo(new URL(req.url).origin)
+    const pdf = await htmlToPdf(reportHtml(text, printedOn, source, logo))
     const name = `${filePrefix}-${new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" })}.pdf`
     return new Response(new Uint8Array(pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${name}"` } })
   } catch (e) {
