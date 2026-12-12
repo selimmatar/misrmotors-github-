@@ -30,14 +30,19 @@ test("visibleSingles caps at 3 until the person asks for all", () => {
   assert.deepEqual(visibleSingles(singles.slice(0, 3), false), { shown: singles.slice(0, 3), hidden: 0 })
 })
 
-test("pretick ticks only the urgent bills", () => {
+test("pretick ticks one bill only: the first urgent one (owner 2026-12-12: one bill per payment)", () => {
   const bills = [
-    { invoiceId: 1, urgent: true },
     { invoiceId: 2, urgent: false },
+    { invoiceId: 1, urgent: true },
     { invoiceId: 3, urgent: true },
   ] as any[]
-  assert.deepEqual([...pretick(bills)].sort(), [1, 3])
+  assert.deepEqual([...pretick(bills)], [1])
   assert.equal(pretick([]).size, 0)
+  assert.equal(pretick([{ invoiceId: 4, urgent: false }] as any[]).size, 0)
+  // the card offers a single choice
+  const card = fs.readFileSync(path.join(ROOT, "components/accountant-home/cards.tsx"), "utf8")
+  assert.match(card, /type="radio" name="home-bill"/)
+  assert.match(card, /setTicked\(new Set\(\[b\.invoiceId\]\)\)/)
 })
 
 test("billsProposal: ticked bills only, one valid key each, total adds up, method kept", () => {

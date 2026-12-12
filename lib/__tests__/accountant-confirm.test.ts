@@ -95,25 +95,27 @@ test("confirm payment: bill paid since the card → 409, no second payment", asy
   assert.equal(db.tables.accounts_payable[0].paid_amount, 250)
 })
 
-test("confirm supplier_bills: second bill fails, first and third saved, results list all three", async () => {
+test("confirm supplier_bills: one bill per card (owner 2026-12-12); a card with several is refused and nothing is paid", async () => {
   const db = seed()
-  const card = { kind: "supplier_bills", title: "x", method: "cash", total: 5500, bills: [billCard(31, "AP-1", 1000, 0, "chat-cccccc-1"), billCard(32, "AP-2", 1500, 0, "chat-cccccc-2"), billCard(33, "AP-3", 3000, 0, "chat-cccccc-3")] }
-  // AP-2 was already part paid (500) when the card said 0: that bill is refused, the others go on with the one receipt
+  const many = { kind: "supplier_bills", title: "x", method: "cash", total: 2500, bills: [billCard(31, "AP-1", 1000, 0, "chat-cccccc-1"), billCard(33, "AP-3", 3000, 0, "chat-cccccc-3")] }
+  const refused = await confirm(many, { ...ACC, receiptUrl: RECEIPT })
+  assert.equal(refused.status, 400)
+  assert.match(refused.body.error, /one bill at a time/)
+  assert.equal(db.tables.supplier_payments.length, 0)
+  const card = { kind: "supplier_bills", title: "x", method: "cash", total: 1000, bills: [billCard(31, "AP-1", 1000, 0, "chat-cccccc-1")] }
+  // no receipt, no payment
+  assert.equal((await confirm(card, ACC)).status, 400)
   const r = await confirm(card, { ...ACC, receiptUrl: RECEIPT })
   assert.equal(r.status, 200, JSON.stringify(r.body))
-  assert.equal(r.body.ok, false)
-  assert.deepEqual(r.body.results.map((x: any) => [x.invoiceNumber, x.ok]), [["AP-1", true], ["AP-2", false], ["AP-3", true]])
-  assert.match(r.body.results[1].message, /another payment/)
-  const paid = (id: number) => db.tables.accounts_payable.find((x: any) => x.invoice_id === id)!.paid_amount
-  assert.deepEqual([paid(31), paid(32), paid(33)], [1000, 500, 3000])
-  assert.equal(db.tables.supplier_payments.length, 2)
-  assert.ok(db.tables.supplier_payments.every((x: any) => x.receipt_url === RECEIPT), "one receipt for all the bills")
-  // the same card again: the saved bills are "already recorded", nothing is paid twice
-  const again = await confirm(card, { ...ACC, receiptUrl: RECEIPT })
-  assert.equal(db.tables.supplier_payments.length, 2)
-  assert.deepEqual(again.body.results.map((x: any) => x.ok), [true, false, true])
-  // no receipt, no payments
-  assert.equal((await confirm(card, ACC)).status, 400)
+  assert.equal(r.body.ok, true)
+  assert.equal(db.tables.accounts_payable.find((x: any) => x.invoice_id === 31)!.paid_amount, 1000)
+  // the same card again: already recorded, never paid twice
+  await confirm(card, { ...ACC, receiptUrl: RECEIPT })
+  assert.equal(db.tables.supplier_payments.length, 1)
+  // a stale card (the bill was part paid since) is refused for that bill
+  const stale = await confirm({ ...card, bills: [billCard(32, "AP-2", 1500, 0, "chat-cccccc-2")] }, { ...ACC, receiptUrl: RECEIPT })
+  assert.equal(stale.body.ok, false)
+  assert.match(stale.body.results[0].message, /another payment/)
 })
 
 test("confirm delivery_permit: over the order quantity → the permit route's error is shown, nothing saved", async () => {

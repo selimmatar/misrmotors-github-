@@ -190,15 +190,19 @@ test("propose_supplier_bills totals the left amounts and refuses a paid bill", a
       { payment_id: 3, supplier_id: 10, payment_method: "cheque", payment_date: "2026-12-05" },
     ],
   })
-  const out: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-1", "B-2"] })
+  // one bill per card (owner 2026-12-12)
+  const two: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-1", "B-2"] })
+  assert.equal(two.proposal, undefined)
+  assert.match(two.result.error, /one bill at a time/)
+  const out: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-1"] })
   assert.equal(out.proposal.kind, "supplier_bills")
   assert.equal(out.proposal.method, "instapay") // the last method used for that supplier
-  assert.equal(out.proposal.total, 700)
-  assert.deepEqual(out.proposal.bills.map((b: any) => [b.invoiceId, b.invoiceNumber, b.amount, b.paidBefore]), [[1, "B-1", 400, 100], [2, "B-2", 300, 0]])
+  assert.equal(out.proposal.total, 400)
+  assert.deepEqual(out.proposal.bills.map((b: any) => [b.invoiceId, b.invoiceNumber, b.amount, b.paidBefore]), [[1, "B-1", 400, 100]])
   assert.ok(out.proposal.bills.every((b: any) => b.key))
   const given: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-2"], method: "cash" })
   assert.equal(given.proposal.method, "cash")
-  const paid: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-1", "B-3"] })
+  const paid: any = await run(db, "propose_supplier_bills", { invoice_numbers: ["B-3"] })
   assert.equal(paid.proposal, undefined)
   assert.match(JSON.stringify(paid.result), /B-3/)
   const fresh: any = await run(seed({ accounts_payable: [bill(1, 9, 500, 0)] }), "propose_supplier_bills", { invoice_numbers: ["B-1"] })

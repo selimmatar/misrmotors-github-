@@ -68,7 +68,7 @@ const text = {
   billsTag: ["فواتير الموردين · {n}", "SUPPLIER BILLS · {n}"],
   billsTitle: ["{n} فاتورة مورد، منها {u} يجب سدادها الآن.", "{n} supplier bills. {u} need paying now."],
   billsTitleNone: ["{n} فاتورة مورد مستحقة خلال 30 يوماً، ولا شيء متأخر.", "{n} supplier bills due within 30 days. Nothing is late."],
-  billsWhy: ["حدَّدتُ المتأخرة والمستحقة اليوم. ألغِ تحديد ما تريد تأجيله، واختر طريقة الدفع وأرفق الإيصال.", "I ticked the ones that are late or due today. Untick any you want to leave for later, pick the way you pay and attach the receipt."],
+  billsWhy: ["فاتورة واحدة في كل مرة: اختر الفاتورة، ثم طريقة الدفع، وأرفق إيصالها.", "One bill at a time: pick the bill, the way you pay, and attach its receipt."],
   dueToday: ["مستحقة اليوم", "Due today"],
   lateDays: ["متأخرة {n} أيام", "{n} days late"],
   lateOne: ["متأخرة يوماً واحداً", "1 day late"],
@@ -170,7 +170,11 @@ export function visibleSingles<T>(singles: T[], showAll: boolean): { shown: T[];
 }
 
 /** The urgent bills (late or due today) start ticked. */
-export const pretick = (bills: { invoiceId: number; urgent: boolean }[]): Set<number> => new Set(bills.filter((b) => b.urgent).map((b) => b.invoiceId))
+/** One bill per payment (owner, 2026-12-12): the first urgent bill is chosen, else none. */
+export const pretick = (bills: { invoiceId: number; urgent: boolean }[]): Set<number> => {
+  const first = bills.find((b) => b.urgent)
+  return new Set(first ? [first.invoiceId] : [])
+}
 
 /** Digits follow the home language (Arabic-Indic in Arabic), like the amounts. */
 export const num = (n: number, lang: Lang) => n.toLocaleString(lang === "ar" ? "ar-EG" : "en-US")

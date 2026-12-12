@@ -261,6 +261,8 @@ async function proposeInvoiceFromDelivery(db: Db, args: any): Promise<Accountant
 async function proposeSupplierBills(db: Db, args: any): Promise<AccountantProposal | { error: string }> {
   const wanted: string[] = (Array.isArray(args?.invoice_numbers) ? args.invoice_numbers : []).map((n: unknown) => String(n).trim()).filter(Boolean)
   if (!wanted.length) return { error: "Give the numbers of the supplier bills to pay (supplier_balance lists the open ones)" }
+  // one bill per payment, each with its own receipt (owner, 2026-12-12)
+  if (new Set(wanted.map(norm)).size > 1) return { error: "Supplier bills are paid one bill at a time, each with its own receipt. Ask which bill to pay first." }
   if (args?.method && !(AP_PAYMENT_METHODS as readonly string[]).includes(String(args.method))) return { error: `method must be one of: ${AP_PAYMENT_METHODS.join(", ")}` }
   const rows = await readAll(db, "accounts_payable", "invoice_id, invoice_number, supplier_id, amount, paid_amount, status", "invoice_id")
   const bills: { invoiceId: number; invoiceNumber: string; amount: number; paidBefore: number; key: string }[] = []
@@ -423,7 +425,7 @@ function specs(): Spec[] {
     },
     {
       name: "propose_supplier_bills",
-      description: "Propose paying several open supplier bills in full (what is left on each) in one card. invoice_numbers: bill numbers from supplier_balance. method: cash, cheque, bank_transfer or instapay; if not given, the way the supplier was last paid, else bank_transfer. The user attaches receipts and confirms.",
+      description: "Propose paying ONE open supplier bill in full (what is left on it); bills are paid one at a time, each with its own receipt. invoice_numbers: exactly one bill number from supplier_balance. method: cash, cheque, bank_transfer or instapay; if not given, the way the supplier was last paid, else bank_transfer. The user attaches receipts and confirms.",
       schema: { type: "object", properties: { invoice_numbers: { type: "array", items: STRING }, method: { type: "string", enum: [...AP_PAYMENT_METHODS] } }, required: ["invoice_numbers"] },
       run: proposing(proposeSupplierBills),
     },

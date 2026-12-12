@@ -180,6 +180,8 @@ export async function POST(request: Request) {
     if (p.kind === "supplier_bills") {
       const bills = Array.isArray(p.bills) ? p.bills : []
       if (!(AP_PAYMENT_METHODS as readonly string[]).includes(p.method) || bills.length === 0 || bills.length > 30) return refuse("This supplier bills card is not valid")
+      // one bill per payment, each with its own receipt (owner, 2026-12-12)
+      if (bills.length > 1) return refuse("Supplier bills are paid one bill at a time. Pay them one by one.")
       for (const b of bills) if (!pos(b?.invoiceId) || !(Number(b?.amount) > 0) || !CARD_KEY.test(String(b?.key || ""))) return refuse("A bill on this card is not valid")
       if (new Set(bills.map((b: any) => Number(b.invoiceId))).size !== bills.length) return refuse("A bill is on this card twice")
       if (!isReceiptUrl(receiptUrl)) return refuse("Attach the payment receipt first")
