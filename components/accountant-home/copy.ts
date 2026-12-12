@@ -116,6 +116,8 @@ const text = {
   removeFile: ["إزالة الملف", "Remove the file"],
   fileFailed: ["تعذّر رفع الملف.", "Could not upload the file."],
   fileType: ["صور أو ملفات PDF فقط.", "Photos or PDF files only."],
+  chooseFile: ["اختر صورة أو ملف", "Choose a photo or file"],
+  noFile: ["لم يُختر ملف بعد", "No file chosen yet"],
   payDate: ["تاريخ الدفعة", "Payment date"],
   useChequeDate: ["تاريخ الشيك {d}", "Cheque date {d}"],
   receiptAttached: ["الملف المرفق في المحادثة هو الإيصال.", "The file you attached in the chat is the receipt."],

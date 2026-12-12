@@ -18,7 +18,8 @@ type Chat = ReturnType<typeof useAccountantChat>
 export function AskBar({ lang, onOpen }: { lang: Lang; onOpen: () => void }) {
   const c = COPY[lang]
   return (
-    <div className="sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-30 md:bottom-4">
+    // a solid band: the cards scroll under it cleanly instead of showing around the rounded bar (owner, 2026-12-12)
+    <div className="sticky bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-30 -mb-1 bg-background pb-2 pt-3 shadow-[0_-12px_12px_-4px_var(--background)] md:bottom-0 md:pb-4">
       <button
         type="button"
         onClick={onOpen}

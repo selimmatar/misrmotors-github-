@@ -1,8 +1,9 @@
 "use client"
 // One place that sends a card to /api/ai/accountant-chat/confirm (nothing is saved before this), plus the card shown
 // under an assistant answer in the home chat. The home cards' own buttons use confirmProposal() too.
+import { ReceiptPicker } from "@/components/ai-assistant/receipt-picker"
 import { useRef, useState } from "react"
-import { CalendarDays, Check, Loader2, Paperclip, X } from "lucide-react"
+import { CalendarDays, Check, Loader2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { Proposal } from "@/lib/ai/ceo-tools"
 import type { AccountantProposal } from "@/lib/ai/accountant-tools"
@@ -183,19 +184,17 @@ export function ChatProposalCard({ proposal, lang, onOutcome, outcome }: { propo
         </p>
       )}
       {needsReceipt && (state.kind === "open" || state.kind === "failed") && (
-        <label className="flex flex-wrap items-center gap-2 text-xs">
-          <Paperclip className="h-3.5 w-3.5" aria-hidden="true" /> {chatReceipt && receiptUrl === chatReceipt && !file ? c.receiptChange : c.receipt}
-          <input
-            type="file"
-            accept="image/*,application/pdf"
-            className="max-w-full text-xs"
-            onChange={(e) => {
-              const picked = e.target.files?.[0] || null
-              setFile(picked)
-              setReceiptUrl(picked ? null : chatReceipt)
-            }}
-          />
-        </label>
+        <ReceiptPicker
+          small
+          label={chatReceipt && receiptUrl === chatReceipt && !file ? c.receiptChange : c.receipt}
+          choose={c.chooseFile}
+          none={c.noFile}
+          fileName={file?.name}
+          onPick={(picked) => {
+            setFile(picked)
+            setReceiptUrl(picked ? null : chatReceipt)
+          }}
+        />
       )}
       {state.kind === "open" || state.kind === "saving" ? (
         <div className="flex flex-wrap justify-end gap-2 pt-1">
