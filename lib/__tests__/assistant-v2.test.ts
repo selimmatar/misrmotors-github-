@@ -196,3 +196,42 @@ test("receivables payment: an impossible day (31 February) is refused before any
   assert.equal(r.status ?? r.code, 400)
   assert.match(JSON.stringify(r), /paymentDate must be YYYY-MM-DD/)
 })
+
+test("reminder for one late invoice (owner, 2026-12-13): only that invoice in the card and the e-mail; not late or unknown → said", async () => {
+  const db = seed()
+  db.tables.accounts_receivable.push({ invoice_id: 7, invoice_number: "INV-7", customer_id: 5, so_id: 4, amount: 1200, collected_amount: 200, balance: 1000, due_date: "2026-03-01", status: "partially_paid" })
+  const tools = accountantTools(db as any)
+  const { proposal } = await tools.run("propose_payment_reminder", { invoice_numbers: ["inv-7"] })
+  assert.equal(proposal.kind, "payment_reminder", JSON.stringify(proposal))
+  assert.equal(proposal.customer, "Bostanji")
+  assert.deepEqual(proposal.invoices.map((i: any) => i.number), ["INV-7"])
+  assert.deepEqual(proposal.only, [7])
+  assert.equal(proposal.total, 1000)
+  const all = (await tools.run("propose_payment_reminder", { customer: "bostanji" })).proposal
+  assert.deepEqual(all.invoices.map((i: any) => i.number), ["INV-1", "INV-7"], "without invoice numbers: every late invoice")
+  assert.equal(all.only, undefined)
+  assert.match(((await tools.run("propose_payment_reminder", { invoice_numbers: ["INV-3"] })).result as any).error, /not late yet/)
+  assert.match(((await tools.run("propose_payment_reminder", { invoice_numbers: ["INV-99"] })).result as any).error, /No invoice/)
+  assert.match(((await tools.run("propose_payment_reminder", { invoice_numbers: ["INV-1", "INV-4"] })).result as any).error, /one customer/)
+  assert.match(((await tools.run("propose_payment_reminder", {})).result as any).error, /Which customer/)
+
+  const sent: any[] = []
+  reminderDefaults.transport = { send: async (m) => (sent.push(m), { messageId: "m1" }) }
+  reminderDefaults.env = { EMAIL_SMTP_USER: "erp@misrmotors.com", EMAIL_SMTP_PASS: "abcd efgh", DOC_LINK_SECRET: "s".repeat(32), APP_BASE_URL: "https://erp.example.com" }
+  try {
+    const r = await confirm(proposal)
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    assert.match(r.body.message, /1 late invoice\)/)
+    assert.match(sent[0].text, /INV-7/)
+    assert.doesNotMatch(sent[0].text, /INV-1\b/, "the other late invoice is not in this e-mail")
+    // paid in the meantime → nothing is sent
+    db.tables.accounts_receivable.find((r: any) => r.invoice_id === 7).status = "paid"
+    const r2 = await confirm({ ...proposal, key: "chat-oooooo-2" })
+    assert.equal(r2.status, 409)
+    assert.equal(sent.length, 1)
+    assert.equal((await confirm({ ...proposal, key: "chat-oooooo-3", only: ["x"] })).status, 400, "a bad invoice list is refused")
+  } finally {
+    delete reminderDefaults.transport
+    delete reminderDefaults.env
+  }
+})

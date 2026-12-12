@@ -82,8 +82,9 @@ export type ReminderOutcome =
   | { status: "not_configured"; error: string }
   | { status: "failed"; error: string }
 
-/** Sends the reminder once per card key: re-reads the late invoices now (never the card's old numbers). */
-export async function sendPaymentReminder(db: Db, opts: { customerId: number; customer: string; to: string[]; key: string }, deps: ReminderDeps = {}): Promise<ReminderOutcome> {
+/** Sends the reminder once per card key: re-reads the late invoices now (never the card's old numbers).
+ *  `only`: those invoice ids only (a reminder about one late invoice); one no longer late is left out. */
+export async function sendPaymentReminder(db: Db, opts: { customerId: number; customer: string; to: string[]; key: string; only?: number[] }, deps: ReminderDeps = {}): Promise<ReminderOutcome> {
   const d = { ...reminderDefaults, ...deps }
   const to = [...new Set(opts.to.map((s) => String(s).trim()).filter(Boolean))]
   if (!to.length || to.length > MAX_RECIPIENTS || !to.every(isEmailAddress)) return { status: "bad_address" }
@@ -101,7 +102,8 @@ export async function sendPaymentReminder(db: Db, opts: { customerId: number; cu
     if (!retry?.length) return { status: "busy" }
   }
   const finish = (patch: Record<string, unknown>) => db.from("idempotency_log").update(patch).eq("operation_type", REMINDER_OPERATION).eq("idempotency_key", opts.key)
-  const invoices = await lateInvoices(db, opts.customerId)
+  const late = await lateInvoices(db, opts.customerId)
+  const invoices = opts.only ? late.filter((i) => opts.only!.includes(i.invoiceId)) : late
   if (!invoices.length) {
     await finish({ status: "failed", error_message: "nothing late" })
     return { status: "nothing_late" }
