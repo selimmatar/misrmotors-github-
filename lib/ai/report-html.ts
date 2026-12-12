@@ -16,8 +16,14 @@ export function isReportLike(text: string): boolean {
   return parseMarkdown(text).some((b) => b.k === "table" || b.k === "heading")
 }
 
+export type ReportSource = "ceo" | "accountant"
+const SOURCE_LABEL: Record<ReportSource, { ar: string; en: string }> = {
+  ceo: { ar: "تقرير من مساعد المدير التنفيذي", en: "CEO Assistant report" },
+  accountant: { ar: "تقرير من المساعد الذكي", en: "Smart Assistant report" },
+}
+
 /** `text` is the answer (Markdown); `printedOn` is shown under the title. */
-export function reportHtml(text: string, printedOn: string): string {
+export function reportHtml(text: string, printedOn: string, source: ReportSource = "ceo"): string {
   // right-to-left only when the answer is mostly Arabic (an English report may still hold Arabic names)
   const arabic = (text.match(/[؀-ۿ]/g)?.length ?? 0) > (text.match(/[A-Za-z]/g)?.length ?? 0)
   const body = parseMarkdown(text)
@@ -50,7 +56,7 @@ th { background: #eef2ff; font-weight: 700; } th, td { border: 1px solid #cbd5e1
 tr { page-break-inside: avoid; } thead { display: table-header-group; }
 pre { background: #f3f4f6; padding: 6px; white-space: pre-wrap; } ul, ol { margin: 4px 0; }
 </style></head><body>
-<header><div class="co">Misr Motors</div><div class="on">${arabic ? "تقرير من مساعد المدير التنفيذي" : "CEO Assistant report"} · ${esc(printedOn)}</div></header>
+<header><div class="co">Misr Motors</div><div class="on">${arabic ? SOURCE_LABEL[source].ar : SOURCE_LABEL[source].en} · ${esc(printedOn)}</div></header>
 ${body}
 </body></html>`
 }

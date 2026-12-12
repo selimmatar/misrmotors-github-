@@ -5,6 +5,8 @@
 import { useEffect, useRef, useState } from "react"
 import { ArrowRight, Loader2, X } from "lucide-react"
 import { ChatText } from "@/components/ceo-chat/chat-text"
+import { PdfButton } from "@/components/ceo-chat/pdf-button"
+import { isReportLike } from "@/lib/ai/report-html"
 import { AssistantIcon } from "@/components/ai-assistant/assistant-icon"
 import { AttachButton, PendingFiles, SentFiles, useAttachments, type AttachLabels } from "@/components/ai-assistant/attachments"
 import { stripCardLines } from "@/lib/ai/card-notes"
@@ -104,6 +106,10 @@ export function ChatSheet({ lang, chat, onClose }: { lang: Lang; chat: Chat; onC
               <div key={m.id} className="flex">
                 <div className="min-w-0 max-w-[85%] rounded-2xl rounded-ss-sm bg-card px-3 py-2 text-foreground shadow-sm">
                   {m.content ? <ChatText text={stripCardLines(m.content)} /> : <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label={c.thinking} />}
+                  {/* "Download PDF" under report-like answers, once the answer has finished arriving (owner, 2026-12-13) */}
+                  {m.content && !(chat.busy && m.id === chat.messages[chat.messages.length - 1]?.id) && isReportLike(stripCardLines(m.content)) && (
+                    <PdfButton text={stripCardLines(m.content)} endpoint="/api/ai/accountant-chat/pdf" />
+                  )}
                   {m.proposals?.map((p, i) => (
                     <ChatProposalCard key={i} proposal={p} lang={lang} outcome={m.outcomes?.[i]} onOutcome={(o) => chat.setOutcome(m.id, i, o)} />
                   ))}
