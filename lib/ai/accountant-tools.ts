@@ -18,7 +18,7 @@ type Db = any
 type ApMethod = (typeof AP_PAYMENT_METHODS)[number]
 
 export type AccountantProposal =
-  | { kind: "delivery_permit"; title: string; key: string; soId: number; soNumber: string; customerId: number; recipientName: string; recipientPhone: string; deliveryAddress: string; items: { product_id: number | null; so_item_id?: number; name: string; quantity: number; warehouse_id: number | null }[]; notArrived?: string[] }
+  | { kind: "delivery_permit"; title: string; key: string; soId: number; soNumber: string; customerId: number; customer: string; recipientName: string; recipientPhone: string; deliveryAddress: string; items: { product_id: number | null; so_item_id?: number; name: string; quantity: number; warehouse_id: number | null }[]; notArrived?: string[] }
   | { kind: "permit_approve"; title: string; permitId: number; number: string; customer: string }
   | { kind: "invoice_from_delivery"; title: string; soNumber: string; permitIds: number[]; permitNumbers: string[]; total: number }
   | { kind: "payment_reminder"; title: string; key: string; customerId: number; customer: string; to: string[]; invoices: LateInvoice[]; total: number }
@@ -158,17 +158,51 @@ export async function deliverableLines(db: Db, soId: number): Promise<{ lines: D
   return { lines, notArrived }
 }
 
+/** Arabic spellings that differ only in hamza, taa marbuta or alef maqsura count as the same word. */
+const fold = (s: unknown) => norm(s).replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/[\u064B-\u0652\u0640]/g, "").replace(/\s+/g, " ")
+const MAX_ADDRESS = 300
+
+/** The lines the user asked for, at the quantities asked, never more than can go out now. */
+function pickLines(lines: DeliverableLine[], asked: unknown): DeliverableLine[] | { error: string } {
+  const wanted = Array.isArray(asked) ? asked : []
+  if (!wanted.length) return lines
+  const can = () => lines.map((l) => `${l.name} (${l.quantity})`).join(", ")
+  const picked = new Map<DeliverableLine, number>()
+  for (const w of wanted) {
+    const name = String(w?.name ?? "").trim()
+    const qty = Number(w?.quantity)
+    if (!name) return { error: "Each line needs the item name as written on the order" }
+    if (!(qty > 0)) return { error: `How many of ${name}? Give a quantity above zero.` }
+    const words = fold(name).split(" ").filter(Boolean)
+    let hits = lines.filter((l) => words.every((x) => fold(l.name).includes(x)))
+    const exact = hits.filter((l) => fold(l.name) === fold(name))
+    if (hits.length > 1 && exact.length === 1) hits = exact
+    if (!hits.length) return { error: `No line matching "${name}" can go out now. What can go out: ${can() || "nothing"}` }
+    if (hits.length > 1) return { error: `More than one line matches "${name}". Ask which one: ${can()}` }
+    const line = hits[0]
+    const total = (picked.get(line) || 0) + qty
+    if (total > line.quantity + EPS) return { error: `Only ${line.quantity} of ${line.name} can go out now (received and not on a permit yet); asked for ${total}.` }
+    picked.set(line, money(total))
+  }
+  return lines.filter((l) => picked.has(l)).map((l) => ({ ...l, quantity: picked.get(l)! }))
+}
+
 /** A permit card for what can go out now: stock lines left, and outside-bought goods already received. */
 async function proposeDeliveryPermit(db: Db, args: any): Promise<AccountantProposal | { error: string }> {
   const found = await salesOrderByNumber(db, args?.so_number)
   if ("error" in found) return { error: `${found.error} among the sales orders` }
   const so = found.row
   const soId = Number(so.so_id)
-  const { lines, notArrived } = await deliverableLines(db, soId)
+  const { lines: open, notArrived } = await deliverableLines(db, soId)
+  if (!open.length && notArrived.length) return { error: `Nothing on ${so.so_number} can go out: these have not been received yet: ${notArrived.join(", ")}` }
+  if (!open.length) return { error: `Everything on ${so.so_number} is already on a delivery permit` }
+  const lines = pickLines(open, args?.items)
+  if ("error" in lines) return lines
+  const address = String(args?.delivery_address ?? "").trim().slice(0, MAX_ADDRESS)
   const items = lines.map((l) => ({ product_id: l.product_id, ...(l.so_item_id ? { so_item_id: l.so_item_id } : {}), name: l.name, quantity: l.quantity, warehouse_id: l.warehouse_id }))
-  if (!items.length && notArrived.length) return { error: `Nothing on ${so.so_number} can go out: these have not been received yet: ${notArrived.join(", ")}` }
-  if (!items.length) return { error: `Everything on ${so.so_number} is already on a delivery permit` }
   const customer = (await customerNames(db)).get(Number(so.customer_id)) || ""
+  // lines the user chose to leave off are not "not arrived": that note is only for a permit of everything
+  const asked = Array.isArray(args?.items) && args.items.length > 0
   return {
     kind: "delivery_permit",
     key: cardKey(),
@@ -176,11 +210,12 @@ async function proposeDeliveryPermit(db: Db, args: any): Promise<AccountantPropo
     soId,
     soNumber: String(so.so_number),
     customerId: Number(so.customer_id),
+    customer,
     recipientName: String(so.delivery_contact_name || customer || ""),
     recipientPhone: String(so.delivery_contact_phone || ""),
-    deliveryAddress: String(so.delivery_address || ""),
+    deliveryAddress: address || String(so.delivery_address || ""),
     items,
-    ...(notArrived.length ? { notArrived } : {}),
+    ...(notArrived.length && !asked ? { notArrived } : {}),
   }
 }
 
@@ -319,8 +354,16 @@ function specs(): Spec[] {
     reused("propose_email"),
     {
       name: "propose_delivery_permit",
-      description: "Propose a new delivery permit for a sales order with what can go out now: each stock line not on a permit yet, and outside-bought (outsourced) lines only up to what has been received. Lines not received yet are left off and named in notArrived; tell the user. Recipient, phone and address come from the order. Shown to the user to confirm; nothing is saved before.",
-      schema: { type: "object", properties: { so_number: STRING }, required: ["so_number"] },
+      description: "Propose a new delivery permit for a sales order. Without items: everything that can go out now (each stock line not on a permit yet, and outside-bought lines only up to what has been received; lines not received yet are named in notArrived, tell the user). When the user names items or quantities, pass items: only those lines go on the permit, at those quantities; use each line's name as written on the order (find_sales_orders shows them; the user may write it in a short or spoken form). delivery_address: the delivery place when the user names one (e.g. a branch or district); otherwise the order's address is used. Recipient and phone come from the order. Shown to the user to confirm; nothing is saved before.",
+      schema: {
+        type: "object",
+        properties: {
+          so_number: STRING,
+          items: { type: "array", items: { type: "object", properties: { name: STRING, quantity: { type: "number" } }, required: ["name", "quantity"] } },
+          delivery_address: STRING,
+        },
+        required: ["so_number"],
+      },
       run: proposing(proposeDeliveryPermit),
     },
     {

@@ -3,7 +3,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
-import { doneText, readDone, writeDone, progressOf, fmtMoney, methodLabel, num, billsWord, visibleSingles, pretick, billsProposal, defaultMethod, permitApproveProposal, laterKey, readLater, writeLater, newBillKey, COPY } from "../../components/accountant-home/copy"
+import { doneText, readDone, writeDone, progressOf, fmtMoney, methodLabel, num, billsWord, visibleSingles, pretick, billsProposal, defaultMethod, permitApproveProposal, laterKey, readLater, writeLater, newBillKey, cardTitle, COPY } from "../../components/accountant-home/copy"
 
 const ROOT = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
 const CARD_KEY = /^chat-[a-z0-9-]{6,60}$/
@@ -193,6 +193,21 @@ test("closing and reopening the chat: each card starts from what already happene
   assert.match(cards, /useState<State>\(\(\) => stateFrom\(outcome\)\)/)
   assert.match(cards, /o\?\.state === "confirmed" \? \{ kind: "done"/)
   assert.match(cards, /o\?\.state === "cancelled" \? \{ kind: "cancelled" \}/)
+})
+
+test("chat card titles follow the screen's language; the permit card shows where it goes", () => {
+  const permit: any = { kind: "delivery_permit", title: "New delivery permit for SO-9 (Toyota)", soNumber: "SO-9", customer: "Toyota", deliveryAddress: "محرم بك", items: [] }
+  assert.equal(cardTitle(permit, "ar"), "إذن تسليم جديد لأمر البيع SO-9 (Toyota)")
+  assert.equal(cardTitle(permit, "en"), "New delivery permit for SO-9 (Toyota)")
+  assert.equal(cardTitle({ kind: "permit_approve", title: "x", number: "DP-2", customer: "" } as any, "ar"), "اعتماد إذن التسليم DP-2")
+  assert.equal(cardTitle({ kind: "payment_reminder", title: "x", customer: "Toyota" } as any, "ar"), "تذكير بالسداد إلى Toyota")
+  assert.equal(cardTitle({ kind: "invoice_from_delivery", title: "x", soNumber: "SO-9", permitNumbers: ["DP-1", "DP-2"] } as any, "ar"), "فاتورة لأمر البيع SO-9 عن أذون التسليم DP-1, DP-2")
+  assert.match(cardTitle({ kind: "supplier_bills", title: "x", method: "cash", bills: [{ invoiceNumber: "B-1" }] } as any, "ar"), /^سداد فاتورة واحدة للمورد \(B-1\) نقداً$/)
+  // kinds from the shared CEO tools keep their own title
+  assert.equal(cardTitle({ kind: "email", title: "Send it" } as any, "ar"), "Send it")
+  const card = fs.readFileSync(path.join(ROOT, "components/accountant-home/proposals.tsx"), "utf8")
+  assert.match(card, /cardTitle\(p, lang\)/)
+  assert.match(card, /c\.cardDeliverTo/)
 })
 
 test("receipt picker speaks the screen's language (no browser 'Choose File'); the ask bar sits on a solid band", () => {

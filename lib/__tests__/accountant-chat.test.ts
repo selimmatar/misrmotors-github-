@@ -110,6 +110,53 @@ test("propose_delivery_permit: outside-bought lines go on only once received, up
   assert.match(none.result.error, /Water cart/)
 })
 
+test("propose_delivery_permit: only the lines and quantities asked for, capped at what can go out; delivery place from the user", async () => {
+  // live 2026-12-12: "2 carts and 2 grease machines, deliver at Moharam Bek" came back as 7 and 8 at the order's address
+  const db = seed({
+    sales_orders: [{ so_id: 6, so_number: "SO-6", customer_id: 5, delivery_address: "Order address" }],
+    sales_order_items: [
+      { so_item_id: 11, so_id: 6, product_id: null, outsourced_name: "عربة إستقبال مياه التبريد", quantity: 7, unit_price: 14200, item_type: "outsourced" },
+      { so_item_id: 12, so_id: 6, product_id: null, outsourced_name: "ماكينة ضغط الشحم", quantity: 8, unit_price: 900, item_type: "outsourced" },
+      { so_item_id: 13, so_id: 6, product_id: null, outsourced_name: "Hose", quantity: 5, unit_price: 50, item_type: "outsourced" },
+    ],
+    purchase_order_items: [{ po_item_id: 101, source_so_item_id: 11 }, { po_item_id: 102, source_so_item_id: 12 }, { po_item_id: 103, source_so_item_id: 13 }],
+    goods_receipt_lines: [{ line_id: 1, po_item_id: 101, quantity_received: 7 }, { line_id: 2, po_item_id: 102, quantity_received: 8 }, { line_id: 3, po_item_id: 103, quantity_received: 2 }],
+    delivery_permits: [],
+    delivery_permit_items: [],
+  })
+  const before = JSON.stringify(db.tables)
+  // Arabic spelling differences (إ/ا, ة/ه) still match; lines not asked for are left off
+  const out: any = await run(db, "propose_delivery_permit", { so_number: "SO-6", items: [{ name: "عربه استقبال مياه", quantity: 2 }, { name: "ماكينة الشحم", quantity: 2 }], delivery_address: "  محرم بك  " })
+  assert.deepEqual(out.proposal.items, [
+    { product_id: null, so_item_id: 11, name: "عربة إستقبال مياه التبريد", quantity: 2, warehouse_id: null },
+    { product_id: null, so_item_id: 12, name: "ماكينة ضغط الشحم", quantity: 2, warehouse_id: null },
+  ])
+  assert.equal(out.proposal.deliveryAddress, "محرم بك")
+  assert.equal(out.proposal.customer, "Bostanji")
+  // more than can go out: says how many can, no card
+  const tooMany: any = await run(db, "propose_delivery_permit", { so_number: "SO-6", items: [{ name: "Hose", quantity: 3 }] })
+  assert.equal(tooMany.proposal, undefined)
+  assert.match(tooMany.result.error, /only 2 of Hose/i)
+  // a name not on the order: lists what can go out
+  const unknown: any = await run(db, "propose_delivery_permit", { so_number: "SO-6", items: [{ name: "Drill", quantity: 1 }] })
+  assert.equal(unknown.proposal, undefined)
+  assert.match(unknown.result.error, /Hose/)
+  // a name that fits two lines: asks which
+  const vague: any = await run(db, "propose_delivery_permit", { so_number: "SO-6", items: [{ name: "م", quantity: 1 }] })
+  assert.equal(vague.proposal, undefined)
+  assert.match(vague.result.error, /more than one/i)
+  // a zero or missing quantity is refused
+  const zero: any = await run(db, "propose_delivery_permit", { so_number: "SO-6", items: [{ name: "Hose", quantity: 0 }] })
+  assert.equal(zero.proposal, undefined)
+  // without items or an address: everything that can go out, at the order's address (as before)
+  const all: any = await run(db, "propose_delivery_permit", { so_number: "SO-6" })
+  assert.deepEqual(all.proposal.items.map((i: any) => i.quantity), [7, 8, 2])
+  assert.equal(all.proposal.deliveryAddress, "Order address")
+  assert.equal(JSON.stringify(db.tables), before)
+  const schema = accountantTools(db).claude.find((t) => t.name === "propose_delivery_permit").input_schema
+  assert.ok(schema.properties.items && schema.properties.delivery_address)
+})
+
 test("propose_invoice_from_delivery lists only permits not yet invoiced", async () => {
   const db = seed({
     delivery_permits: [
