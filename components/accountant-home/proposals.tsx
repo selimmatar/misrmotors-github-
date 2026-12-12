@@ -9,7 +9,7 @@ import type { Proposal } from "@/lib/ai/ceo-tools"
 import type { AccountantProposal } from "@/lib/ai/accountant-tools"
 import type { CardOutcome } from "@/lib/ai/card-notes"
 import { isReceiptUrl } from "@/lib/ai/attachments"
-import { COPY, cairoDay, fill, fmtMoney, methodLabel, type Lang } from "./copy"
+import { COPY, cairoDay, cardTitle, fill, fmtMoney, methodLabel, type Lang } from "./copy"
 
 
 export type ChatProposal = AccountantProposal | Proposal
@@ -106,7 +106,7 @@ export function ChatProposalCard({ proposal, lang, onOutcome, outcome }: { propo
   const p: any = proposal
   return (
     <div className="mt-2 space-y-2 rounded-xl border bg-card p-3 text-sm text-foreground">
-      <p className="font-semibold">{p.title}</p>
+      <p className="font-semibold">{cardTitle(p, lang)}</p>
       {p.kind === "delivery_permit" && (
         <ul className="space-y-0.5 text-xs">
           {p.items.map((it: any, i: number) => (
@@ -116,6 +116,12 @@ export function ChatProposalCard({ proposal, lang, onOutcome, outcome }: { propo
             </li>
           ))}
         </ul>
+      )}
+      {p.kind === "delivery_permit" && (p.recipientName || p.deliveryAddress) && (
+        <div className="space-y-0.5 text-xs text-muted-foreground">
+          {p.recipientName && <p>{c.cardRecipient} {p.recipientName}{p.recipientPhone ? <> · <bdi dir="ltr">{p.recipientPhone}</bdi></> : null}</p>}
+          {p.deliveryAddress && <p>{c.cardDeliverTo} {p.deliveryAddress}</p>}
+        </div>
       )}
       {p.kind === "delivery_permit" && Array.isArray(p.notArrived) && p.notArrived.length > 0 && (
         <p className="text-xs text-amber-700">{c.cardNotArrived} {p.notArrived.join("، ")}</p>

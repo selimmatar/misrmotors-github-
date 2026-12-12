@@ -131,6 +131,13 @@ const text = {
   cardPay: ["تسجيل الدفعة", "Record the payment"],
   cardQty: ["الكمية", "Qty"],
   cardNotArrived: ["لم يُستلم بعد، فلن يدخل هذا الإذن:", "Not received yet, so left off this permit:"],
+  cardDeliverTo: ["مكان التسليم:", "Deliver to:"],
+  cardRecipient: ["المستلم:", "Recipient:"],
+  tPermitNew: ["إذن تسليم جديد لأمر البيع {so}", "New delivery permit for {so}"],
+  tPermitApprove: ["اعتماد إذن التسليم {n}", "Approve delivery permit {n}"],
+  tInvoice: ["فاتورة لأمر البيع {so} عن أذون التسليم {n}", "Invoice {so} for delivery permits {n}"],
+  tReminder: ["تذكير بالسداد إلى {c}", "Payment reminder to {c}"],
+  tBills: ["سداد {w} للمورد ({n}) {m}", "Pay {w} to the supplier ({n}) by {m}"],
   genericError: ["حدث خطأ. حاول مرة أخرى.", "Something went wrong. Try again."],
   mBank_transfer: ["تحويل بنكي", "Bank transfer"],
   mCash: ["نقداً", "Cash"],
@@ -269,4 +276,24 @@ export function progressOf(handledUnits: string[], openUnits: string[], laterUni
   const later = new Set(laterUnits)
   const done = new Set(handledUnits.filter((u) => u && !open.has(u) && !later.has(u))).size
   return { done, left: open.size, later: later.size, total: done + open.size + later.size }
+}
+
+/** A chat card's title in the screen's language (the server's title is English, for the model). Kinds from the shared CEO tools keep their own. */
+export function cardTitle(p: any, lang: Lang): string {
+  const c = COPY[lang]
+  const who = (name: unknown) => (name ? ` (${String(name)})` : "")
+  switch (p?.kind) {
+    case "delivery_permit":
+      return fill(c.tPermitNew, { so: p.soNumber }) + who(p.customer)
+    case "permit_approve":
+      return fill(c.tPermitApprove, { n: p.number }) + who(p.customer)
+    case "invoice_from_delivery":
+      return fill(c.tInvoice, { so: p.soNumber, n: (p.permitNumbers || []).join(", ") })
+    case "payment_reminder":
+      return fill(c.tReminder, { c: p.customer })
+    case "supplier_bills":
+      return fill(c.tBills, { w: billsWord((p.bills || []).length, lang), n: (p.bills || []).map((b: any) => b.invoiceNumber).join(", "), m: methodLabel(p.method, lang) })
+    default:
+      return String(p?.title ?? "")
+  }
 }
