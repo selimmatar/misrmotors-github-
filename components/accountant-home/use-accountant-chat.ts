@@ -5,10 +5,14 @@ import { useCallback, useRef, useState } from "react"
 import { withCardNotes, type CardOutcome } from "@/lib/ai/card-notes"
 import type { ChatProposal } from "./proposals"
 
+/** A photo / PDF already uploaded through /api/upload; the chat sends its link (lib/ai/attachments.ts). */
+export type ChatAttachment = { url: string; name: string; type: string }
+
 export type ChatMessage = {
   id: string
   role: "user" | "assistant"
   content: string
+  attachments?: ChatAttachment[]
   proposals?: ChatProposal[]
   outcomes?: (CardOutcome | undefined)[]
 }
@@ -21,11 +25,11 @@ export function useAccountantChat(failedText: string) {
   history.current = messages
 
   const send = useCallback(
-    async (raw: string) => {
+    async (raw: string, files: ChatAttachment[] = []) => {
       const text = raw.trim()
-      if (!text || busy) return
+      if ((!text && !files.length) || busy) return
       const stamp = Date.now()
-      const user: ChatMessage = { id: `u${stamp}`, role: "user", content: text }
+      const user: ChatMessage = { id: `u${stamp}`, role: "user", content: text, ...(files.length ? { attachments: files } : {}) }
       const botId = `a${stamp}`
       setMessages((prev) => [...prev, user, { id: botId, role: "assistant", content: "" }])
       setBusy(true)
@@ -40,6 +44,7 @@ export function useAccountantChat(failedText: string) {
             messages: [...history.current.filter((m) => m.content || m.role === "user"), user].map((m) => ({
               role: m.role,
               content: m.role === "assistant" ? withCardNotes(m.content, m.proposals as any, m.outcomes) : m.content,
+              ...(m.attachments?.length ? { attachments: m.attachments } : {}),
             })),
           }),
         })

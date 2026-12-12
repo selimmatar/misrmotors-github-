@@ -5,11 +5,9 @@ import type React from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
-  Bot,
   UserIcon,
   Send,
   Loader2,
-  Sparkles,
   TrendingUp,
   DollarSign,
   Package,
@@ -28,11 +26,16 @@ import { PdfButton } from "@/components/ceo-chat/pdf-button"
 import { isReportLike } from "@/lib/ai/report-html"
 import { stripCardLines, withCardNotes, type CardOutcome } from "@/lib/ai/card-notes"
 import type { Proposal } from "@/lib/ai/ceo-tools"
+import { AssistantIcon } from "@/components/ai-assistant/assistant-icon"
+import { AttachButton, PendingFiles, SentFiles, useAttachments, type PendingFile } from "@/components/ai-assistant/attachments"
+import { COPY } from "@/components/accountant-home/copy"
 
 interface Message {
   id: string
   role: "user" | "assistant"
   content: string
+  /** photos / PDFs the person attached (user messages only) */
+  attachments?: PendingFile[]
   /** actions the assistant proposes; each is saved only when the person presses Confirm on its card */
   proposals?: Proposal[]
   /** what happened to each card (same order as proposals); sent back to the model with the history */
@@ -40,7 +43,9 @@ interface Message {
 }
 
 export function CEOChatAssistant() {
-  const { t } = useI18n()
+  const { t, language } = useI18n()
+  const c = COPY[language === "ar" ? "ar" : "en"]
+  const attach = useAttachments(c)
   const [mounted, setMounted] = useState(false)
   const [messages, setMessages] = useState<Message[]>([])
   const [inputValue, setInputValue] = useState("")
@@ -91,13 +96,14 @@ export function CEOChatAssistant() {
     },
   ]
 
-  const sendMessage = async (text: string) => {
-    if (!text.trim() || isLoading || aiNotConfigured) return
+  const sendMessage = async (text: string, files: PendingFile[] = []) => {
+    if ((!text.trim() && !files.length) || isLoading || aiNotConfigured || attach.uploading) return
 
     const userMessage: Message = {
       id: Date.now().toString(),
       role: "user",
       content: text.trim(),
+      ...(files.length ? { attachments: files } : {}),
     }
 
     const assistantMessageId = (Date.now() + 1).toString()
@@ -109,6 +115,7 @@ export function CEOChatAssistant() {
 
     setMessages((prev) => [...prev, userMessage, assistantMessage])
     setInputValue("")
+    if (files.length) attach.clear()
     setIsLoading(true)
     setChatError(null)
     setServiceUnavailable(false)
@@ -121,6 +128,7 @@ export function CEOChatAssistant() {
           messages: [...messages, userMessage].map((m) => ({
             role: m.role,
             content: m.role === "assistant" ? withCardNotes(m.content, m.proposals, m.outcomes) : m.content,
+            ...(m.role === "user" && m.attachments?.length ? { attachments: m.attachments } : {}),
           })),
         }),
       })
@@ -217,7 +225,7 @@ export function CEOChatAssistant() {
 
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    sendMessage(inputValue)
+    sendMessage(inputValue, attach.files)
   }
 
   const handleRetry = () => {
@@ -241,10 +249,9 @@ export function CEOChatAssistant() {
       {/* Header */}
       <div className="flex-shrink-0 px-6 py-4 border-b bg-background/80 backdrop-blur-sm">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
-            <Sparkles className="w-5 h-5 text-white" />
-          </div>
+          <AssistantIcon size={40} />
           <div>
+            <p className="font-semibold">{c.assistantName}</p>
             <p className="text-xs text-muted-foreground">{t("ceo.powered-by-gemini")}</p>
           </div>
         </div>
@@ -295,9 +302,7 @@ export function CEOChatAssistant() {
       <div className="flex-1 overflow-y-auto min-h-0 px-4 py-4">
         {messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-center px-4">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-blue-500/10 to-indigo-500/10 flex items-center justify-center mb-4">
-              <Bot className="w-8 h-8 text-blue-600/60" />
-            </div>
+            <AssistantIcon size={64} className="mb-4" />
             <h3 className="font-medium text-lg mb-2">{t("ceo.how-can-i-help")}</h3>
             <p className="text-sm text-muted-foreground mb-6 max-w-sm">
               {t("ceo.powered-by-google-gemini")}
@@ -326,13 +331,13 @@ export function CEOChatAssistant() {
                 {/* Avatar */}
                 <div
                   className={`flex-shrink-0 w-8 h-8 rounded-lg flex items-center justify-center ${
-                    message.role === "user" ? "bg-primary" : "bg-gradient-to-br from-blue-500 to-indigo-600"
+                    message.role === "user" ? "bg-primary" : ""
                   }`}
                 >
                   {message.role === "user" ? (
                     <UserIcon className="w-4 h-4 text-primary-foreground" />
                   ) : (
-                    <Bot className="w-4 h-4 text-white" />
+                    <AssistantIcon size={32} />
                   )}
                 </div>
 
@@ -344,6 +349,7 @@ export function CEOChatAssistant() {
                       : "bg-muted rounded-ss-sm"
                   }`}
                 >
+                  {message.attachments?.length ? <SentFiles files={message.attachments} /> : null}
                   {message.content ? (
                     <>
                       {message.role === "assistant" ? (
@@ -400,7 +406,9 @@ export function CEOChatAssistant() {
 
       {/* Input Area */}
       <div className="flex-shrink-0 p-4 border-t bg-background/80 backdrop-blur-sm">
+        <PendingFiles files={attach.files} uploading={attach.uploading} error={attach.error} onRemove={attach.remove} labels={c} />
         <form onSubmit={handleFormSubmit} className="flex gap-2">
+          <AttachButton labels={c} onPick={attach.add} disabled={isLoading || aiNotConfigured || attach.full} />
           <Input
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
@@ -411,7 +419,7 @@ export function CEOChatAssistant() {
           />
           <Button
             type="submit"
-            disabled={isLoading || !inputValue.trim() || aiNotConfigured}
+            disabled={isLoading || (!inputValue.trim() && !attach.files.length) || aiNotConfigured || attach.uploading}
             size="icon"
             aria-label={t("action.send")}
             className="rounded-xl w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 shadow-lg shadow-blue-500/20"

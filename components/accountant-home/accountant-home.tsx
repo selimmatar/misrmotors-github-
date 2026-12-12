@@ -4,10 +4,11 @@
 // The cards come from GET /api/accountant-home/cards (no AI); each button builds a proposal and the person's click
 // sends it to /api/ai/accountant-chat/confirm. Arabic is the default; the choice is kept in localStorage.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Check, Loader2, Sparkles } from "lucide-react"
+import { Check, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { HomeCards } from "@/lib/accountant-home/cards"
-import { AskBox } from "./ask-box"
+import { AssistantIcon } from "@/components/ai-assistant/assistant-icon"
+import { AskBar, ChatSheet } from "./chat-sheet"
 import { BillsCard, PermitsCard, SingleCard } from "./cards"
 import { cairoDay, COPY, doneText, fill, fmtMoney, num, progressOf, readDone, readLang, readLater, visibleSingles, writeDone, writeLang, writeLater, type DoneEntry, type Lang } from "./copy"
 import { useAccountantChat } from "./use-accountant-chat"
@@ -34,7 +35,8 @@ export function AccountantHome({ userName, onNavigate, onOpenMenu }: Props) {
   const [failed, setFailed] = useState(false)
   const c = COPY[lang]
   const chat = useAccountantChat(c.chatFailed)
-  const askTop = useRef<HTMLDivElement>(null)
+  const [chatOpen, setChatOpen] = useState(false)
+  const closeChat = useCallback(() => setChatOpen(false), [])
   const prevCards = useRef<HomeCards | null>(null)
 
   useEffect(() => {
@@ -93,9 +95,10 @@ export function AccountantHome({ userName, onNavigate, onOpenMenu }: Props) {
   }
   const park = (id: string) => setLaterKeys([...new Set([...later, id])])
   const bringBack = (id: string) => setLaterKeys(later.filter((x) => x !== id))
+  // a card's button asks the assistant: the chat opens with the question
   const ask = (text: string) => {
+    setChatOpen(true)
     chat.send(text)
-    askTop.current?.scrollIntoView({ behavior: "smooth", block: "start" })
   }
 
   const view = useMemo(() => {
@@ -132,7 +135,7 @@ export function AccountantHome({ userName, onNavigate, onOpenMenu }: Props) {
     <div dir={lang === "ar" ? "rtl" : "ltr"} lang={lang} className="mx-auto max-w-3xl space-y-5">
       <header className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm">
         <div className="flex items-center justify-between gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground"><Sparkles className="h-5 w-5" aria-hidden="true" /></span>
+          <AssistantIcon size={40} />
           <div role="group" aria-label={c.langLabel} className="flex overflow-hidden rounded-lg border text-sm">
             {(["ar", "en"] as const).map((l) => (
               <button key={l} type="button" onClick={() => changeLang(l)} aria-pressed={lang === l} className={`min-h-9 px-3 ${lang === l ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted"}`}>
@@ -153,8 +156,6 @@ export function AccountantHome({ userName, onNavigate, onOpenMenu }: Props) {
           </div>
         )}
       </header>
-
-      <div ref={askTop} className="scroll-mt-4"><AskBox lang={lang} chat={chat} /></div>
 
       <section aria-label={c.ready} className="space-y-3">
         <div className="flex items-center justify-between gap-3">
@@ -237,6 +238,9 @@ export function AccountantHome({ userName, onNavigate, onOpenMenu }: Props) {
           <Button variant="ghost" onClick={onOpenMenu}>{c.menu}</Button>
         </footer>
       )}
+
+      <AskBar lang={lang} onOpen={() => setChatOpen(true)} />
+      {chatOpen && <ChatSheet lang={lang} chat={chat} onClose={closeChat} />}
     </div>
   )
 }

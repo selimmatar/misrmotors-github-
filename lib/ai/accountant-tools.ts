@@ -9,6 +9,9 @@ import { CLOSED_BILL_STATUSES, lastMethodBySupplier, permitsAwaitingInvoice } fr
 import { excludeReplaced } from "../ar-live"
 import { AP_PAYMENT_METHODS } from "../ap-payments"
 import { readAll } from "../reports/views"
+import { lateInvoices, type LateInvoice } from "../email/payment-reminder"
+import { emailList, MAX_RECIPIENTS } from "../eta/invoice-email"
+import { matches } from "./ceo-tools"
 import { lineKey, loadReturnLines, netLineQuantities, returnedByKey } from "../return-lines"
 
 type Db = any
@@ -18,6 +21,7 @@ export type AccountantProposal =
   | { kind: "delivery_permit"; title: string; key: string; soId: number; soNumber: string; customerId: number; recipientName: string; recipientPhone: string; deliveryAddress: string; items: { product_id: number | null; so_item_id?: number; name: string; quantity: number; warehouse_id: number | null }[]; notArrived?: string[] }
   | { kind: "permit_approve"; title: string; permitId: number; number: string; customer: string }
   | { kind: "invoice_from_delivery"; title: string; soNumber: string; permitIds: number[]; permitNumbers: string[]; total: number }
+  | { kind: "payment_reminder"; title: string; key: string; customerId: number; customer: string; to: string[]; invoices: LateInvoice[]; total: number }
   | { kind: "supplier_bills"; title: string; method: ApMethod; bills: { invoiceId: number; invoiceNumber: string; amount: number; paidBefore: number; key: string }[]; total: number }
 
 const num = (v: unknown) => Number(v) || 0
@@ -251,6 +255,30 @@ async function proposeSupplierBills(db: Db, args: any): Promise<AccountantPropos
   return { kind: "supplier_bills", title: `Pay ${bills.length} supplier bill${bills.length > 1 ? "s" : ""} (${bills.map((b) => b.invoiceNumber).join(", ")}) by ${method}`, method, bills, total }
 }
 
+/** A payment reminder e-mail to one customer with invoices past their due date. */
+async function proposePaymentReminder(db: Db, args: any): Promise<AccountantProposal | { error: string }> {
+  const q = String(args?.customer || "").trim()
+  if (!q) return { error: "Which customer?" }
+  const { data, error } = await db.from("customers").select("customer_id, customer_name, email, accountant_email")
+  if (error) throw new Error(error.message || String(error))
+  const found = (data || []).filter((c: any) => matches(c.customer_name, q))
+  if (!found.length) return { error: `No customer matching "${q}"` }
+  if (found.length > 1) {
+    const exact = found.filter((c: any) => norm(c.customer_name) === norm(q))
+    if (exact.length !== 1) return { error: `More than one customer matches "${q}" (${found.slice(0, 5).map((c: any) => String(c.customer_name).trim()).join(", ")}). Ask which one.` }
+    found.splice(0, found.length, exact[0])
+  }
+  const c = found[0]
+  const invoices = await lateInvoices(db, Number(c.customer_id))
+  if (!invoices.length) return { error: `${String(c.customer_name).trim()} has no invoice past its due date.` }
+  const to = args?.email_to ? emailList(args.email_to) : emailList([c.email, c.accountant_email].filter(Boolean).join(","))
+  if (!to.length) return { error: "No e-mail address is saved for this customer. Ask the person which address to send it to (email_to)." }
+  if (to.length > MAX_RECIPIENTS) return { error: `At most ${MAX_RECIPIENTS} addresses` }
+  const customer = String(c.customer_name).trim()
+  const total = money(invoices.reduce((s, i) => s + i.left, 0))
+  return { kind: "payment_reminder", title: `Payment reminder to ${customer}`, key: cardKey(), customerId: Number(c.customer_id), customer, to, invoices, total }
+}
+
 // ---------------------------------------------------------------- the tool list
 type Spec = { name: string; description: string; schema: any; run: (db: Db, args: any) => Promise<{ result: unknown; proposal?: any }> }
 
@@ -306,6 +334,12 @@ function specs(): Spec[] {
       description: "Propose one invoice for the delivered or approved permits of a sales order that no invoice covers yet. Shown to the user to confirm.",
       schema: { type: "object", properties: { so_number: STRING }, required: ["so_number"] },
       run: proposing(proposeInvoiceFromDelivery),
+    },
+    {
+      name: "propose_payment_reminder",
+      description: "Propose a polite payment reminder e-mail to one customer about their invoices past the due date (formal Arabic and English, with the invoice list and total). customer: the name; email_to optional (else the customer's saved addresses). Shown to the person to confirm; nothing is sent before.",
+      schema: { type: "object", properties: { customer: STRING, email_to: STRING }, required: ["customer"] },
+      run: proposing(proposePaymentReminder),
     },
     {
       name: "propose_supplier_bills",
