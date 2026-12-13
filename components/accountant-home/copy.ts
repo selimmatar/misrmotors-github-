@@ -123,6 +123,7 @@ const text = {
   receiptAttached: ["الملف المرفق في المحادثة هو الإيصال.", "The file you attached in the chat is the receipt."],
   receiptChange: ["أو اختر إيصالاً آخر:", "Or pick another receipt:"],
   reminderTo: ["إلى", "To"],
+  notDueYet: ["لم يحل موعدها بعد", "not due yet"],
   total: ["الإجمالي", "Total"],
   // chat card
   cardNewPermit: ["إنشاء الإذن", "Make the permit"],

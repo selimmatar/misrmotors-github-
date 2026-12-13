@@ -168,7 +168,7 @@ export function ChatProposalCard({ proposal, lang, onOutcome, outcome }: { propo
         <ul className="space-y-0.5 text-xs">
           {p.invoices.map((i: any) => (
             <li key={i.invoiceId} className="flex justify-between gap-3 border-b py-1 last:border-0">
-              <span dir="ltr">{i.number} · {i.due}</span>
+              <span><span dir="ltr">{i.number} · {i.due}</span>{p.upcoming && i.late === false && <span className="ms-1 text-muted-foreground">({c.notDueYet})</span>}</span>
               <bdi dir="ltr">{fmtMoney(i.left, lang)}</bdi>
             </li>
           ))}

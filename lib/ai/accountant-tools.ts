@@ -22,7 +22,7 @@ export type AccountantProposal =
   | { kind: "delivery_permit"; title: string; key: string; soId: number; soNumber: string; customerId: number; customer: string; recipientName: string; recipientPhone: string; deliveryAddress: string; items: { product_id: number | null; so_item_id?: number; name: string; quantity: number; warehouse_id: number | null }[]; notArrived?: string[] }
   | { kind: "permit_approve"; title: string; permitId: number; number: string; customer: string }
   | { kind: "invoice_from_delivery"; title: string; soNumber: string; permitIds: number[]; permitNumbers: string[]; total: number }
-  | { kind: "payment_reminder"; title: string; key: string; customerId: number; customer: string; to: string[]; invoices: LateInvoice[]; total: number; only?: number[] }
+  | { kind: "payment_reminder"; title: string; key: string; customerId: number; customer: string; to: string[]; invoices: LateInvoice[]; total: number; only?: number[]; upcoming?: true }
   | { kind: "supplier_bills"; title: string; method: ApMethod; bills: { invoiceId: number; invoiceNumber: string; amount: number; paidBefore: number; key: string }[]; total: number }
 
 const num = (v: unknown) => Number(v) || 0
@@ -320,20 +320,22 @@ async function proposePaymentReminder(db: Db, args: any): Promise<AccountantProp
     found.splice(0, found.length, exact[0])
   }
   const c = found[0]
-  const allLate = await lateInvoices(db, Number(c.customer_id))
+  const upcoming = args?.include_not_due === true
+  const allLate = await lateInvoices(db, Number(c.customer_id), undefined, upcoming)
   const invoices = asked.length ? allLate.filter((i) => asked.includes(norm(i.number))) : allLate
+  const anyway = " If the person still wants to remind them before the due date, call again with include_not_due: true (a friendly reminder of the due date)."
   if (asked.length) {
     const notLate = asked.filter((n) => !invoices.some((i) => norm(i.number) === n))
-    if (notLate.length) return { error: `${notLate.map((n) => n.toUpperCase()).join(", ")} is not late yet or is already paid, so no reminder is needed. Late invoices of this customer: ${allLate.map((i) => i.number).join(", ") || "none"}.` }
+    if (notLate.length) return { error: upcoming ? `${notLate.map((n) => n.toUpperCase()).join(", ")} is already paid, so no reminder is needed.` : `${notLate.map((n) => n.toUpperCase()).join(", ")} is not late yet or is already paid, so no reminder is needed. Late invoices of this customer: ${allLate.map((i) => i.number).join(", ") || "none"}.${anyway}` }
   }
-  if (!invoices.length) return { error: `${String(c.customer_name).trim()} has no invoice past its due date.` }
+  if (!invoices.length) return { error: upcoming ? `${String(c.customer_name).trim()} owes nothing now.` : `${String(c.customer_name).trim()} has no invoice past its due date.${anyway}` }
   const to = args?.email_to ? emailList(args.email_to) : emailList([c.email, c.accountant_email].filter(Boolean).join(","))
   if (!to.length) return { error: "No e-mail address is saved for this customer. Ask the person which address to send it to (email_to)." }
   if (to.length > MAX_RECIPIENTS) return { error: `At most ${MAX_RECIPIENTS} addresses` }
   const customer = String(c.customer_name).trim()
   const total = money(invoices.reduce((s, i) => s + i.left, 0))
   const only = asked.length ? invoices.map((i) => i.invoiceId) : undefined
-  return { kind: "payment_reminder", title: `Payment reminder to ${customer}`, key: cardKey(), customerId: Number(c.customer_id), customer, to, invoices, total, ...(only ? { only } : {}) }
+  return { kind: "payment_reminder", title: `Payment reminder to ${customer}`, key: cardKey(), customerId: Number(c.customer_id), customer, to, invoices, total, ...(only ? { only } : {}), ...(upcoming ? { upcoming: true as const } : {}) }
 }
 
 /** Every customer who still owes us, due or not yet due, biggest first (the "debtors list"). */
@@ -463,8 +465,8 @@ function specs(): Spec[] {
     },
     {
       name: "propose_payment_reminder",
-      description: "Propose a polite payment reminder e-mail to one customer about their invoices past the due date (formal Arabic and English, with the invoice list and total). customer: the name (or leave it out when invoice_numbers are given); invoice_numbers: optional, to remind about those late invoices only (e.g. \"send a reminder for INV-12\"), otherwise every late invoice of the customer; email_to optional (else the customer's saved addresses). Shown to the person to confirm; nothing is sent before.",
-      schema: { type: "object", properties: { customer: STRING, invoice_numbers: { type: "array", items: STRING }, email_to: STRING } },
+      description: "Propose a polite payment reminder e-mail to one customer about their invoices past the due date (formal Arabic and English, with the invoice list and total). customer: the name (or leave it out when invoice_numbers are given); invoice_numbers: optional, to remind about those late invoices only (e.g. \"send a reminder for INV-12\"), otherwise every late invoice of the customer; include_not_due: true when the person wants a reminder even though the invoices are not due yet («ابعت برضو», send anyway) — then every unpaid invoice counts and the e-mail is a friendly reminder of the due dates; email_to optional (else the customer's saved addresses). Shown to the person to confirm; nothing is sent before.",
+      schema: { type: "object", properties: { customer: STRING, invoice_numbers: { type: "array", items: STRING }, include_not_due: { type: "boolean" }, email_to: STRING } },
       run: proposing(proposePaymentReminder),
     },
     {
