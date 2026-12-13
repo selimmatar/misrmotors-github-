@@ -81,6 +81,14 @@ test("propose_delivery_permit proposes only quantity not yet on a permit", async
   assert.deepEqual(none.result, { error: "Everything on SO-4 is already on a delivery permit" })
 })
 
+test("propose_delivery_permit (owner, 2026-12-13): the user's permit number from the paper book goes on the card; a used one is refused", async () => {
+  const db = seed({ delivery_permits: [{ permit_id: 1, permit_no: "DP-3562", status: "DELIVERED", sales_order_id: 9 }], delivery_permit_items: [] })
+  const out: any = await run(db, "propose_delivery_permit", { so_number: "SO-4", permit_number: " 3566 " })
+  assert.equal(out.proposal?.number, "DP-3566", JSON.stringify(out.result))
+  assert.equal((await run(db, "propose_delivery_permit", { so_number: "SO-4" }) as any).proposal.number, undefined, "no number → the automatic one")
+  assert.match(JSON.stringify((await run(db, "propose_delivery_permit", { so_number: "SO-4", permit_number: "dp-3562" }) as any).result), /already used/)
+})
+
 test("propose_delivery_permit: outside-bought lines go on only once received, up to what arrived", async () => {
   const db = seed({
     sales_orders: [{ so_id: 6, so_number: "SO-6", customer_id: 5 }],

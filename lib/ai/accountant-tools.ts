@@ -13,13 +13,14 @@ import { lateInvoices, type LateInvoice } from "../email/payment-reminder"
 import { emailList, MAX_RECIPIENTS } from "../eta/invoice-email"
 import { matches } from "./ceo-tools"
 import { invoicesIssued, partyStatement, paymentsReport } from "./accountant-reports"
+import { cleanManualNumber } from "../doc-number"
 import { lineKey, loadReturnLines, netLineQuantities, returnedByKey } from "../return-lines"
 
 type Db = any
 type ApMethod = (typeof AP_PAYMENT_METHODS)[number]
 
 export type AccountantProposal =
-  | { kind: "delivery_permit"; title: string; key: string; soId: number; soNumber: string; customerId: number; customer: string; recipientName: string; recipientPhone: string; deliveryAddress: string; items: { product_id: number | null; so_item_id?: number; name: string; quantity: number; warehouse_id: number | null }[]; notArrived?: string[] }
+  | { kind: "delivery_permit"; title: string; key: string; soId: number; soNumber: string; customerId: number; customer: string; recipientName: string; recipientPhone: string; deliveryAddress: string; items: { product_id: number | null; so_item_id?: number; name: string; quantity: number; warehouse_id: number | null }[]; notArrived?: string[]; number?: string }
   | { kind: "permit_approve"; title: string; permitId: number; number: string; customer: string }
   | { kind: "invoice_from_delivery"; title: string; soNumber: string; permitIds: number[]; permitNumbers: string[]; total: number }
   | { kind: "payment_reminder"; title: string; key: string; customerId: number; customer: string; to: string[]; invoices: LateInvoice[]; total: number; only?: number[]; upcoming?: true }
@@ -200,6 +201,13 @@ async function proposeDeliveryPermit(db: Db, args: any): Promise<AccountantPropo
   const lines = pickLines(open, args?.items)
   if ("error" in lines) return lines
   const address = String(args?.delivery_address ?? "").trim().slice(0, MAX_ADDRESS)
+  // the number from the paper permit book when the user gives one (owner, 2026-12-13); else the next automatic number
+  const number = permitNumber(args?.permit_number)
+  if (number && typeof number === "object") return number
+  if (number) {
+    const taken = (await readAll(db, "delivery_permits", "permit_id, permit_no", "permit_id")).find((r) => String(r.permit_no || "").trim().toUpperCase() === number.toUpperCase())
+    if (taken) return { error: `Delivery permit number ${number} is already used. Ask for another number, or leave it out for the next automatic one.` }
+  }
   const items = lines.map((l) => ({ product_id: l.product_id, ...(l.so_item_id ? { so_item_id: l.so_item_id } : {}), name: l.name, quantity: l.quantity, warehouse_id: l.warehouse_id }))
   const customer = (await customerNames(db)).get(Number(so.customer_id)) || ""
   // lines the user chose to leave off are not "not arrived": that note is only for a permit of everything
@@ -217,7 +225,16 @@ async function proposeDeliveryPermit(db: Db, args: any): Promise<AccountantPropo
     deliveryAddress: address || String(so.delivery_address || ""),
     items,
     ...(notArrived.length && !asked ? { notArrived } : {}),
+    ...(number ? { number } : {}),
   }
+}
+
+/** A typed permit number: digits alone follow the book's shape (3566 → DP-3566). */
+export function permitNumber(raw: unknown): string | null | { error: string } {
+  const clean = cleanManualNumber(typeof raw === "number" ? String(raw) : raw)
+  if (!clean.ok) return { error: clean.error }
+  if (!clean.value) return null
+  return /^\d{1,9}$/.test(clean.value) ? `DP-${clean.value}` : clean.value
 }
 
 async function proposePermitApprove(db: Db, args: any): Promise<AccountantProposal | { error: string }> {
@@ -439,13 +456,14 @@ function specs(): Spec[] {
     reused("propose_email"),
     {
       name: "propose_delivery_permit",
-      description: "Propose a new delivery permit for a sales order. Without items: everything that can go out now (each stock line not on a permit yet, and outside-bought lines only up to what has been received; lines not received yet are named in notArrived, tell the user). When the user names items or quantities, pass items: only those lines go on the permit, at those quantities; use each line's name as written on the order (find_sales_orders shows them; the user may write it in a short or spoken form). delivery_address: the delivery place when the user names one (e.g. a branch or district); otherwise the order's address is used. Recipient and phone come from the order. Shown to the user to confirm; nothing is saved before.",
+      description: "Propose a new delivery permit for a sales order. Without items: everything that can go out now (each stock line not on a permit yet, and outside-bought lines only up to what has been received; lines not received yet are named in notArrived, tell the user). When the user names items or quantities, pass items: only those lines go on the permit, at those quantities; use each line's name as written on the order (find_sales_orders shows them; the user may write it in a short or spoken form). delivery_address: the delivery place when the user names one (e.g. a branch or district); otherwise the order's address is used. Recipient and phone come from the order. permit_number: only when the user gives the permit's number (from the paper permit book, e.g. 3566); otherwise leave it out and the next number is given automatically. Shown to the user to confirm; nothing is saved before.",
       schema: {
         type: "object",
         properties: {
           so_number: STRING,
           items: { type: "array", items: { type: "object", properties: { name: STRING, quantity: { type: "number" } }, required: ["name", "quantity"] } },
           delivery_address: STRING,
+          permit_number: STRING,
         },
         required: ["so_number"],
       },

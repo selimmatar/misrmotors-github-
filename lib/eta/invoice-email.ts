@@ -244,6 +244,35 @@ function cairoDate(iso: string): string {
 
 // ---- sending ----
 
+export const safeFileName = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, "_")
+export type DocLink = (kind: "invoice" | "sales-order" | "delivery-permit", id: number) => string
+
+/** The company's own prints (the invoice, each sales order) as PDFs, one at a time, then the delivery permits' signed
+ *  copies, while they fit in `room` bytes; a failed or too-big one is left out (the e-mail links it instead). */
+export async function invoicePrints(db: Db, invoiceId: number, facts: { orders: any[]; permits: any[] }, d: EmailDeps, link: DocLink, room: number, hide: (s: string) => string) {
+  const toPdf = d.toPdf || urlToPdf
+  const printPdf = async (kind: "invoice" | "sales-order", id: number): Promise<Buffer | null> => {
+    try {
+      const bytes = await toPdf(link(kind, id))
+      if (!bytes?.length || bytes.length > room) return null
+      room -= bytes.length
+      return bytes
+    } catch (e: any) {
+      console.error(`[email] invoice ${invoiceId}: the ${kind} ${id} PDF could not be made: ${hide(String(e?.message || e))}`)
+      return null
+    }
+  }
+  const invoicePdf = await printPdf("invoice", invoiceId)
+  const orderPdfs: { number: string; id: number; pdf: Buffer | null }[] = []
+  for (const o of facts.orders) {
+    const id = Number(o.so_id)
+    orderPdfs.push({ number: text(o.so_number) || `#${o.so_id}`, id, pdf: await printPdf("sales-order", id) })
+  }
+  const copies = fitAttachments(await signedPermitCopies(db, facts.permits, d.fetchFile || defaultFetchFile), room)
+  room -= copies.reduce((t, c) => t + c.attachments.reduce((u: number, a: any) => u + (a.content?.length || 0), 0), 0)
+  return { invoicePdf, orderPdfs, copies, room }
+}
+
 export type EmailOutcome =
   | { status: EmailStatus; to?: string[]; error?: string; logId?: number }
   | { status: "db_update_needed" | "not_valid" }
@@ -251,7 +280,7 @@ export type EmailOutcome =
 const DOC_COLUMNS = "doc_id, invoice_id, document_type, environment, version, status, eta_uuid, eta_long_id, validated_at, document"
 
 /** The newest valid invoice document (never a credit note) of an invoice, on the given portal (any when not given); else its "handled manually" mark when that has a tax portal ID. */
-async function validInvoiceDocument(db: Db, invoiceId: number, environment?: EtaEnv): Promise<any | null> {
+export async function validInvoiceDocument(db: Db, invoiceId: number, environment?: EtaEnv): Promise<any | null> {
   const rows = must(await db.from("eta_documents").select(DOC_COLUMNS).eq("invoice_id", invoiceId), "load e-invoice documents") as any[]
   const valid = rows
     .filter((r) => r.document_type !== "C" && r.status === "valid" && text(r.eta_uuid))
@@ -275,7 +304,7 @@ async function logReady(db: Db): Promise<boolean> {
 }
 
 /** Everything the e-mail says, from the invoice, its customer, its delivery permits and the stored e-invoice body. */
-async function emailFacts(db: Db, invoiceId: number, doc: any) {
+export async function emailFacts(db: Db, invoiceId: number, doc: any) {
   const inv = must(
     await db.from("accounts_receivable").select("invoice_id, invoice_number, so_id, amount, customer_id, created_at").eq("invoice_id", invoiceId).maybeSingle(),
     "load invoice",
@@ -377,28 +406,7 @@ export async function sendInvoiceEmail(
     const logo = await (d.loadLogo ? d.loadLogo() : defaultLoadLogo(cfg.baseUrl)).catch(() => null)
     const at = now()
     const link = (kind: "invoice" | "sales-order" | "delivery-permit", id: number) => docLinkUrl(cfg.baseUrl, kind, id, cfg.secret, at)
-    // the company's own prints (the invoice, each sales order) as PDFs, one at a time; a failed or too-big one is linked
-    let room = MAX_ATTACHMENT_BYTES - pdfBytes.length - (logo?.length || 0)
-    const toPdf = d.toPdf || urlToPdf
-    const printPdf = async (kind: "invoice" | "sales-order", id: number): Promise<Buffer | null> => {
-      try {
-        const bytes = await toPdf(link(kind, id))
-        if (!bytes?.length || bytes.length > room) return null
-        room -= bytes.length
-        return bytes
-      } catch (e: any) {
-        console.error(`[email] invoice ${invoiceId}: the ${kind} ${id} PDF could not be made: ${hide(String(e?.message || e))}`)
-        return null
-      }
-    }
-    const safe = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, "_")
-    const invoicePdf = await printPdf("invoice", invoiceId)
-    const orderPdfs: { number: string; id: number; pdf: Buffer | null }[] = []
-    for (const o of facts.orders) {
-      const id = Number(o.so_id)
-      orderPdfs.push({ number: text(o.so_number) || `#${o.so_id}`, id, pdf: await printPdf("sales-order", id) })
-    }
-    const copies = fitAttachments(await signedPermitCopies(db, facts.permits, d.fetchFile || defaultFetchFile), room)
+    const { invoicePdf, orderPdfs, copies } = await invoicePrints(db, invoiceId, facts, d, link, MAX_ATTACHMENT_BYTES - pdfBytes.length - (logo?.length || 0), hide)
     const copyOf = (permitId: number) => copies.find((c) => c.permitId === permitId)
     const content = buildInvoiceEmail({
       customerName: facts.customerName,
@@ -424,8 +432,8 @@ export async function sendInvoiceEmail(
       attachments: [
         ...(logo ? [{ filename: "misr-motors-logo.png", content: logo, contentType: "image/png", cid: LOGO_CID }] : []),
         { filename: `invoice-${facts.invoiceNumber}.pdf`, content: pdfBytes, contentType: "application/pdf" },
-        ...(invoicePdf ? [{ filename: `misr-motors-invoice-${safe(facts.invoiceNumber)}.pdf`, content: invoicePdf, contentType: "application/pdf" }] : []),
-        ...orderPdfs.flatMap((o) => (o.pdf ? [{ filename: `sales-order-${safe(o.number)}.pdf`, content: o.pdf, contentType: "application/pdf" }] : [])),
+        ...(invoicePdf ? [{ filename: `misr-motors-invoice-${safeFileName(facts.invoiceNumber)}.pdf`, content: invoicePdf, contentType: "application/pdf" }] : []),
+        ...orderPdfs.flatMap((o) => (o.pdf ? [{ filename: `sales-order-${safeFileName(o.number)}.pdf`, content: o.pdf, contentType: "application/pdf" }] : [])),
         ...copies.flatMap((c) => c.attachments),
       ],
     }

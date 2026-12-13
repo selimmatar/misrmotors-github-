@@ -133,6 +133,7 @@ const text = {
   cardQty: ["الكمية", "Qty"],
   cardNotArrived: ["لم يُستلم بعد، فلن يدخل هذا الإذن:", "Not received yet, so left off this permit:"],
   cardDeliverTo: ["مكان التسليم:", "Deliver to:"],
+  cardPermitNo: ["رقم الإذن:", "Permit no.:"],
   cardRecipient: ["المستلم:", "Recipient:"],
   tPermitNew: ["إذن تسليم جديد لأمر البيع {so}", "New delivery permit for {so}"],
   tPermitApprove: ["اعتماد إذن التسليم {n}", "Approve delivery permit {n}"],
