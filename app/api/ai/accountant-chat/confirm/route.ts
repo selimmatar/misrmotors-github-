@@ -55,6 +55,7 @@ export async function POST(request: Request) {
     if (p.kind === "delivery_permit") {
       const items = Array.isArray(p.items) ? p.items : []
       if (!pos(p.soId) || !pos(p.customerId) || !CARD_KEY.test(String(p.key || "")) || items.length === 0 || items.length > 50) return refuse("This delivery permit card is not valid")
+      if (p.number !== undefined && typeof p.number !== "string") return refuse("This delivery permit card is not valid")
       for (const it of items) if (!(pos(it?.product_id) || (it?.product_id == null && pos(it?.so_item_id))) || !(Number(it?.quantity) > 0) || typeof it?.name !== "string" || !it.name.trim()) return refuse("A line on this card is not valid")
       const so = await sameDoc(db, "sales_orders", "so_id", "so_number", p.soId, p.soNumber)
       if (!so || Number(so.customer_id) !== Number(p.customerId)) return refuse("This sales order has changed or is gone. Ask again.", 409)
@@ -81,6 +82,8 @@ export async function POST(request: Request) {
         recipientName: String(p.recipientName ?? ""),
         recipientPhone: String(p.recipientPhone ?? ""),
         deliveryAddress: String(p.deliveryAddress ?? ""),
+        // the number the user gave (the permit route checks it and refuses one already used)
+        ...(p.number ? { manualNumber: p.number } : {}),
         // exactly what the screen's create form sends for each line
         items: sent,
       }

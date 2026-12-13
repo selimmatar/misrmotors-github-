@@ -154,6 +154,18 @@ test("confirm delivery_permit: an outside-bought line saves with the order price
   assert.deepEqual([item.product_id, item.quantity, item.unit_price, item.total, item.item_name_snapshot, item.outsourced_name], [null, 5, 14200, 71000, "Water cart", "AMA"])
 })
 
+test("confirm delivery_permit: the number on the card is the permit's number; a number taken since → refused, nothing saved", async () => {
+  const db = seed()
+  const r = await confirm(permitCard({ number: "DP-3566" }), ACC)
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.match(r.body.message, /Delivery permit DP-3566 created for SO-4/)
+  assert.equal(db.tables.delivery_permits.at(-1)!.permit_no, "DP-3566")
+  const again = await confirm(permitCard({ key: "chat-pppppp-9", number: "DP-3566" }), ACC)
+  assert.notEqual(again.status, 200)
+  assert.equal(db.tables.delivery_permits.length, 2)
+  assert.equal((await confirm(permitCard({ key: "chat-pppppp-8", number: 3566 }), ACC)).status, 400)
+})
+
 test("confirm invoice_from_delivery: a DELIVERED permit is refused (only APPROVED is invoiced)", async () => {
   const db = seed()
   db.tables.delivery_permits[0].status = "DELIVERED"

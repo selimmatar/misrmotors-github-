@@ -117,8 +117,9 @@ export function ChatProposalCard({ proposal, lang, onOutcome, outcome }: { propo
           ))}
         </ul>
       )}
-      {p.kind === "delivery_permit" && (p.recipientName || p.deliveryAddress) && (
+      {p.kind === "delivery_permit" && (p.recipientName || p.deliveryAddress || p.number) && (
         <div className="space-y-0.5 text-xs text-muted-foreground">
+          {p.number && <p>{c.cardPermitNo} <bdi dir="ltr" className="font-medium text-foreground">{p.number}</bdi></p>}
           {p.recipientName && <p>{c.cardRecipient} {p.recipientName}{p.recipientPhone ? <> · <bdi dir="ltr">{p.recipientPhone}</bdi></> : null}</p>}
           {p.deliveryAddress && <p>{c.cardDeliverTo} {p.deliveryAddress}</p>}
         </div>
