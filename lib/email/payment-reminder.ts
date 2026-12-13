@@ -109,11 +109,15 @@ ${docs.links.length ? `<tr><td style="padding:16px 24px 0"><strong style="color:
 
 /** Documents go with the first few invoices only (the tax portal gives one PDF every few seconds); the rest are linked. */
 export const DOC_INVOICES = 3
+/** Time for the documents (the route has 120 s; the e-mail itself still has to go out after them). Past it the rest are linked. */
+export const DOC_BUDGET_MS = 60_000
 
 /** Like the invoice e-mail: each invoice's e-invoice PDF from the tax portal, the company's invoice print, its sales
  *  orders and the signed delivery-permit copies (a sales order or permit shared by two invoices goes once), while they
  *  fit in the e-mail. Never throws: a document that fails is linked or left out, and the reminder still goes. */
 export async function reminderDocuments(db: Db, invoices: LateInvoice[], d: ReminderDeps, link: DocLink, room: number, hide: (s: string) => string): Promise<ReminderDocs & { attachments: MailAttachment[] }> {
+  const clock = d.clock || (() => Date.now())
+  const deadline = clock() + DOC_BUDGET_MS
   const out: ReminderDocs & { attachments: MailAttachment[] } = { uuids: {}, attached: [], links: [], attachments: [] }
   const seenOrders = new Set<number>()
   const seenPermits = new Set<number>()
@@ -121,7 +125,7 @@ export async function reminderDocuments(db: Db, invoices: LateInvoice[], d: Remi
     try {
       const doc = await validInvoiceDocument(db, inv.invoiceId, "real")
       if (doc) out.uuids[inv.invoiceId] = String(doc.eta_uuid)
-      if (n >= DOC_INVOICES) {
+      if (n >= DOC_INVOICES || clock() >= deadline) {
         out.links.push({ label: `الفاتورة ${inv.number}`, url: link("invoice", inv.invoiceId) })
         continue
       }
@@ -133,6 +137,10 @@ export async function reminderDocuments(db: Db, invoices: LateInvoice[], d: Remi
           out.attachments.push({ filename: `e-invoice-${safeFileName(inv.number)}.pdf`, content: bytes, contentType: "application/pdf" })
           out.attached.push(`الفاتورة الإلكترونية ${inv.number} من منظومة مصلحة الضرائب (PDF)`)
         } else if (!pdf.ok) console.error(`[email] payment reminder: the e-invoice PDF of ${inv.invoiceId} could not be downloaded: ${hide(String(pdf.message))}`)
+      }
+      if (clock() >= deadline) {
+        out.links.push({ label: `الفاتورة ${inv.number}`, url: link("invoice", inv.invoiceId) })
+        continue
       }
       const facts = await emailFacts(db, inv.invoiceId, doc || {})
       const orders = facts.orders.filter((o) => !seenOrders.has(Number(o.so_id)))

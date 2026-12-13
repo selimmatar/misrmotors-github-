@@ -371,3 +371,33 @@ test("reminder documents: a portal or print failure never stops the reminder (li
     reminderDefaults.toPdf = toPdf
   }
 })
+
+test("reminder documents: past the time budget the rest are linked and the reminder still goes (never stuck on busy)", async () => {
+  const db = seed()
+  db.tables.eta_documents = [{ doc_id: 11, invoice_id: 1, document_type: "I", environment: "real", version: 1, status: "valid", eta_uuid: "UUID-AAA", document: null }]
+  const tools = accountantTools(db as any)
+  const { proposal } = await tools.run("propose_payment_reminder", { customer: "bostanji" })
+  const sent: any[] = []
+  const printed: string[] = []
+  let t = 0
+  const portal = { printout: async (uuid: string) => (printed.push(uuid), new TextEncoder().encode("%PDF").buffer) } as unknown as EtaPortal
+  Object.assign(reminderDefaults, {
+    transport: { send: async (m: any) => (sent.push(m), { messageId: "m1" }) },
+    env: { EMAIL_SMTP_USER: "erp@misrmotors.com", EMAIL_SMTP_PASS: "abcd efgh", DOC_LINK_SECRET: "s".repeat(32), APP_BASE_URL: "https://erp.example.com" },
+    loadLogo: async () => null,
+    portalFor: () => portal, credentialsSet: () => true, sleep: async () => {},
+    clock: () => (t++ === 0 ? 0 : 61_000),
+  })
+  resetPrintoutGuard()
+  try {
+    const r = await confirm(proposal)
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    assert.deepEqual(sent[0].attachments, [])
+    assert.deepEqual(printed, [], "no portal call once the time is up")
+    assert.match(sent[0].text, /رقم الفاتورة الإلكترونية: UUID-AAA/)
+    assert.match(sent[0].text, /الفاتورة INV-1:\n  https:/)
+    assert.equal(db.tables.idempotency_log[0].status, "completed")
+  } finally {
+    for (const k of ["transport", "env", "loadLogo", "portalFor", "credentialsSet", "sleep", "clock"]) delete (reminderDefaults as any)[k]
+  }
+})
