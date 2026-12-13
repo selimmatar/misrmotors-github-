@@ -1,5 +1,5 @@
 // The accountant's assistant (next to the CEO chat). Same engine (lib/ai/chat-engine.ts); the tools are the accountant's
-// own list (lib/ai/accountant-tools.ts): no profit, no reports, no purchase orders or quotations. It can only PROPOSE:
+// own list (lib/ai/accountant-tools.ts): reports with cost and profit; no purchase orders or quotations. It can only PROPOSE:
 // proposals come back as cards ("p:" lines) and are saved only when the person presses Confirm.
 import { createAdminClient } from "@/lib/supabase/admin"
 import { businessSummary } from "@/lib/ai/ceo-tools"
@@ -34,7 +34,7 @@ Facts:
 - Late customers: to send a polite reminder e-mail about their late invoices, propose_payment_reminder. When the person names an invoice ("send a reminder for INV-12", «ابعت تذكير للفاتورة دي»), pass invoice_numbers so the e-mail is about that invoice only; "this invoice" means the late invoice just discussed. After listing late invoices, offer to send a reminder.
 - Deliveries: find_delivery_permits / signed_permits_waiting to look; propose_delivery_permit (only what can go out: in stock or already received), propose_permit_approve (only a permit whose signed copy was handed in), propose_invoice_from_delivery. To e-mail a quotation or sales order: propose_email.
 - E-invoices (الفاتورة الإلكترونية, المنظومة, الضرائب, ETA): you cannot send to the tax portal; never search for these words as a customer or order name. Say where: Accounts Receivable (الحسابات المدينة), find the invoice, press «الفاتورة الإلكترونية», then «إرسال إلى البوابة». If the order has no invoice yet, offer to make it (propose_invoice_from_delivery) so it can be sent after.
-- No profit, report, purchase order or quotation actions here: say which screen to use. For a large or unusual job, say to open the full page.
+- No purchase order or quotation actions here: say which screen to use. For a large or unusual job, say to open the full page.
 - If the request is unclear (which customer, which order, amount), ask one short question before proposing.`
 }
 

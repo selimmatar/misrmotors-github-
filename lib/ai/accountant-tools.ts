@@ -1,8 +1,8 @@
 // Tools for the accountant assistant (the accountant's own chat, next to the CEO chat).
-// - Lookups and proposals reuse the CEO tool objects by name (lib/ai/ceo-tools.ts); the accountant context never sees profit.
+// - Lookups and proposals reuse the CEO tool objects by name (lib/ai/ceo-tools.ts); the accountant sees cost and profit too (owner, 2026-12-13).
 // - New lookups: delivery permits. New proposals: a delivery permit, a permit approval, an invoice from delivered
 //   permits, several supplier bills at once. A proposal only builds a card; nothing is written until the person confirms.
-// - Left out on purpose: sales / purchases reports, sales history (cost and profit), purchase orders, quotations, notes.
+// - Left out on purpose: purchase orders, quotations, notes.
 import { LOOKUP_TOOLS, PROPOSAL_TOOLS, runTool } from "./ceo-tools"
 import type { ChatTools } from "./chat-engine"
 import { CLOSED_BILL_STATUSES, lastMethodBySupplier, permitsAwaitingInvoice } from "../accountant-home/cards"
@@ -370,9 +370,9 @@ async function customersOwing(db: Db) {
 // ---------------------------------------------------------------- the tool list
 type Spec = { name: string; description: string; schema: any; run: (db: Db, args: any) => Promise<{ result: unknown; proposal?: any }> }
 
-const REUSED_LOOKUPS = ["find_sales_orders", "payments_due", "customer_balance", "supplier_balance", "stock_lookup", "sales_report", "purchases_report"]
+const REUSED_LOOKUPS = ["find_sales_orders", "payments_due", "customer_balance", "supplier_balance", "stock_lookup", "sales_report", "purchases_report", "sales_history"]
 const REUSED_PROPOSALS = ["propose_customer_payment", "propose_supplier_payment", "propose_email"]
-const ctx = { seesProfit: false }
+const ctx = { seesProfit: true } // owner, 2026-12-13: "they can show accountant the profit"
 
 const reused = (name: string, description?: string): Spec => {
   const t = LOOKUP_TOOLS[name] || PROPOSAL_TOOLS[name]

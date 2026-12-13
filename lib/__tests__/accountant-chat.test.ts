@@ -41,12 +41,12 @@ function seed(extra: Record<string, any[]> = {}) {
 const run = (db: any, name: string, args: any) => accountantTools(db).run(name, args)
 const names = (list: any[]) => list.map((t) => t.name)
 
-test("tools: no profit tools in the accountant list; sales and purchases reports without profit", () => {
+test("tools: reports with profit in the accountant list; no PO or quotation tools", () => {
   const list = names(accountantTools(seed()).claude)
-  for (const bad of ["sales_history", "order_overview", "propose_po_advance", "propose_purchase_order", "propose_quotation", "propose_quotation_decision", "propose_po_decision", "find_quotations", "find_purchase_orders", "purchase_order_details", "orders_needing_po", "propose_note"]) {
+  for (const bad of ["order_overview", "propose_po_advance", "propose_purchase_order", "propose_quotation", "propose_quotation_decision", "propose_po_decision", "find_quotations", "find_purchase_orders", "purchase_order_details", "orders_needing_po", "propose_note"]) {
     assert.ok(!list.includes(bad), bad)
   }
-  for (const good of ["sales_report", "purchases_report", "find_sales_orders", "payments_due", "customer_balance", "supplier_balance", "stock_lookup", "find_delivery_permits", "signed_permits_waiting", "propose_customer_payment", "propose_supplier_payment", "propose_email", "propose_delivery_permit", "propose_permit_approve", "propose_invoice_from_delivery", "propose_supplier_bills"]) {
+  for (const good of ["sales_report", "purchases_report", "sales_history", "find_sales_orders", "payments_due", "customer_balance", "supplier_balance", "stock_lookup", "find_delivery_permits", "signed_permits_waiting", "propose_customer_payment", "propose_supplier_payment", "propose_email", "propose_delivery_permit", "propose_permit_approve", "propose_invoice_from_delivery", "propose_supplier_bills"]) {
     assert.ok(list.includes(good), good)
   }
   assert.deepEqual(names(accountantTools(seed()).backup.map((t) => t.function)), list)
@@ -240,7 +240,6 @@ test("chat route: answers in the person's language and never writes", async () =
     assert.match(JSON.stringify(sent[0].system), /language the person writes in/)
     assert.match(JSON.stringify(sent[0].system), /full page/)
     const toolNames = sent[0].tools.map((t: any) => t.name)
-    assert.ok(!toolNames.includes("sales_history"))
     assert.ok(!toolNames.includes("propose_purchase_order"))
   } finally {
     globalThis.fetch = real

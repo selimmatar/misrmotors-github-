@@ -90,7 +90,7 @@ test("tools are offered and the prompt explains periods and report titles", () =
   assert.match(src, /start with "### /)
 })
 
-test("sales report for the accountant never shows cost or profit", async () => {
+test("sales report for the accountant shows cost and profit (owner allowed it)", async () => {
   const db = new FakeDb({
     customers: [{ customer_id: 1, customer_name: "Nile Hotel" }],
     sales_orders: [{ so_id: 1, so_number: "SO-1", customer_id: 1, order_date: "2026-11-02", total_amount: 1140, status: "approved" }],
@@ -99,10 +99,5 @@ test("sales report for the accountant never shows cost or profit", async () => {
   const r: any = (await accountantTools(db).run("sales_report", { from: "2026-11-01", to: "2026-11-30", group_by: "customer" })).result
   assert.ok(!r.error, r.error)
   assert.equal(r.orders, 1)
-  for (const group_by of ["customer", "item", "month"]) {
-    const g: any = (await accountantTools(db).run("sales_report", { from: "2026-11-01", to: "2026-11-30", group_by })).result
-    assert.doesNotMatch(JSON.stringify(g), /profit|our_cost|cost per unit|landed/i, group_by)
-  }
-  const p: any = (await accountantTools(db).run("purchases_report", { from: "2026-11-01", to: "2026-11-30" })).result
-  assert.doesNotMatch(JSON.stringify(p), /profit|landed/i)
+  assert.match(JSON.stringify(r), /gross_profit/)
 })
