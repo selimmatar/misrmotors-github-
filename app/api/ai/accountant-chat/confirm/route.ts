@@ -19,8 +19,9 @@ import { sendPaymentReminder } from "@/lib/email/payment-reminder"
 import { answer, CARD_KEY, confirmEmail, confirmPayment, isReceiptUrl, markFromChat, pos, refuse, sameDoc, sameUser, sameUserPut } from "@/lib/ai/confirm-helpers"
 
 export const dynamic = "force-dynamic"
-// an e-mail card makes a PDF with a headless browser (like /api/document-email)
-export const maxDuration = 60
+// an e-mail card makes PDFs with a headless browser (like /api/document-email); a payment reminder attaches the
+// invoices' documents like the invoice e-mail (/api/eta/invoice-email, also 120)
+export const maxDuration = 120
 
 const NO_ACCESS = "You do not have access to this"
 const NOTE = "Done from the accountant assistant"

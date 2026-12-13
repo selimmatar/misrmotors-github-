@@ -2,18 +2,19 @@
 // accountant's AI Assistant card after Confirm. Formal Arabic only, in the company e-mail template with the logo. Sent through the same Gmail
 // sender as the other e-mails; one card sends at most once (idempotency_log, operation "payment_reminder_email").
 import { excludeReplaced } from "@/lib/ar-live"
-import { gmailTransport, isEmailAddress, type MailTransport } from "./smtp"
-import { defaultLoadLogo, emailConfig, LOGO_CID, MAX_RECIPIENTS, type EmailEnvVars } from "../eta/invoice-email"
+import { gmailTransport, isEmailAddress, type MailAttachment } from "./smtp"
+import { DOC_LINK_DAYS, docLinkUrl } from "@/lib/doc-links"
+import { portalPrintout } from "../eta/after-send"
+import {
+  defaultLoadLogo, emailConfig, emailFacts, invoicePrints, LOGO_CID, MAX_ATTACHMENT_BYTES, MAX_RECIPIENTS, safeFileName, validInvoiceDocument,
+  type DocLink, type EmailDeps,
+} from "../eta/invoice-email"
 
 type Db = any
 export const REMINDER_OPERATION = "payment_reminder_email"
 export type LateInvoice = { invoiceId: number; number: string; due: string; left: number; late: boolean }
-export interface ReminderDeps {
-  transport?: MailTransport
-  env?: EmailEnvVars
-  /** the company logo at the top of the e-mail (tests inject one); null: sent without it */
-  loadLogo?: () => Promise<Buffer | null>
-}
+/** transport, env, logo, the portal printout, the print-to-PDF and the signed-permit download (tests inject fakes) */
+export type ReminderDeps = EmailDeps
 /** Defaults for the route (tests set fakes here; the app leaves it empty). */
 export const reminderDefaults: ReminderDeps = {}
 
@@ -40,7 +41,17 @@ export async function lateInvoices(db: Db, customerId: number, today = cairoToda
 }
 
 /** Formal Arabic only (owner, 2026-12-13), in the same frame and header (logo) as the invoice and sales-order e-mails. */
-export function buildReminderEmail(customer: string, invoices: LateInvoice[], logoCid?: string): { subject: string; text: string; html: string } {
+export type ReminderDocs = {
+  /** invoice id → its e-invoice number (the tax portal's UUID) */
+  uuids: Record<number, string>
+  /** what is attached, in words */
+  attached: string[]
+  /** what could not be attached: its print link */
+  links: { label: string; url: string }[]
+}
+const NO_DOCS: ReminderDocs = { uuids: {}, attached: [], links: [] }
+
+export function buildReminderEmail(customer: string, invoices: LateInvoice[], logoCid?: string, docs: ReminderDocs = NO_DOCS): { subject: string; text: string; html: string } {
   const total = money(invoices.reduce((s, i) => s + i.left, 0))
   // all late → the overdue wording; otherwise a friendly reminder of the due dates that never says "late"
   // (a late one in the list is marked in its row)
@@ -57,9 +68,11 @@ export function buildReminderEmail(customer: string, invoices: LateInvoice[], lo
     "",
     intro,
     "",
-    ...invoices.map((i) => `- ${i.number} | ${i.due}${mark(i)} | ${fmt(i.left)} جنيه`),
+    ...invoices.map((i) => `- ${i.number} | ${i.due}${mark(i)} | ${fmt(i.left)} جنيه${docs.uuids[i.invoiceId] ? `\n  رقم الفاتورة الإلكترونية: ${docs.uuids[i.invoiceId]}` : ""}`),
     "",
     `إجمالي المستحق: ${fmt(total)} جنيه مصري`,
+    ...(docs.attached.length ? ["", "المرفقات:", ...docs.attached.map((a) => `- ${a}`)] : []),
+    ...(docs.links.length ? ["", `روابط (صالحة لمدة ${DOC_LINK_DAYS} يومًا للعرض والطباعة فقط):`, ...docs.links.map((l) => `- ${l.label}:\n  ${l.url}`)] : []),
     "",
     closing,
     "وتفضلوا بقبول فائق الاحترام،",
@@ -68,7 +81,7 @@ export function buildReminderEmail(customer: string, invoices: LateInvoice[], lo
   const cell = "padding:8px 12px;border-top:1px solid #e5e7eb"
   const head = "padding:8px 12px;background:#f3f4f6;color:#0f3d6e;font-weight:bold;font-size:14px"
   const rows = invoices
-    .map((i) => `<tr><td dir="ltr" style="${cell};text-align:right;white-space:nowrap">${esc(i.number)}</td><td style="${cell}"><span dir="ltr" style="white-space:nowrap">${esc(i.due)}</span>${mark(i) ? `<span style="color:#b91c1c;font-weight:bold">${esc(mark(i))}</span>` : ""}</td><td dir="ltr" style="${cell};text-align:left;font-weight:bold">${fmt(i.left)}</td></tr>`)
+    .map((i) => `<tr><td style="${cell}"><span dir="ltr" style="white-space:nowrap">${esc(i.number)}</span>${docs.uuids[i.invoiceId] ? `<div style="font-size:12px;color:#6b7280">رقم الفاتورة الإلكترونية:<br><span dir="ltr" style="word-break:break-all">${esc(docs.uuids[i.invoiceId])}</span></div>` : ""}</td><td style="${cell}"><span dir="ltr" style="white-space:nowrap">${esc(i.due)}</span>${mark(i) ? `<span style="color:#b91c1c;font-weight:bold">${esc(mark(i))}</span>` : ""}</td><td dir="ltr" style="${cell};text-align:left;font-weight:bold">${fmt(i.left)}</td></tr>`)
     .join("\n")
   const html = `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
 <body style="margin:0;padding:0;background:#f3f4f6;font-family:Tahoma,Arial,sans-serif;color:#111827;direction:rtl">
@@ -85,11 +98,73 @@ ${logoCid ? `<td width="72" style="text-align:left;vertical-align:middle"><img s
 ${rows}
 <tr><td colspan="2" style="${cell};font-weight:bold;background:#f9fafb">إجمالي المستحق</td><td dir="ltr" style="${cell};text-align:left;font-weight:bold;background:#f9fafb;color:#0f3d6e">${fmt(total)}</td></tr>
 </table></td></tr>
+${docs.attached.length ? `<tr><td style="padding:16px 24px 0"><strong style="color:#0f3d6e">المرفقات</strong><ul style="margin:4px 0 0;padding-right:20px">${docs.attached.map((a) => `<li>${esc(a)}</li>`).join("")}</ul></td></tr>` : ""}
+${docs.links.length ? `<tr><td style="padding:16px 24px 0"><strong style="color:#0f3d6e">روابط</strong><ul style="margin:4px 0 0;padding-right:20px">${docs.links.map((l) => `<li><a href="${esc(l.url)}" style="color:#0f3d6e">${esc(l.label)}</a></li>`).join("")}</ul><div style="font-size:13px;color:#6b7280">الروابط صالحة لمدة ${DOC_LINK_DAYS} يومًا للعرض والطباعة فقط.</div></td></tr>` : ""}
 <tr><td style="padding:16px 24px 0">${esc(closing)}</td></tr>
 <tr><td style="padding:16px 24px 24px">وتفضلوا بقبول فائق الاحترام،<br><strong>مصر للمحركات</strong> — قسم الحسابات</td></tr>
 </table></td></tr></table>
 </body></html>`
   return { subject, text, html }
+}
+
+/** Documents go with the first few invoices only (the tax portal gives one PDF every few seconds); the rest are linked. */
+export const DOC_INVOICES = 3
+
+/** Like the invoice e-mail: each invoice's e-invoice PDF from the tax portal, the company's invoice print, its sales
+ *  orders and the signed delivery-permit copies (a sales order or permit shared by two invoices goes once), while they
+ *  fit in the e-mail. Never throws: a document that fails is linked or left out, and the reminder still goes. */
+export async function reminderDocuments(db: Db, invoices: LateInvoice[], d: ReminderDeps, link: DocLink, room: number, hide: (s: string) => string): Promise<ReminderDocs & { attachments: MailAttachment[] }> {
+  const out: ReminderDocs & { attachments: MailAttachment[] } = { uuids: {}, attached: [], links: [], attachments: [] }
+  const seenOrders = new Set<number>()
+  const seenPermits = new Set<number>()
+  for (const [n, inv] of invoices.entries()) {
+    try {
+      const doc = await validInvoiceDocument(db, inv.invoiceId, "real")
+      if (doc) out.uuids[inv.invoiceId] = String(doc.eta_uuid)
+      if (n >= DOC_INVOICES) {
+        out.links.push({ label: `الفاتورة ${inv.number}`, url: link("invoice", inv.invoiceId) })
+        continue
+      }
+      if (doc) {
+        const pdf = await portalPrintout(db, { docId: doc.doc_id }, d)
+        const bytes = pdf.ok ? Buffer.from(pdf.pdf) : null
+        if (bytes?.length && bytes.length <= room) {
+          room -= bytes.length
+          out.attachments.push({ filename: `e-invoice-${safeFileName(inv.number)}.pdf`, content: bytes, contentType: "application/pdf" })
+          out.attached.push(`الفاتورة الإلكترونية ${inv.number} من منظومة مصلحة الضرائب (PDF)`)
+        } else if (!pdf.ok) console.error(`[email] payment reminder: the e-invoice PDF of ${inv.invoiceId} could not be downloaded: ${hide(String(pdf.message))}`)
+      }
+      const facts = await emailFacts(db, inv.invoiceId, doc || {})
+      const orders = facts.orders.filter((o) => !seenOrders.has(Number(o.so_id)))
+      const permits = facts.permits.filter((p) => !seenPermits.has(Number(p.permit_id)))
+      orders.forEach((o) => seenOrders.add(Number(o.so_id)))
+      permits.forEach((p) => seenPermits.add(Number(p.permit_id)))
+      const prints = await invoicePrints(db, inv.invoiceId, { orders, permits }, d, link, room, hide)
+      room = prints.room
+      if (prints.invoicePdf) {
+        out.attachments.push({ filename: `misr-motors-invoice-${safeFileName(inv.number)}.pdf`, content: prints.invoicePdf, contentType: "application/pdf" })
+        out.attached.push(`الفاتورة ${inv.number} (PDF)`)
+      } else out.links.push({ label: `الفاتورة ${inv.number}`, url: link("invoice", inv.invoiceId) })
+      for (const o of prints.orderPdfs)
+        if (o.pdf) {
+          out.attachments.push({ filename: `sales-order-${safeFileName(o.number)}.pdf`, content: o.pdf, contentType: "application/pdf" })
+          out.attached.push(`أمر البيع ${o.number} (PDF)`)
+        } else out.links.push({ label: `أمر البيع ${o.number}`, url: link("sales-order", o.id) })
+      for (const c of prints.copies) {
+        const p = permits.find((x) => Number(x.permit_id) === c.permitId)
+        const number = String(p?.permit_no || `#${c.permitId}`)
+        if (c.state === "attached") {
+          out.attachments.push(...c.attachments)
+          out.attached.push(`إذن التسليم ${number} موقعًا`)
+        } else if (c.state === "linked" || c.state === "failed")
+          c.urls.forEach((url, i) => out.links.push({ label: `إذن التسليم ${number} موقعًا${c.urls.length > 1 ? ` (${i + 1})` : ""}`, url }))
+      }
+    } catch (e: any) {
+      console.error(`[email] payment reminder: the documents of invoice ${inv.invoiceId} could not be prepared: ${hide(String(e?.message || e))}`)
+      out.links.push({ label: `الفاتورة ${inv.number}`, url: link("invoice", inv.invoiceId) })
+    }
+  }
+  return out
 }
 
 export type ReminderOutcome =
@@ -128,14 +203,18 @@ export async function sendPaymentReminder(db: Db, opts: { customerId: number; cu
     return { status: "nothing_late" }
   }
   const logo = await (d.loadLogo ? d.loadLogo() : defaultLoadLogo(cfg.baseUrl)).catch(() => null)
-  const content = buildReminderEmail(opts.customer, invoices, logo ? LOGO_CID : undefined)
+  const hide = (s: string) => (cfg.pass ? s.split(cfg.pass).join("***") : s).slice(0, 500)
+  const at = new Date()
+  const link: DocLink = (kind, id) => docLinkUrl(cfg.baseUrl, kind, id, cfg.secret, at)
+  const docs = await reminderDocuments(db, invoices, d, link, MAX_ATTACHMENT_BYTES - (logo?.length || 0), hide)
+  const content = buildReminderEmail(opts.customer, invoices, logo ? LOGO_CID : undefined, docs)
   try {
     await (d.transport || gmailTransport({ user: cfg.user, pass: cfg.pass })).send({
       from: { name: cfg.fromName, address: cfg.user },
       to,
       bcc: cfg.bcc.filter((b) => !to.includes(b)),
       ...content,
-      ...(logo ? { attachments: [{ filename: "misr-motors-logo.png", content: logo, contentType: "image/png", cid: LOGO_CID }] } : {}),
+      attachments: [...(logo ? [{ filename: "misr-motors-logo.png", content: logo, contentType: "image/png", cid: LOGO_CID }] : []), ...docs.attachments],
     })
   } catch (e: any) {
     const error = String(e?.message || e).split(cfg.pass).join("***").slice(0, 300)

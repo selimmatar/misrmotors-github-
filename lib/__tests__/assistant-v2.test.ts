@@ -7,8 +7,13 @@ import { useDb } from "./route-harness"
 import { accountantTools } from "../ai/accountant-tools"
 import { parseHistory } from "../ai/chat-engine"
 import { reminderDefaults, buildReminderEmail } from "../email/payment-reminder"
+import { resetPrintoutGuard } from "../eta/after-send"
+import type { EtaPortal } from "../eta/portal"
 import * as chatRoute from "../../app/api/ai/accountant-chat/route"
 import * as confirmRoute from "../../app/api/ai/accountant-chat/confirm/route"
+
+// the company's print pages as PDFs: never a real Chromium in tests (a fake that names the page it was given)
+reminderDefaults.toPdf = async (url: string) => Buffer.from(`%PDF print ${url.length}`)
 
 const PHOTO = "https://abc123.public.blob.vercel-storage.com/1700-cheque.jpg"
 const PDF = "https://abc123.public.blob.vercel-storage.com/1700-slip.pdf"
@@ -279,5 +284,90 @@ test("reminder before the due date when the person asks anyway (owner, 2026-12-1
     delete reminderDefaults.loadLogo
     delete reminderDefaults.transport
     delete reminderDefaults.env
+  }
+})
+
+test("reminder documents (owner, 2026-12-13): the e-invoice number in each row; the e-invoice, invoice, sales order and signed permit attached like the invoice e-mail", async () => {
+  const db = seed()
+  db.tables.accounts_receivable.push(
+    { invoice_id: 5, invoice_number: "INV-5", customer_id: 5, so_id: 4, amount: 100, collected_amount: 0, balance: 100, due_date: "2026-01-02", status: "pending" },
+    { invoice_id: 6, invoice_number: "INV-6", customer_id: 5, so_id: 4, amount: 100, collected_amount: 0, balance: 100, due_date: "2026-01-03", status: "pending" },
+    { invoice_id: 7, invoice_number: "INV-7", customer_id: 5, so_id: 4, amount: 100, collected_amount: 0, balance: 100, due_date: "2026-01-04", status: "pending" },
+  )
+  db.tables.eta_documents = [
+    { doc_id: 11, invoice_id: 1, document_type: "I", environment: "real", version: 1, status: "valid", eta_uuid: "UUID-AAA", document: null },
+    { doc_id: 12, invoice_id: 5, document_type: "I", environment: "test", version: 1, status: "valid", eta_uuid: "UUID-TEST", document: null },
+    { doc_id: 13, invoice_id: 7, document_type: "I", environment: "real", version: 1, status: "valid", eta_uuid: "UUID-DDD", document: null },
+  ]
+  // one permit shared by INV-1 and INV-5: its signed copy goes once; the same sales order goes once
+  db.tables.delivery_permits = [{ permit_id: 1, permit_no: "DP-1", sales_order_id: 4 }]
+  db.tables.invoice_delivery_permits = [{ invoice_id: 1, permit_id: 1 }, { invoice_id: 5, permit_id: 1 }]
+  db.tables.delivery_permit_files = [{ file_id: 1, permit_id: 1, file_type: "SIGNED_PERMIT", file_url: "https://abc.public.blob.vercel-storage.com/dp/1.pdf", file_name: "1.pdf" }]
+  const tools = accountantTools(db as any)
+  const { proposal } = await tools.run("propose_payment_reminder", { customer: "bostanji" })
+  assert.deepEqual(proposal.invoices.map((i: any) => i.number), ["INV-1", "INV-5", "INV-6", "INV-7"])
+
+  const printed: string[] = []
+  const no = async () => { throw new Error("no") }
+  const portal = { printout: async (uuid: string) => (printed.push(uuid), new TextEncoder().encode("%PDF e-invoice").buffer) } as unknown as EtaPortal
+  const sent: any[] = []
+  Object.assign(reminderDefaults, {
+    transport: { send: async (m: any) => (sent.push(m), { messageId: "m1" }) },
+    env: { EMAIL_SMTP_USER: "erp@misrmotors.com", EMAIL_SMTP_PASS: "abcd efgh", DOC_LINK_SECRET: "s".repeat(32), APP_BASE_URL: "https://erp.example.com" },
+    loadLogo: async () => Buffer.from("png"),
+    portalFor: () => portal, credentialsSet: () => true, sleep: async () => {},
+    fetchFile: async () => ({ bytes: Buffer.from("%PDF signed"), type: "application/pdf" }),
+  })
+  resetPrintoutGuard()
+  try {
+    const r = await confirm(proposal)
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    const m = sent[0]
+    const names = m.attachments.map((a: any) => a.filename)
+    assert.deepEqual(names, [
+      "misr-motors-logo.png",
+      "e-invoice-INV-1.pdf", "misr-motors-invoice-INV-1.pdf", "sales-order-SO-4.pdf", "signed-DP-1-1.pdf",
+      "misr-motors-invoice-INV-5.pdf",
+      "misr-motors-invoice-INV-6.pdf",
+    ], "shared sales order and permit once; the 4th invoice is linked, not attached")
+    assert.deepEqual(printed, ["UUID-AAA"], "only the real portal's e-invoice, for the first invoices")
+    assert.match(m.text, /رقم الفاتورة الإلكترونية: UUID-AAA/)
+    assert.match(m.text, /رقم الفاتورة الإلكترونية: UUID-DDD/, "the number is shown even when its PDF is not attached")
+    assert.doesNotMatch(m.text + m.html, /UUID-TEST/, "a test-portal number is never sent to a customer")
+    assert.match(m.html, /UUID-AAA/)
+    assert.match(m.text, /المرفقات:[\s\S]*أمر البيع SO-4[\s\S]*إذن التسليم DP-1 موقعًا/)
+    assert.match(m.text, /روابط[\s\S]*الفاتورة INV-7:\n  https:\/\/erp\.example\.com\/api\/doc-link\//)
+    assert.doesNotMatch(m.text + m.html, /abcd efgh/)
+  } finally {
+    for (const k of ["transport", "env", "loadLogo", "portalFor", "credentialsSet", "sleep", "fetchFile"]) delete (reminderDefaults as any)[k]
+  }
+})
+
+test("reminder documents: a portal or print failure never stops the reminder (linked instead)", async () => {
+  const db = seed()
+  db.tables.eta_documents = [{ doc_id: 11, invoice_id: 1, document_type: "I", environment: "real", version: 1, status: "valid", eta_uuid: "UUID-AAA", document: null }]
+  const tools = accountantTools(db as any)
+  const { proposal } = await tools.run("propose_payment_reminder", { customer: "bostanji" })
+  const sent: any[] = []
+  const portal = { printout: async () => { throw new Error("portal down") } } as unknown as EtaPortal
+  const toPdf = reminderDefaults.toPdf
+  Object.assign(reminderDefaults, {
+    transport: { send: async (m: any) => (sent.push(m), { messageId: "m1" }) },
+    env: { EMAIL_SMTP_USER: "erp@misrmotors.com", EMAIL_SMTP_PASS: "abcd efgh", DOC_LINK_SECRET: "s".repeat(32), APP_BASE_URL: "https://erp.example.com" },
+    loadLogo: async () => null,
+    portalFor: () => portal, credentialsSet: () => true, sleep: async () => {},
+    toPdf: async () => { throw new Error("no chromium") },
+  })
+  resetPrintoutGuard()
+  try {
+    const r = await confirm(proposal)
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    assert.deepEqual(sent[0].attachments, [])
+    assert.match(sent[0].text, /رقم الفاتورة الإلكترونية: UUID-AAA/)
+    assert.match(sent[0].text, /الفاتورة INV-1:\n  https:/)
+    assert.match(sent[0].text, /أمر البيع SO-4:\n  https:/)
+  } finally {
+    for (const k of ["transport", "env", "loadLogo", "portalFor", "credentialsSet", "sleep"]) delete (reminderDefaults as any)[k]
+    reminderDefaults.toPdf = toPdf
   }
 })
