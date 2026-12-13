@@ -169,7 +169,7 @@ test("reminder: the card lists only late invoices still owed; no address → ask
 })
 
 test("reminder e-mail text: formal Arabic first, English below, names escaped in HTML", () => {
-  const e = buildReminderEmail("A<b>", [{ invoiceId: 1, number: "INV-1", due: "2026-01-01", left: 1234.5 }])
+  const e = buildReminderEmail("A<b>", [{ invoiceId: 1, number: "INV-1", due: "2026-01-01", left: 1234.5, late: true }])
   assert.ok(e.text.indexOf("السادة") < e.text.indexOf("Dear"))
   assert.match(e.text, /1,234\.50/)
   assert.doesNotMatch(e.html, /A<b>/)
