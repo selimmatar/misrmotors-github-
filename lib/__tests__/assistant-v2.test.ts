@@ -225,7 +225,7 @@ test("reminder for one late invoice (owner, 2026-12-13): only that invoice in th
     assert.match(sent[0].text, /INV-7/)
     assert.doesNotMatch(sent[0].text, /INV-1\b/, "the other late invoice is not in this e-mail")
     // paid in the meantime → nothing is sent
-    db.tables.accounts_receivable.find((r: any) => r.invoice_id === 7).status = "paid"
+    db.tables.accounts_receivable.find((r: any) => r.invoice_id === 7)!.status = "paid"
     const r2 = await confirm({ ...proposal, key: "chat-oooooo-2" })
     assert.equal(r2.status, 409)
     assert.equal(sent.length, 1)
@@ -258,7 +258,7 @@ test("reminder before the due date when the person asks anyway (owner, 2026-12-1
     assert.match(sent[0].text, /موعد استحقاق/)
     assert.equal((await confirm({ ...proposal, key: "chat-oooooo-4", upcoming: "yes" })).status, 400, "a bad flag is refused")
     // paid in the meantime → nothing is sent
-    inv3.status = "paid"
+    inv3!.status = "paid"
     assert.equal((await confirm({ ...proposal, key: "chat-oooooo-5" })).status, 409)
   } finally {
     delete reminderDefaults.transport
