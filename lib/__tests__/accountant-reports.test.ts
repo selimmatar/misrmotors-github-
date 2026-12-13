@@ -37,14 +37,14 @@ test("customer statement: opening, running balance, closing; cancelled invoice l
   const r: any = (await t.run("customer_statement", { customer: "Nile Hotel", from: "2026-11-01", to: "2026-11-30" })).result
   assert.equal(r.customer, "Nile Hotel")
   assert.equal(r.opening_balance, 0) // 1000 invoiced, 1000 paid before November
-  assert.deepEqual(r.lines.map((l: any) => [l.invoice, l.debit, l.credit, l.balance]), [["INV-11", 500, 0, 500]])
-  assert.equal(r.closing_balance, 500)
+  assert.deepEqual(r.lines.map((l: any) => [l.invoice, l.debit, l.credit, l.balance]), [["INV-11", 500, 0, 500], [null, 0, 50, 450]])
+  assert.equal(r.closing_balance, 450)
   assert.equal(r.total_invoiced, 500)
   const all: any = (await t.run("customer_statement", { customer: "Nile Hotel" })).result
   assert.equal(all.from, "the first record")
-  assert.equal(all.lines.length, 3)
-  assert.equal(all.closing_balance, 500)
-  assert.ok(!JSON.stringify(all).includes("INV-12"))
+    assert.equal(all.lines.filter((l: any) => l.type === "invoice").length, 2) // INV-12 (cancelled) left out
+  assert.equal(all.closing_balance, 450) // its 50 payment still counts, as on the Reports page
+  assert.equal(all.owed_on_invoice_records, 500)
 })
 
 test("supplier statement and date checks", async () => {
@@ -99,5 +99,10 @@ test("sales report for the accountant never shows cost or profit", async () => {
   const r: any = (await accountantTools(db).run("sales_report", { from: "2026-11-01", to: "2026-11-30", group_by: "customer" })).result
   assert.ok(!r.error, r.error)
   assert.equal(r.orders, 1)
-  assert.doesNotMatch(JSON.stringify(r), /profit|our_cost|cost per unit|landed/i)
+  for (const group_by of ["customer", "item", "month"]) {
+    const g: any = (await accountantTools(db).run("sales_report", { from: "2026-11-01", to: "2026-11-30", group_by })).result
+    assert.doesNotMatch(JSON.stringify(g), /profit|our_cost|cost per unit|landed/i, group_by)
+  }
+  const p: any = (await accountantTools(db).run("purchases_report", { from: "2026-11-01", to: "2026-11-30" })).result
+  assert.doesNotMatch(JSON.stringify(p), /profit|landed/i)
 })

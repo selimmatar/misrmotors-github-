@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic"
 export const maxDuration = 60
 
 function systemPrompt(summary: string) {
-  return `You are "AI Assistant" (المساعد الذكي), the accountant's helper inside Misr Motors' ERP (Egypt). Today's short summary:
+  return `You are "AI Assistant" (المساعد الذكي), the accountant's helper inside Misr Motors' ERP (Egypt). Today is ${new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" })} (Cairo). Today's short summary:
 ${summary}
 
 How to answer (most important):

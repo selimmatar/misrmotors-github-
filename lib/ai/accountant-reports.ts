@@ -54,7 +54,7 @@ async function findParty(db: Db, side: Side, q: string): Promise<{ id: number; n
 async function partyInvoices(db: Db, side: Side, id: number) {
   const s = SIDE[side]
   const narrow = (q: any) => (side === "customer" ? excludeReplaced(q.eq(s.id, id)) : q.eq(s.id, id))
-  const rows = await readAll(db, s.invoices, `invoice_id, invoice_number, ${s.id}, invoice_date, created_at, due_date, amount, status`, "invoice_id", narrow)
+  const rows = await readAll(db, s.invoices, `invoice_id, invoice_number, ${s.id}, invoice_date, created_at, due_date, amount, balance, status`, "invoice_id", narrow)
   return rows.filter((r: any) => !DEAD_AR.includes(String(r.status)))
 }
 
@@ -66,9 +66,8 @@ export async function partyStatement(db: Db, side: Side, args: any) {
   if ("error" in party) return party
   const s = SIDE[side]
   const invoices = await partyInvoices(db, side, party.id)
-  const live = new Set(invoices.map((i: any) => String(i.invoice_id)))
-  const payments = (await readAll(db, s.payments, `payment_id, invoice_id, ${s.id}, amount, payment_date, created_at, payment_method, reference_number`, "payment_id", (q: any) => q.eq(s.id, party.id)))
-    .filter((x: any) => x.invoice_id == null || live.has(String(x.invoice_id)))
+  // Every payment of the party counts, exactly as on the Reports page, so the assistant and the page show one balance.
+  const payments = await readAll(db, s.payments, `payment_id, invoice_id, ${s.id}, amount, payment_date, created_at, payment_method, reference_number`, "payment_id", (q: any) => q.eq(s.id, party.id))
   const st = buildStatement({
     invoices: invoices.map((i: any) => ({ id: String(i.invoice_id), number: String(i.invoice_number ?? ""), date: day(i.invoice_date || i.created_at), amount: num(i.amount) })),
     payments: payments.map((x: any) => ({ date: day(x.payment_date || x.created_at), amount: num(x.amount), invoiceId: String(x.invoice_id ?? ""), method: String(x.payment_method ?? ""), reference: String(x.reference_number ?? "") })),
@@ -95,9 +94,11 @@ export async function partyStatement(db: Db, side: Side, args: any) {
     total_invoiced: st.totalDebit,
     total_paid: st.totalCredit,
     closing_balance: st.closing,
+    // What the invoices themselves say is still owed (an invoice can be marked paid without a payment line), as the Reports page shows.
+    owed_on_invoice_records: money(invoices.reduce((t: number, i: any) => t + (String(i.status) === "paid" ? 0 : num(i.balance ?? i.amount)), 0)),
     note: side === "customer"
-      ? "debit = invoice (they owe more), credit = payment received. Cancelled and replaced invoices are left out."
-      : "debit = supplier bill (we owe more), credit = payment we made.",
+      ? "debit = invoice (they owe more), credit = payment received. Cancelled and replaced invoices are left out. If owed_on_invoice_records differs from the all-time closing balance, mention both."
+      : "debit = supplier bill (we owe more), credit = payment we made. If owed_on_invoice_records differs from the all-time closing balance, mention both.",
   }
 }
 
