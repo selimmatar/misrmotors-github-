@@ -169,7 +169,7 @@ test("reminder: the card lists only late invoices still owed; no address → ask
 })
 
 test("reminder e-mail text: formal Arabic first, English below, names escaped in HTML", () => {
-  const e = buildReminderEmail("A<b>", [{ invoiceId: 1, number: "INV-1", due: "2026-01-01", left: 1234.5 }])
+  const e = buildReminderEmail("A<b>", [{ invoiceId: 1, number: "INV-1", due: "2026-01-01", left: 1234.5, late: true }])
   assert.ok(e.text.indexOf("السادة") < e.text.indexOf("Dear"))
   assert.match(e.text, /1,234\.50/)
   assert.doesNotMatch(e.html, /A<b>/)
@@ -225,11 +225,41 @@ test("reminder for one late invoice (owner, 2026-12-13): only that invoice in th
     assert.match(sent[0].text, /INV-7/)
     assert.doesNotMatch(sent[0].text, /INV-1\b/, "the other late invoice is not in this e-mail")
     // paid in the meantime → nothing is sent
-    db.tables.accounts_receivable.find((r: any) => r.invoice_id === 7).status = "paid"
+    db.tables.accounts_receivable.find((r: any) => r.invoice_id === 7)!.status = "paid"
     const r2 = await confirm({ ...proposal, key: "chat-oooooo-2" })
     assert.equal(r2.status, 409)
     assert.equal(sent.length, 1)
     assert.equal((await confirm({ ...proposal, key: "chat-oooooo-3", only: ["x"] })).status, 400, "a bad invoice list is refused")
+  } finally {
+    delete reminderDefaults.transport
+    delete reminderDefaults.env
+  }
+})
+
+test("reminder before the due date when the person asks anyway (owner, 2026-12-13): friendly wording, never 'late'", async () => {
+  const db = seed()
+  const inv3 = db.tables.accounts_receivable.find((r: any) => r.invoice_number === "INV-3")
+  const tools = accountantTools(db as any)
+  const { proposal, result } = await tools.run("propose_payment_reminder", { invoice_numbers: ["INV-3"], include_not_due: true })
+  assert.equal(proposal?.kind, "payment_reminder", JSON.stringify(result))
+  assert.equal(proposal.upcoming, true)
+  assert.deepEqual(proposal.invoices.map((i: any) => [i.number, i.late]), [["INV-3", false]])
+  // the "not late" answer tells the assistant it can still send one
+  assert.match(((await tools.run("propose_payment_reminder", { invoice_numbers: ["INV-3"] })).result as any).error, /include_not_due/)
+
+  const sent: any[] = []
+  reminderDefaults.transport = { send: async (m) => (sent.push(m), { messageId: "m1" }) }
+  reminderDefaults.env = { EMAIL_SMTP_USER: "erp@misrmotors.com", EMAIL_SMTP_PASS: "abcd efgh", DOC_LINK_SECRET: "s".repeat(32), APP_BASE_URL: "https://erp.example.com" }
+  try {
+    const r = await confirm(proposal)
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+    assert.match(sent[0].text, /INV-3/)
+    assert.doesNotMatch(sent[0].text + sent[0].subject, /متأخر|تجاوزت|past their due|overdue/i, "nothing says late")
+    assert.match(sent[0].text, /موعد استحقاق/)
+    assert.equal((await confirm({ ...proposal, key: "chat-oooooo-4", upcoming: "yes" })).status, 400, "a bad flag is refused")
+    // paid in the meantime → nothing is sent
+    inv3!.status = "paid"
+    assert.equal((await confirm({ ...proposal, key: "chat-oooooo-5" })).status, 409)
   } finally {
     delete reminderDefaults.transport
     delete reminderDefaults.env

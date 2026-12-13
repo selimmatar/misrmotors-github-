@@ -165,15 +165,18 @@ export async function POST(request: Request) {
       if (!may("/api/document-email", "POST")) return refuse(NO_ACCESS, 403)
       if (!pos(p.customerId) || !CARD_KEY.test(String(p.key || "")) || !Array.isArray(p.to)) return refuse("This reminder card is not valid")
       const only = p.only === undefined ? undefined : Array.isArray(p.only) && p.only.length > 0 && p.only.length <= 50 && p.only.every(pos) ? p.only.map(Number) : null
-      if (only === null) return refuse("This reminder card is not valid")
+      if (only === null || (p.upcoming !== undefined && p.upcoming !== true)) return refuse("This reminder card is not valid")
       const { data: c } = await db.from("customers").select("customer_id, customer_name").eq("customer_id", Number(p.customerId)).maybeSingle()
       if (!c) return refuse("This customer is gone. Ask the chat again.", 409)
       const customer = String(c.customer_name ?? "").trim()
-      const out = await sendPaymentReminder(db, { customerId: Number(c.customer_id), customer, to: p.to.map(String), key: p.key, only })
-      if (out.status === "sent") return NextResponse.json({ ok: true, message: `Reminder sent to ${out.to.join(", ")} (${out.count} late invoice${out.count > 1 ? "s" : ""})` })
+      const out = await sendPaymentReminder(db, { customerId: Number(c.customer_id), customer, to: p.to.map(String), key: p.key, only, upcoming: p.upcoming === true })
+      if (out.status === "sent") return NextResponse.json({ ok: true, message: `Reminder sent to ${out.to.join(", ")} (${out.count}${p.upcoming ? "" : " late"} invoice${out.count > 1 ? "s" : ""})` })
       if (out.status === "already_sent") return NextResponse.json({ ok: true, message: `This reminder to ${customer} was already sent` })
       if (out.status === "busy") return refuse("This reminder is being sent now. Wait a moment.", 409)
-      if (out.status === "nothing_late") return refuse(only ? "This invoice is no longer late (it may have been paid); nothing was sent." : `${customer} has no late invoice now; nothing was sent.`, 409)
+      if (out.status === "nothing_late") {
+        if (p.upcoming) return refuse("Nothing on this card is still owed (it may have been paid); nothing was sent.", 409)
+        return refuse(only ? "This invoice is no longer late (it may have been paid); nothing was sent." : `${customer} has no late invoice now; nothing was sent.`, 409)
+      }
       if (out.status === "bad_address") return refuse("The e-mail addresses on this card are not valid")
       if (out.status === "not_configured") return refuse("E-mail is not set up yet. Ask the admin.", 503)
       return refuse("The e-mail could not be sent. Try again later.", 502)
