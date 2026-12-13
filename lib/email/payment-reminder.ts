@@ -1,9 +1,9 @@
 // A polite payment reminder to a customer with invoices past their due date (owner, 2026-12-11), sent from the
-// accountant's AI Assistant card after Confirm. Formal Arabic first, English below. Sent through the same Gmail
+// accountant's AI Assistant card after Confirm. Formal Arabic only, in the company e-mail template with the logo. Sent through the same Gmail
 // sender as the other e-mails; one card sends at most once (idempotency_log, operation "payment_reminder_email").
 import { excludeReplaced } from "@/lib/ar-live"
 import { gmailTransport, isEmailAddress, type MailTransport } from "./smtp"
-import { emailConfig, MAX_RECIPIENTS, type EmailEnvVars } from "../eta/invoice-email"
+import { defaultLoadLogo, emailConfig, LOGO_CID, MAX_RECIPIENTS, type EmailEnvVars } from "../eta/invoice-email"
 
 type Db = any
 export const REMINDER_OPERATION = "payment_reminder_email"
@@ -11,6 +11,8 @@ export type LateInvoice = { invoiceId: number; number: string; due: string; left
 export interface ReminderDeps {
   transport?: MailTransport
   env?: EmailEnvVars
+  /** the company logo at the top of the e-mail (tests inject one); null: sent without it */
+  loadLogo?: () => Promise<Buffer | null>
 }
 /** Defaults for the route (tests set fakes here; the app leaves it empty). */
 export const reminderDefaults: ReminderDeps = {}
@@ -37,50 +39,56 @@ export async function lateInvoices(db: Db, customerId: number, today = cairoToda
     .sort((a, b) => a.due.localeCompare(b.due) || a.invoiceId - b.invoiceId)
 }
 
-export function buildReminderEmail(customer: string, invoices: LateInvoice[]): { subject: string; text: string; html: string } {
+/** Formal Arabic only (owner, 2026-12-13), in the same frame and header (logo) as the invoice and sales-order e-mails. */
+export function buildReminderEmail(customer: string, invoices: LateInvoice[], logoCid?: string): { subject: string; text: string; html: string } {
   const total = money(invoices.reduce((s, i) => s + i.left, 0))
   // all late → the overdue wording; otherwise a friendly reminder of the due dates that never says "late"
   // (a late one in the list is marked in its row)
   const allLate = invoices.every((i) => i.late)
-  const arIntro = allLate
+  const intro = allLate
     ? "نود أن نحيط سيادتكم علمًا بأن الفواتير التالية قد تجاوزت تاريخ استحقاقها، ونرجو التكرم بسداد المبالغ المستحقة في أقرب وقت ممكن."
     : "نود تذكير سيادتكم بالفواتير التالية وموعد استحقاق كل منها، ونرجو التكرم بالسداد في الموعد المحدد."
-  const enIntro = allLate
-    ? "The invoices below are past their due date. We kindly ask you to settle the amounts due at your earliest convenience."
-    : "This is a friendly reminder of the invoices below and their due dates. We kindly ask you to settle each one by its due date."
-  const subject = allLate ? `تذكير بمستحقات متأخرة | Payment reminder — ${customer}` : `تذكير بموعد السداد | Payment reminder — ${customer}`
-  const mark = (i: LateInvoice) => (allLate || !i.late ? "" : " (overdue)")
-  const lines = invoices.map((i) => `- ${i.number} | ${i.due}${mark(i)} | ${fmt(i.left)} EGP`).join("\n")
+  const subject = `${allLate ? "تذكير بمستحقات متأخرة" : "تذكير بموعد السداد"} — ${customer} — مصر للمحركات`
+  const mark = (i: LateInvoice) => (allLate || !i.late ? "" : " (متأخرة)")
+  const closing = "وفي حال تم السداد بالفعل، نرجو التكرم بإرسال ما يفيد ذلك، مع خالص الشكر."
   const text = [
     `السادة/ ${customer} المحترمين،`,
     "تحية طيبة وبعد،",
-    arIntro,
-    lines,
+    "",
+    intro,
+    "",
+    ...invoices.map((i) => `- ${i.number} | ${i.due}${mark(i)} | ${fmt(i.left)} جنيه`),
+    "",
     `إجمالي المستحق: ${fmt(total)} جنيه مصري`,
-    "وفي حال تم السداد بالفعل، نرجو التكرم بإرسال ما يفيد ذلك، مع خالص الشكر.",
+    "",
+    closing,
     "وتفضلوا بقبول فائق الاحترام،",
     "مصر للمحركات — قسم الحسابات",
-    "",
-    `Dear ${customer},`,
-    enIntro,
-    lines,
-    `Total due: ${fmt(total)} EGP`,
-    "If you have already paid, please send us the payment details. Thank you.",
-    "Misr Motors — Accounts",
   ].join("\n")
-  const rows = invoices.map((i) => `<tr><td style="padding:4px 8px;border:1px solid #ddd" dir="ltr">${esc(i.number)}</td><td style="padding:4px 8px;border:1px solid #ddd" dir="ltr">${esc(i.due)}${mark(i)}</td><td style="padding:4px 8px;border:1px solid #ddd;text-align:end" dir="ltr">${fmt(i.left)}</td></tr>`).join("")
-  const table = (h: [string, string, string]) =>
-    `<table style="border-collapse:collapse;margin:8px 0"><tr>${h.map((x) => `<th style="padding:4px 8px;border:1px solid #ddd;background:#f3f4f6">${x}</th>`).join("")}</tr>${rows}</table>`
-  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6">
-<div dir="rtl" lang="ar"><p>السادة/ ${esc(customer)} المحترمين،<br>تحية طيبة وبعد،</p>
-<p>${arIntro}</p>
-${table(["رقم الفاتورة", "تاريخ الاستحقاق", "المستحق (ج.م)"])}
-<p><strong>إجمالي المستحق: <span dir="ltr">${fmt(total)}</span> جنيه مصري</strong></p>
-<p>وفي حال تم السداد بالفعل، نرجو التكرم بإرسال ما يفيد ذلك، مع خالص الشكر.<br>وتفضلوا بقبول فائق الاحترام،<br>مصر للمحركات — قسم الحسابات</p></div>
-<hr style="border:0;border-top:1px solid #ddd;margin:16px 0">
-<div dir="ltr" lang="en"><p>Dear ${esc(customer)},</p><p>${enIntro}</p>
-${table(["Invoice", "Due date", "Due (EGP)"])}
-<p><strong>Total due: ${fmt(total)} EGP</strong></p><p>If you have already paid, please send us the payment details. Thank you.<br>Misr Motors — Accounts</p></div></div>`
+  const cell = "padding:8px 12px;border-top:1px solid #e5e7eb"
+  const head = "padding:8px 12px;background:#f3f4f6;color:#0f3d6e;font-weight:bold;font-size:14px"
+  const rows = invoices
+    .map((i) => `<tr><td dir="ltr" style="${cell};text-align:right;white-space:nowrap">${esc(i.number)}</td><td style="${cell}"><span dir="ltr" style="white-space:nowrap">${esc(i.due)}</span>${mark(i) ? `<span style="color:#b91c1c;font-weight:bold">${esc(mark(i))}</span>` : ""}</td><td dir="ltr" style="${cell};text-align:left;font-weight:bold">${fmt(i.left)}</td></tr>`)
+    .join("\n")
+  const html = `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
+<body style="margin:0;padding:0;background:#f3f4f6;font-family:Tahoma,Arial,sans-serif;color:#111827;direction:rtl">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;padding:24px 8px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border:1px solid #e5e7eb;border-radius:8px;text-align:right;font-size:15px;line-height:1.7">
+<tr><td style="padding:16px 24px;border-bottom:4px solid #0f3d6e;border-radius:8px 8px 0 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+<td style="font-size:20px;font-weight:bold;color:#0f3d6e;vertical-align:middle">مصر للمحركات<br><span style="font-weight:normal;font-size:14px;color:#6b7280">قسم الحسابات</span></td>
+${logoCid ? `<td width="72" style="text-align:left;vertical-align:middle"><img src="cid:${esc(logoCid)}" width="72" height="72" alt="مصر للمحركات" style="display:block;border:0;width:72px;height:72px"></td>` : ""}
+</tr></table></td></tr>
+<tr><td style="padding:20px 24px 0">السادة/ ${esc(customer)} المحترمين،<br>تحية طيبة وبعد،</td></tr>
+<tr><td style="padding:12px 24px 0">${esc(intro)}</td></tr>
+<tr><td style="padding:16px 24px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e5e7eb;border-radius:6px;border-collapse:separate">
+<tr><td style="${head}">رقم الفاتورة</td><td style="${head}">تاريخ الاستحقاق</td><td style="${head};text-align:left">المستحق (ج.م)</td></tr>
+${rows}
+<tr><td colspan="2" style="${cell};font-weight:bold;background:#f9fafb">إجمالي المستحق</td><td dir="ltr" style="${cell};text-align:left;font-weight:bold;background:#f9fafb;color:#0f3d6e">${fmt(total)}</td></tr>
+</table></td></tr>
+<tr><td style="padding:16px 24px 0">${esc(closing)}</td></tr>
+<tr><td style="padding:16px 24px 24px">وتفضلوا بقبول فائق الاحترام،<br><strong>مصر للمحركات</strong> — قسم الحسابات</td></tr>
+</table></td></tr></table>
+</body></html>`
   return { subject, text, html }
 }
 
@@ -119,9 +127,16 @@ export async function sendPaymentReminder(db: Db, opts: { customerId: number; cu
     await finish({ status: "failed", error_message: "nothing late" })
     return { status: "nothing_late" }
   }
-  const content = buildReminderEmail(opts.customer, invoices)
+  const logo = await (d.loadLogo ? d.loadLogo() : defaultLoadLogo(cfg.baseUrl)).catch(() => null)
+  const content = buildReminderEmail(opts.customer, invoices, logo ? LOGO_CID : undefined)
   try {
-    await (d.transport || gmailTransport({ user: cfg.user, pass: cfg.pass })).send({ from: { name: cfg.fromName, address: cfg.user }, to, bcc: cfg.bcc.filter((b) => !to.includes(b)), ...content })
+    await (d.transport || gmailTransport({ user: cfg.user, pass: cfg.pass })).send({
+      from: { name: cfg.fromName, address: cfg.user },
+      to,
+      bcc: cfg.bcc.filter((b) => !to.includes(b)),
+      ...content,
+      ...(logo ? { attachments: [{ filename: "misr-motors-logo.png", content: logo, contentType: "image/png", cid: LOGO_CID }] } : {}),
+    })
   } catch (e: any) {
     const error = String(e?.message || e).split(cfg.pass).join("***").slice(0, 300)
     console.error(`[email] payment reminder ${opts.customerId}: ${error}`)

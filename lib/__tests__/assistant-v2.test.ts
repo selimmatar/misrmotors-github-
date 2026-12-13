@@ -168,11 +168,23 @@ test("reminder: the card lists only late invoices still owed; no address → ask
   }
 })
 
-test("reminder e-mail text: formal Arabic first, English below, names escaped in HTML", () => {
-  const e = buildReminderEmail("A<b>", [{ invoiceId: 1, number: "INV-1", due: "2026-01-01", left: 1234.5, late: true }])
-  assert.ok(e.text.indexOf("السادة") < e.text.indexOf("Dear"))
+test("reminder e-mail (owner, 2026-12-13): Arabic only, in the company template with the logo, names escaped", () => {
+  const e = buildReminderEmail("A<b>", [{ invoiceId: 1, number: "INV-1", due: "2026-01-01", left: 1234.5, late: true }], "logo@misrmotors")
+  assert.match(e.text, /السادة/)
   assert.match(e.text, /1,234\.50/)
+  assert.doesNotMatch(e.text + e.html + e.subject, /Dear|Payment reminder|Total due|past their due|friendly reminder/i, "no English part")
   assert.doesNotMatch(e.html, /A<b>/)
+  assert.match(e.html, /<html lang="ar" dir="rtl">/)
+  assert.match(e.html, /src="cid:logo@misrmotors"/)
+  assert.match(e.html, /مصر للمحركات/)
+  assert.doesNotMatch(buildReminderEmail("A", [{ invoiceId: 1, number: "INV-1", due: "2026-01-01", left: 1, late: true }]).html, /cid:/, "no logo → no broken image")
+  // a mix of late and not-yet-due: friendly wording, the late one marked in Arabic
+  const mix = buildReminderEmail("A", [
+    { invoiceId: 1, number: "INV-1", due: "2026-01-01", left: 10, late: true },
+    { invoiceId: 2, number: "INV-2", due: "2099-01-01", left: 20, late: false },
+  ])
+  assert.match(mix.text, /INV-1 \| 2026-01-01 \(متأخرة\)/)
+  assert.doesNotMatch(mix.text, /INV-2 \| 2099-01-01 \(/)
 })
 
 test("files Claude cannot read (iPhone HEIC photo) become a note, not an image; they still count as the receipt", async () => {
@@ -250,17 +262,21 @@ test("reminder before the due date when the person asks anyway (owner, 2026-12-1
   const sent: any[] = []
   reminderDefaults.transport = { send: async (m) => (sent.push(m), { messageId: "m1" }) }
   reminderDefaults.env = { EMAIL_SMTP_USER: "erp@misrmotors.com", EMAIL_SMTP_PASS: "abcd efgh", DOC_LINK_SECRET: "s".repeat(32), APP_BASE_URL: "https://erp.example.com" }
+  reminderDefaults.loadLogo = async () => Buffer.from("png")
   try {
     const r = await confirm(proposal)
     assert.equal(r.status, 200, JSON.stringify(r.body))
     assert.match(sent[0].text, /INV-3/)
     assert.doesNotMatch(sent[0].text + sent[0].subject, /متأخر|تجاوزت|past their due|overdue/i, "nothing says late")
+    assert.equal(sent[0].attachments?.[0]?.cid, "logo@misrmotors", "the logo goes with the e-mail")
+    assert.match(sent[0].html, /cid:logo@misrmotors/)
     assert.match(sent[0].text, /موعد استحقاق/)
     assert.equal((await confirm({ ...proposal, key: "chat-oooooo-4", upcoming: "yes" })).status, 400, "a bad flag is refused")
     // paid in the meantime → nothing is sent
     inv3!.status = "paid"
     assert.equal((await confirm({ ...proposal, key: "chat-oooooo-5" })).status, 409)
   } finally {
+    delete reminderDefaults.loadLogo
     delete reminderDefaults.transport
     delete reminderDefaults.env
   }
