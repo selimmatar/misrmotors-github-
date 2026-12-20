@@ -45,10 +45,11 @@ Owner requests 2026-12-14 to 2026-12-20. Status: waiting for the owner's approva
   preparing. For each line the preparer chooses the quantity (part is fine) and the warehouse, then presses one
   button.
 - **What it records:** a preparation record holding the order line, warehouse, quantity, who and when. This is the
-  new database record the owner approved 2026-12-17.
+  new database record the owner approved 2026-12-20.
 - **Undo:** a mistake is corrected with a reversing record, never a deletion.
-- **Stock check:** preparation refuses more than the warehouse holds for that item. Stock still leaves only when a
-  permit is approved, as today.
+- **Stock check:** preparation refuses more than the warehouse holds for that item. It adds no new hold: the
+  order's existing hold (from order approval until delivery) already reserves the stock, so nothing is counted twice.
+  Stock leaves when the signed copy is uploaded (owner rule 2026-11-12), as today.
 - **Direct from supplier:** lines that never enter our warehouse skip preparation, under the same rule as today.
 
 ### 2. Making a permit
@@ -64,8 +65,8 @@ Owner requests 2026-12-14 to 2026-12-20. Status: waiting for the owner's approva
 
 ### 4. "Already delivered" button («تم التسليم بالفعل — رفع النسخة الموقعة»): waiting for the owner's yes or no
 - For goods that already left with a signed paper permit while the system still shows "printed" or "ready".
-- You upload the signed copy, and the permit goes straight to "waiting for approval". Stock still leaves only at
-  approval, from the warehouses the permit carries. An old unprepared permit asks for the warehouse right there.
+- You upload the signed copy, and the permit goes straight to "waiting for approval". Stock leaves at that moment,
+  through the same server step as the shipping upload (one guarded deduction, never twice). An old unprepared permit asks for the warehouse right there.
 - **Who:** shipping, the accountant and the CEO.
 
 ### 5. Signed permit through the CEO and accountant chats
@@ -73,8 +74,8 @@ Owner requests 2026-12-14 to 2026-12-20. Status: waiting for the owner's approva
 - The assistant reads the permit number on the photo. If it differs from what you said, or the photo can't be read,
   it says so and stops.
 - **The card:** permit number, customer and items, the photos, and Confirm.
-- **On Confirm:** the photos become the signed copy and the permit becomes "waiting for approval", the same result
-  as the shipping worker's upload.
+- **On Confirm:** the photos become the signed copy and the permit becomes "waiting for approval", through the same
+  server step as the shipping worker's upload, so stock leaves exactly as it does today.
 - **History:** the record shows who really uploaded it, for example "CEO, through the assistant".
 - **Allowed from:** "out for delivery". If item 4 is approved, it also works from "printed" and "ready".
 - The approval is still a separate step. The assistant can propose it right after.
@@ -121,8 +122,28 @@ Owner requests 2026-12-14 to 2026-12-20. Status: waiting for the owner's approva
 | 12 | Old permits mid-way | keep working; one button for warehouse steps |
 | 13 | Partial preparation | permit limited to prepared quantity; the rest is prepared later |
 
+## Things that read invoices today and must understand a partial advance invoice
+Today an invoice with a sales order and no permit links means "the whole order". A partial advance invoice must not be
+read that way by:
+- the invoice print and the e-invoice (portal) lines;
+- the over-billing and order-share sums, and "ready to invoice";
+- credit notes and correct-and-reissue;
+- the invoice e-mail and payment-reminder attachments, which expect signed permits;
+- the accountant and CEO assistants' invoice tools;
+- reports and the order overview.
+
+The build covers each one with a test.
+
+## Database additions to approve (nothing existing is changed or removed)
+1. Preparation record (approved 2026-12-20).
+2. On advance-invoice lines: which order line and how many units they bill. This lets the per-line limit and "still
+   to deliver" be counted.
+3. On permit lines: which preparation they took their goods from. This keeps "prepared − on permits" exact.
+4. On permits: a note of how the signed copy came in ("through the assistant" or "already delivered"), beside the
+   existing "who" and "when".
+
 ## Decided (owner)
-- Prepare before permit, with partial preparation (2026-12-17 / 12-20).
+- Prepare before permit, with partial preparation (2026-12-20).
 - Preparers: warehouse, CEO and admin. Direct-from-supplier lines skip preparation. Old permits keep working.
 - Preparation record: database addition approved.
 - Chat signed upload: go. Advance invoice: approach A, specific lines and quantities.
