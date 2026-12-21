@@ -14,3 +14,9 @@ Owner approval: option A, 2026-12-21 ("invoice from the sales order"). Who: acco
 - Correcting an advance invoice is re-issued from the order, not from permits.
 - Order edits cannot cut a line below its advance-invoiced quantity or change the price of an advance-invoiced line.
 - Follow-up (not in this change): the remainder of an advance-invoiced order is not yet listed in "ready to invoice".
+
+## Review fixes (2026-12-21)
+- Advance quantities are tracked per order line too, so two lines of the same product at different prices are each billed at their own price.
+- Ruling: a permit invoice under correction is reissued from its permits even after an advance invoice; quantity and value checks still apply — otherwise the customer's payments would be stuck on the reversed invoice.
+- Server allow-list of order statuses: accountant_approved, approved, ready_for_delivery, shipped, delivered.
+- A failed clean-up of a half-made invoice is reported as a failure, not as success.

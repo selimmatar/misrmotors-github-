@@ -2466,6 +2466,7 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
           soNumber={advanceOrder.soNumber || advanceOrder.so_number}
           open
           onOpenChange={(o) => !o && setAdvanceOrder(null)}
+          onCreated={() => setAdvanceOrder(null)}
         />
       )}
       {sendingOrderId !== null && (

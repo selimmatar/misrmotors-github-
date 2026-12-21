@@ -11,6 +11,8 @@ import {
 } from "../invoicing"
 import { validateSoEdit } from "../so-edit"
 import * as advanceRoute from "../../app/api/accounts-receivable/create-advance/route"
+import { installReissueRpcs } from "../../scripts/sql/2026-11-15-eta-step2.fake"
+import { advanceOptions } from "../invoicing"
 
 // 10 pumps at 100 (stock item 100) + one installation at 500 (no product); no discount; 14 % VAT per line.
 function orderDb(opts: { status?: string; permits?: Row[]; permitItems?: Row[]; invoices?: Row[]; links?: Row[]; lines?: Row[]; returns?: Row[]; returnItems?: Row[] } = {}) {
@@ -59,7 +61,7 @@ test("AI2. per item, everything invoiced never passes what was ordered", async (
   assert.equal((await createAdvanceInvoice(db, 1, [{ soItemId: 11, quantity: 4 }])).status, 200)
   const over = await createAdvanceInvoice(db, 1, [{ soItemId: 11, quantity: 7 }])
   assert.equal(over.status, 409)
-  assert.match(over.body.error, /only 6 of 10 ordered remain/)
+  assert.match(over.body.error, /only 6 of 10/)
   assert.equal((await createAdvanceInvoice(db, 1, [{ soItemId: 11, quantity: 6 }])).status, 200)
   assert.equal(db.tables.accounts_receivable.length, 2)
   assert.equal(overBilledValue((await loadSoInvoicingState(db, 1))!), 0)
@@ -171,4 +173,46 @@ test("AI11. the window shows what is left per line, after permit and advance inv
   assert.equal(res.status, 200)
   const body = await res.json()
   assert.deepEqual(body.lines.map((l: any) => [l.soItemId, l.name, l.ordered, l.left, l.unitPrice]), [[11, "Pump", 10, 5, 100], [12, "Installation", 1, 1, 500]])
+})
+
+test("AI12. two order lines of the same product: each line is billed at its own price, up to its own quantity", async () => {
+  const db = orderDb()
+  // a second pump line at 80: 10 x Pump @ 100 (line 11) and 5 x Pump @ 80 (line 13)
+  db.tables.sales_order_items.push({ so_item_id: 13, so_id: 1, product_id: 100, outsourced_name: null, quantity: 5, unit_price: 80, total: 400 })
+  Object.assign(db.tables.sales_orders[0], { subtotal: 1900, total: 2166 })
+  assert.equal((await createAdvanceInvoice(db, 1, [{ soItemId: 13, quantity: 5 }])).status, 200)
+  const again = await createAdvanceInvoice(db, 1, [{ soItemId: 13, quantity: 1 }])
+  assert.equal(again.status, 409)
+  assert.match(again.body.error, /only 0 of 5 on this order line/)
+  const left = advanceOptions((await loadSoInvoicingState(db, 1))!, new Map([[100, "Pump"]])).map((o) => [o.soItemId, o.left])
+  assert.deepEqual(left, [[11, 10], [12, 1], [13, 0]])
+  assert.equal((await createAdvanceInvoice(db, 1, [{ soItemId: 11, quantity: 10 }])).status, 200)
+})
+
+test("AI13. a permit invoice under correction can still be reissued from its permits after an advance invoice", async () => {
+  const db = orderDb(pumpPermit(4))
+  installReissueRpcs(db)
+  for (const t of ["customer_payments", "payment_schedules", "customer_credits", "balance_entries", "workflow_events", "eta_documents"]) db.tables[t] = db.tables[t] || []
+  assert.equal((await createDpInvoices(db, [1])).status, 200)
+  assert.equal((await createAdvanceInvoice(db, 1, [{ soItemId: 11, quantity: 6 }])).status, 200)
+  // the permit invoice is reversed on the portal and opened for correction
+  const dpInv = db.tables.accounts_receivable.find((r) => r.source_delivery_permit_id === 1)!
+  Object.assign(dpInv, { status: "replaced", replaced_by_invoice_id: null })
+  const res = await createDpInvoices(db, [1])
+  assert.equal(res.status, 200, JSON.stringify(res.body))
+  assert.equal(res.body.replacesInvoiceId, dpInv.invoice_id)
+  // still no double billing: a further pump on the order is refused
+  assert.equal((await createAdvanceInvoice(db, 1, [{ soItemId: 11, quantity: 1 }])).status, 409)
+})
+
+test("AI14. only approved orders: quotations and orders awaiting approval are refused by the server", async () => {
+  for (const status of ["pending_accountant", "pending_ceo", "draft_quotation", "approved_quotation", "pending", "cancelled"]) {
+    const db = orderDb({ status })
+    const res = await createAdvanceInvoice(db, 1, [{ soItemId: 11, quantity: 1 }])
+    assert.equal(res.status, 409, status)
+    assert.equal((db.tables.accounts_receivable || []).length, 0)
+  }
+  for (const status of ["accountant_approved", "ready_for_delivery", "delivered"]) {
+    assert.equal((await createAdvanceInvoice(orderDb({ status }), 1, [{ soItemId: 11, quantity: 1 }])).status, 200, status)
+  }
 })
