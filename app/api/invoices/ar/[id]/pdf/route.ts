@@ -10,6 +10,7 @@ import {
   etaUnitPrice,
   loadSoInvoicingState,
   loadStandaloneLines,
+  loadAdvanceLines,
   orderDiscountRate,
   round2,
 } from "@/lib/invoicing"
@@ -177,9 +178,23 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         })
       : invoice.sales_orders?.sales_order_items || []
 
+    // An advance invoice (made from the sales order for chosen lines, owner 2026-12-21) prints the lines it stored.
+    const advanceLines = !replaced && !isDpBasedInvoice && invoice.so_id ? (await loadAdvanceLines(supabase, [invoice.invoice_id])).get(invoice.invoice_id) || [] : []
+    if (advanceLines.length > 0) {
+      items = advanceLines.map((l) => ({
+        product_id: l.productId,
+        quantity: l.quantity,
+        unit_price: l.unitPrice,
+        total: round2(l.quantity * l.unitPrice),
+        item_type: l.productId == null ? "outsourced" : null,
+        outsourced_name: l.productId == null ? l.name : null,
+        products: { product_name: l.name },
+      }))
+    }
+
     // Batch 2: a whole-order invoice leaves out the quantity returned before it was created, so its printed lines
     // must too (the stored amount is already net). With no such returns the lines are exactly the order's lines.
-    if (!replaced && !isDpBasedInvoice && invoice.so_id) {
+    if (!replaced && !isDpBasedInvoice && invoice.so_id && advanceLines.length === 0) {
       const state = await loadSoInvoicingState(supabase, invoice.so_id)
       if (state && state.returns.length > 0) {
         const asOf = Number.isNaN(invoiceMs) ? Number.NEGATIVE_INFINITY : invoiceMs
