@@ -6,7 +6,7 @@ import { replacedPrint } from "@/lib/eta/replaced-print"
 import { invoiceCustomerPo } from "@/lib/eta/customer-po"
 import { followLineOrder, sortSoLines } from "@/lib/line-order"
 import { lineKey } from "@/lib/return-lines"
-import { loadStandaloneLines } from "@/lib/invoicing"
+import { loadAdvanceLines, loadStandaloneLines } from "@/lib/invoicing"
 import { mergePrintItems } from "@/lib/merge-lines"
 
 export const dynamic = "force-dynamic"
@@ -85,6 +85,20 @@ export async function GET(_req: Request, { params }: { params: Promise<{ invoice
         (line: any) => lineKey(line.product_id, line.outsourced_name),
         "item_id",
       )
+    }
+
+    // An advance invoice (made from the sales order for chosen lines, owner 2026-12-21) prints the lines it stored.
+    if (!replaced && items.length === 0 && invoice.so_id) {
+      items = ((await loadAdvanceLines(supabase, [invoice.invoice_id])).get(invoice.invoice_id) || []).map((l) => ({
+        product_id: l.productId,
+        quantity: l.quantity,
+        unit_price: l.unitPrice,
+        total: Math.round(l.quantity * l.unitPrice * 100) / 100,
+        item_type: l.productId == null ? "outsourced" : null,
+        outsourced_name: l.productId == null ? l.name : null,
+        item_name_snapshot: l.name,
+        products: { product_name: l.name },
+      }))
     }
 
     // Fallback: fetch SO items if no DP items

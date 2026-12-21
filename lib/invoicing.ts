@@ -192,8 +192,9 @@ export interface SoInvoicingState {
     payment_type?: string | null
     payment_terms?: string | null
     installments?: number | null
+    status?: string | null
   }
-  soItems: { product_id: number | null; outsourced_name: string | null; quantity: number; unit_price?: number; total?: number | null }[]
+  soItems: { so_item_id?: number; product_id: number | null; outsourced_name: string | null; quantity: number; unit_price?: number; total?: number | null }[]
   /** every delivery permit of this sales order */
   permits: { permit_id: number; permit_no?: string; status: string; items: DpItem[] }[]
   /** every invoice attributable to this sales order (so_id = SO, or linked to one of its DPs) */
@@ -205,6 +206,8 @@ export interface SoInvoicingState {
     permit_ids: number[]
     /** accounts_receivable.created_at - decides which returns were already known when the invoice was priced */
     created_at?: string | null
+    /** an advance invoice (made from the sales order, no delivery permit; owner 2026-12-21): the lines it bills */
+    lines?: AdvanceLine[]
   }[]
   /** valid (non-rejected) return lines against this sales order's delivery permits */
   returns: ReturnLine[]
@@ -214,9 +217,28 @@ export interface SoInvoicingState {
   etaGoLiveError?: string
 }
 
+/** A line of an advance invoice (ar_invoice_lines with so_item_id / product_id): an order line and the units billed. */
+export interface AdvanceLine {
+  soItemId: number | null
+  productId: number | null
+  /** the product name, or the order line's own name when it has no product */
+  name: string
+  quantity: number
+  unitPrice: number
+}
+
 export type Verdict = { ok: true; newValue?: number } | { ok: false; status: number; error: string }
 
-const isSoLevelInvoice = (inv: SoInvoicingState["invoices"][number]) => inv.permit_ids.length === 0
+type StateInvoice = SoInvoicingState["invoices"][number]
+// An invoice on the sales order with no delivery permit: an advance invoice (it stores its lines) or an old
+// whole-order invoice (Workflow A, billed every line of the order).
+const isSoLevelInvoice = (inv: StateInvoice) => inv.permit_ids.length === 0
+/** An advance invoice: made from the sales order for chosen items and quantities, before (or without) delivery. */
+export const isAdvanceInvoice = (inv: StateInvoice) => isSoLevelInvoice(inv) && (inv.lines?.length || 0) > 0
+const isWholeOrderInvoice = (inv: StateInvoice) => isSoLevelInvoice(inv) && !isAdvanceInvoice(inv)
+const advanceKey = (line: AdvanceLine) => lineKey(line.productId, line.name)
+const advanceBilledLines = (inv: StateInvoice): BilledEtaLine[] =>
+  (inv.lines || []).map((l) => ({ line: { name: l.name, quantity: l.quantity, unitPrice: l.unitPrice }, productId: l.productId }))
 const ownPermitIds = (state: SoInvoicingState) => new Set(state.permits.map((p) => p.permit_id))
 
 // How much of an invoice counts against THIS sales order. A normal invoice counts in full; an invoice that
@@ -434,6 +456,7 @@ export function billedLinesForInvoice(
   opts: { merge?: boolean } = {},
 ): BilledEtaLine[] {
   const merge = opts.merge !== false
+  if (isAdvanceInvoice(inv)) return merge ? mergeBilledLines(advanceBilledLines(inv)) : advanceBilledLines(inv)
   if (!isSoLevelInvoice(inv)) {
     return merge ? dpInvoiceBilledLines(state, inv.permit_ids, invoiceAsOf(inv)) : dpInvoiceUnmergedLines(state, inv.permit_ids, invoiceAsOf(inv))
   }
@@ -452,7 +475,7 @@ function postGoLiveEtaLineCount(
   return invoices
     .filter((inv) => pricedPerLine(createdAt(inv), state.etaGoLiveAt))
     // the unmerged count: the larger, so an invoice stored before lines were merged still fits the slack
-    .reduce((n, inv) => n + (isSoLevelInvoice(inv) ? state.soItems.length : countedLines(dpInvoiceUnmergedLines(state, inv.permit_ids, invoiceAsOf(inv)).map((b) => b.line))), 0)
+    .reduce((n, inv) => n + (isAdvanceInvoice(inv) ? countedLines(advanceBilledLines(inv).map((b) => b.line)) : isSoLevelInvoice(inv) ? state.soItems.length : countedLines(dpInvoiceUnmergedLines(state, inv.permit_ids, invoiceAsOf(inv)).map((b) => b.line))), 0)
 }
 
 // Value of an item for `netQty` units (pro-rata of its stored line total).
@@ -466,6 +489,9 @@ function invoicedQtyByKey(state: SoInvoicingState, invoices: SoInvoicingState["i
   const map = new Map<string, number>()
   const own = ownPermitIds(state)
   for (const inv of invoices) {
+    for (const line of isAdvanceInvoice(inv) ? inv.lines || [] : []) {
+      map.set(advanceKey(line), (map.get(advanceKey(line)) || 0) + (Number(line.quantity) || 0))
+    }
     const asOf = invoiceAsOf(inv)
     for (const permitId of inv.permit_ids) {
       if (!own.has(permitId)) continue
@@ -491,8 +517,8 @@ function invoicedQtyByKey(state: SoInvoicingState, invoices: SoInvoicingState["i
 export function overBilledValue(state: SoInvoicingState): number {
   const returns = state.returns || []
   const pools = poolByKey(state, returnedByKey(returns))
-  const invoiced = invoicedQtyByKey(state, state.invoices.filter((i) => !isSoLevelInvoice(i)))
-  for (const inv of state.invoices.filter(isSoLevelInvoice)) {
+  const invoiced = invoicedQtyByKey(state, state.invoices.filter((i) => !isWholeOrderInvoice(i)))
+  for (const inv of state.invoices.filter(isWholeOrderInvoice)) {
     for (const [key, info] of poolByKey(state, returnedByKey(returns, { asOfMs: invoiceAsOf(inv) }))) {
       invoiced.set(key, (invoiced.get(key) || 0) + info.pool)
     }
@@ -539,10 +565,12 @@ export function evaluateSoInvoice(state: SoInvoicingState): Verdict {
 }
 
 // Workflow B guard for the permits `newPermitIds` (all belonging to this sales order).
-export function evaluateDpInvoice(state: SoInvoicingState, newPermitIds: number[]): Verdict {
+// `reissueOfPermits`: the corrected re-issue of an invoice made from these permits (spec §6.5a) - allowed even when the
+// order has an advance invoice since; the quantity and value checks below still apply.
+export function evaluateDpInvoice(state: SoInvoicingState, newPermitIds: number[], opts: { reissueOfPermits?: boolean } = {}): Verdict {
   const unreadable = goLiveUnreadable(state)
   if (unreadable) return unreadable
-  const full = state.invoices.filter(isSoLevelInvoice)
+  const full = state.invoices.filter(isWholeOrderInvoice)
   if (full.length > 0) {
     return {
       ok: false,
@@ -550,6 +578,8 @@ export function evaluateDpInvoice(state: SoInvoicingState, newPermitIds: number[
       error: `Sales order ${soLabel(state)} has already been invoiced in full (${invoiceLabels(full)}); its delivery permits cannot be invoiced again.`,
     }
   }
+  const advance = state.invoices.filter(isAdvanceInvoice)
+  if (advance.length > 0 && !opts.reissueOfPermits) return advanceRefusal(state, advance)
 
   const newPermits = state.permits.filter((p) => newPermitIds.includes(p.permit_id))
   const ordered = orderedByKey(state)
@@ -625,19 +655,167 @@ export function evaluateDpInvoice(state: SoInvoicingState, newPermitIds: number[
   return { ok: true, newValue }
 }
 
+// An order with an advance invoice is invoiced only from the order from then on (ruling 2026-12-21): its delivery
+// permits count as covered, and an invoice of a permit would bill units the advance invoice may already have billed.
+function advanceRefusal(state: SoInvoicingState, advance: SoInvoicingState["invoices"]): Verdict {
+  return {
+    ok: false,
+    status: 409,
+    error: `Sales order ${soLabel(state)} has an advance invoice (${invoiceLabels(advance)}). Invoice its remaining items from the sales order (Advance invoice), not from delivery permits.`,
+  }
+}
+
+/** Units already on advance invoices, per order line (so_item_id). */
+function advancedBySoItem(state: SoInvoicingState): Map<number, number> {
+  const out = new Map<number, number>()
+  for (const inv of state.invoices) {
+    if (!isAdvanceInvoice(inv)) continue
+    for (const l of inv.lines || []) if (l.soItemId != null) out.set(Number(l.soItemId), (out.get(Number(l.soItemId)) || 0) + (Number(l.quantity) || 0))
+  }
+  return out
+}
+
+/** One line of an advance-invoice request: an order line (sales_order_items.so_item_id) and the units to bill now. */
+export interface AdvanceRequestLine {
+  soItemId: number
+  quantity: number
+}
+export type AdvanceVerdict = { ok: true; newValue: number; lines: AdvanceLine[] } | { ok: false; status: number; error: string }
+
+/**
+ * Advance invoice (owner 2026-12-21: "get the money first and then we deliver"): chosen order lines and quantities,
+ * with or without a delivery permit. Per item, everything invoiced (permit invoices, earlier advance invoices and this
+ * one) may not pass what was ordered less what came back; in value, the order total. Priced like a permit invoice:
+ * the order line's unit price, the order's discount rate, VAT per line once the e-invoice rule is live.
+ * `productNames`: product_id -> name, for the lines of stock items (their order line has no name of its own).
+ */
+export function evaluateAdvanceInvoice(state: SoInvoicingState, request: AdvanceRequestLine[], productNames: Map<number, string> = new Map()): AdvanceVerdict {
+  const unreadable = goLiveUnreadable(state)
+  if (unreadable && !unreadable.ok) return unreadable
+  const full = state.invoices.filter(isWholeOrderInvoice)
+  if (full.length > 0) return { ok: false, status: 409, error: `Sales order ${soLabel(state)} has already been invoiced in full (${invoiceLabels(full)}).` }
+  if (!Array.isArray(request) || request.length === 0) return { ok: false, status: 400, error: "Choose at least one item and the quantity to invoice." }
+
+  const lines: AdvanceLine[] = []
+  const billed: BilledEtaLine[] = []
+  const advanced = advancedBySoItem(state)
+  const requested = new Map<string, { qty: number; name: string }>()
+  const seen = new Set<number>()
+  let raw = 0
+  for (const req of request) {
+    const soItemId = Number(req?.soItemId)
+    const qty = Number(req?.quantity)
+    const item = state.soItems.find((i) => i.so_item_id != null && Number(i.so_item_id) === soItemId)
+    if (!item) return { ok: false, status: 400, error: `Line #${req?.soItemId} is not on sales order ${soLabel(state)}.` }
+    const name = (item.product_id != null ? productNames.get(item.product_id) : null) || item.outsourced_name || `#${soItemId}`
+    if (seen.has(soItemId)) return { ok: false, status: 400, error: `"${name}" is listed twice; enter each line once.` }
+    seen.add(soItemId)
+    if (!Number.isFinite(qty) || qty <= QTY_EPSILON) return { ok: false, status: 400, error: `"${name}": enter a quantity above 0.` }
+    const lineQty = Number(item.quantity) || 0
+    if (qty > lineQty + QTY_EPSILON) return { ok: false, status: 409, error: `"${name}": ${qty} requested, but the order line has ${lineQty}.` }
+    // per order line: a second line of the same product at another price is billed at its own price
+    const onLine = advanced.get(soItemId) || 0
+    if (onLine + qty > lineQty + QTY_EPSILON) {
+      return { ok: false, status: 409, error: `"${name}": ${qty} requested, but only ${round2(Math.max(lineQty - onLine, 0))} of ${lineQty} on this order line remain (${round2(onLine)} already on advance invoices).` }
+    }
+    const unitPrice = etaUnitPrice(item)
+    const line: AdvanceLine = { soItemId, productId: item.product_id ?? null, name: item.product_id != null ? name : item.outsourced_name || name, quantity: qty, unitPrice }
+    lines.push(line)
+    billed.push({ line: { name: line.name, quantity: qty, unitPrice }, productId: line.productId })
+    raw += lineQty > 0 ? (itemRawTotal(item) * qty) / lineQty : 0
+    const key = lineKey(item.product_id, item.outsourced_name)
+    const entry = requested.get(key) || { qty: 0, name }
+    entry.qty += qty
+    requested.set(key, entry)
+  }
+
+  const prior = invoicedQtyByKey(state, state.invoices)
+  const pools = poolByKey(state, returnedByKey(state.returns || []))
+  for (const [key, { qty, name }] of requested) {
+    const info = pools.get(key)
+    if (!info) return { ok: false, status: 409, error: `"${name}" is not an item on sales order ${soLabel(state)}.` }
+    const already = prior.get(key) || 0
+    if (already + qty > info.pool + QTY_EPSILON) {
+      const returnedNote = info.returned > 0 ? ` (${info.returned} returned)` : ""
+      return {
+        ok: false,
+        status: 409,
+        error: `"${name}": ${qty} requested, but only ${round2(Math.max(info.pool - already, 0))} of ${info.ordered} ordered remain to be invoiced${returnedNote} on sales order ${soLabel(state)}.`,
+      }
+    }
+  }
+
+  const eta = pricedPerLine(nowIso(), state.etaGoLiveAt)
+  const newValue = eta
+    ? etaLines(mergeBilledLines(billed).map((b) => b.line), stateDiscountRate(state)).totals.total
+    : netInvoiceValue(raw, soDiscountBase(state.soItems, state.so.subtotal), state.so.discount_amount)
+  const priorValue = state.invoices.reduce((sum, inv) => sum + invoiceShare(state, inv), 0)
+  const billableTotal = effectiveOrderTotal(state, state.returns || [], { eta })
+  const tolerance = eta
+    ? etaCheckTolerance(state.soItems.length, postGoLiveEtaLineCount(state, state.invoices) + countedLines(billed.map((b) => b.line))) + ETA_COMPARE_EPSILON
+    : MONEY_TOLERANCE
+  if (priorValue + newValue > billableTotal + tolerance) {
+    return {
+      ok: false,
+      status: 409,
+      error: `Invoicing ${round2(newValue)} would exceed sales order ${soLabel(state)} (billable total ${round2(billableTotal)}, already invoiced ${round2(priorValue)}).`,
+    }
+  }
+  return { ok: true, newValue: round2(newValue), lines }
+}
+
+/** A line of the advance-invoice window: what the order line has and how much of it can still be invoiced. */
+export interface AdvanceOption {
+  soItemId: number
+  name: string
+  ordered: number
+  /** units of this line still free to invoice (per item: ordered less returned less invoiced, first lines first) */
+  left: number
+  unitPrice: number
+}
+
+/** What each order line can still put on an advance invoice; empty when the order was invoiced in full the old way. */
+export function advanceOptions(state: SoInvoicingState, productNames: Map<number, string> = new Map()): AdvanceOption[] {
+  if (state.invoices.some(isWholeOrderInvoice)) return []
+  const prior = invoicedQtyByKey(state, state.invoices)
+  const pools = poolByKey(state, returnedByKey(state.returns || []))
+  const free = new Map<string, number>()
+  for (const [key, info] of pools) free.set(key, Math.max(0, info.pool - (prior.get(key) || 0)))
+  const advanced = advancedBySoItem(state)
+  const out: AdvanceOption[] = []
+  for (const item of state.soItems) {
+    if (item.so_item_id == null) continue
+    const key = lineKey(item.product_id, item.outsourced_name)
+    const qty = Number(item.quantity) || 0
+    const left = Math.min(Math.max(0, qty - (advanced.get(Number(item.so_item_id)) || 0)), free.get(key) || 0)
+    free.set(key, (free.get(key) || 0) - left)
+    out.push({
+      soItemId: Number(item.so_item_id),
+      name: (item.product_id != null ? productNames.get(item.product_id) : null) || item.outsourced_name || `#${item.so_item_id}`,
+      ordered: qty,
+      left: round2(left),
+      unitPrice: etaUnitPrice(item),
+    })
+  }
+  return out
+}
+
 // Post-insert safety net. `myInvoiceId` is the invoice this request just created. Only invoices with an id
 // LOWER than mine can displace me, so of any set of racing requests the lowest id always survives.
-export function evaluateAfterInsert(state: SoInvoicingState, myInvoiceId: number): Verdict {
+export function evaluateAfterInsert(state: SoInvoicingState, myInvoiceId: number, opts: { reissueOfPermits?: boolean } = {}): Verdict {
   const unreadable = goLiveUnreadable(state)
   if (unreadable) return unreadable
   const mine = state.invoices.find((i) => i.invoice_id === myInvoiceId)
   const earlier = state.invoices.filter((i) => i.invoice_id < myInvoiceId)
   const considered = state.invoices.filter((i) => i.invoice_id <= myInvoiceId)
 
-  if (mine && isSoLevelInvoice(mine) && earlier.length > 0) {
+  if (mine && isWholeOrderInvoice(mine) && earlier.length > 0) {
     return { ok: false, status: 409, error: `Sales order ${soLabel(state)} was invoiced at the same time by another request (${invoiceLabels(earlier)}).` }
   }
-  const earlierFull = earlier.filter(isSoLevelInvoice)
+  // a delivery-permit invoice is never made once the order has an advance invoice (evaluateDpInvoice)
+  const earlierAdvance = earlier.filter(isAdvanceInvoice)
+  if (mine && !isSoLevelInvoice(mine) && earlierAdvance.length > 0 && !opts.reissueOfPermits) return advanceRefusal(state, earlierAdvance)
+  const earlierFull = earlier.filter(isWholeOrderInvoice)
   if (earlierFull.length > 0) {
     return { ok: false, status: 409, error: `Sales order ${soLabel(state)} was invoiced in full at the same time (${invoiceLabels(earlierFull)}).` }
   }
@@ -684,7 +862,7 @@ export async function loadSoInvoicingState(db: Db, soId: number): Promise<SoInvo
   const so = must(
     await db
       .from("sales_orders")
-      .select("so_id, so_number, customer_id, total, subtotal, discount_amount, payment_type, payment_terms, installments, so_type, notes")
+      .select("so_id, so_number, customer_id, status, total, subtotal, discount_amount, payment_type, payment_terms, installments, so_type, notes")
       .eq("so_id", soId)
       .maybeSingle(),
     "load sales order",
@@ -692,7 +870,7 @@ export async function loadSoInvoicingState(db: Db, soId: number): Promise<SoInvo
   if (!so) return null
 
   const soItems = must(
-    await db.from("sales_order_items").select("product_id, outsourced_name, quantity, unit_price, total").eq("so_id", soId),
+    await db.from("sales_order_items").select("so_item_id, product_id, outsourced_name, quantity, unit_price, total").eq("so_id", soId),
     "load sales order items",
   ) as any[]
   const permitRows = must(
@@ -731,6 +909,9 @@ export async function loadSoInvoicingState(db: Db, soId: number): Promise<SoInvo
   const allLinks = allIds.length
     ? (must(await db.from("invoice_delivery_permits").select("invoice_id, permit_id").in("invoice_id", allIds), "load all invoice links") as any[])
     : []
+  // the lines of the order's invoices without a delivery permit: an advance invoice stores what it bills
+  const soLevelIds = allIds.filter((id) => !allLinks.some((l) => l.invoice_id === id))
+  const advanceLines = await loadAdvanceLines(db, soLevelIds)
 
   return {
     so: {
@@ -740,6 +921,7 @@ export async function loadSoInvoicingState(db: Db, soId: number): Promise<SoInvo
       discount_amount: Number(so.discount_amount) || 0,
     },
     soItems: soItems.map((i) => ({
+      ...(i.so_item_id != null ? { so_item_id: Number(i.so_item_id) } : {}),
       product_id: i.product_id,
       outsourced_name: i.outsourced_name,
       quantity: Number(i.quantity) || 0,
@@ -759,10 +941,42 @@ export async function loadSoInvoicingState(db: Db, soId: number): Promise<SoInvo
       amount: Number(r.amount) || 0,
       permit_ids: allLinks.filter((l) => l.invoice_id === r.invoice_id).map((l) => l.permit_id),
       created_at: r.created_at ?? null,
+      ...(advanceLines.has(r.invoice_id) ? { lines: advanceLines.get(r.invoice_id) } : {}),
     })),
     returns,
     ...(await goLiveFields(db)),
   }
+}
+
+// Missing table or column (scripts/sql/2026-12-21-advance-invoice-lines.sql not applied yet): no advance lines.
+const isMissingSchema = (error: any) => ["42P01", "42703", "PGRST204", "PGRST205"].includes(String(error?.code || ""))
+
+/** The advance-invoice lines of the given invoices, by invoice id (lines with neither an order line nor a product are not advance lines). */
+export async function loadAdvanceLines(db: Db, invoiceIds: number[]): Promise<Map<number, AdvanceLine[]>> {
+  const out = new Map<number, AdvanceLine[]>()
+  if (invoiceIds.length === 0) return out
+  const { data, error } = await db
+    .from("ar_invoice_lines")
+    .select("invoice_id, line_no, description, quantity, unit_price, so_item_id, product_id")
+    .in("invoice_id", invoiceIds)
+  if (error) {
+    if (isMissingSchema(error)) return out
+    throw new Error(`load invoice lines: ${error.message || error}`)
+  }
+  const rows = [...(data || [])].sort((a: any, b: any) => (Number(a.line_no) || 0) - (Number(b.line_no) || 0))
+  for (const row of rows) {
+    if (row.so_item_id == null && row.product_id == null) continue
+    const list = out.get(row.invoice_id) || []
+    list.push({
+      soItemId: row.so_item_id != null ? Number(row.so_item_id) : null,
+      productId: row.product_id != null ? Number(row.product_id) : null,
+      name: String(row.description ?? ""),
+      quantity: Number(row.quantity) || 0,
+      unitPrice: Number(row.unit_price) || 0,
+    })
+    out.set(row.invoice_id, list)
+  }
+  return out
 }
 
 // The go-live setting for a loaded state. A read failure is recorded, not thrown: only creating an invoice needs it
@@ -938,16 +1152,19 @@ export interface CreateInvoiceOptions {
   manualNumber?: string | null
 }
 
-async function rollbackInvoice(db: Db, invoiceId: number) {
+/** Returns false when the invoice row itself could not be deleted (it is still there). */
+async function rollbackInvoice(db: Db, invoiceId: number): Promise<boolean> {
   const steps: [string, any][] = [
     ["unlink delivery permits", await db.from("invoice_delivery_permits").delete().eq("invoice_id", invoiceId)],
     ["clear delivery_permits.invoice_id", await db.from("delivery_permits").update({ invoice_id: null }).eq("invoice_id", invoiceId)],
+    ["delete invoice lines", await db.from("ar_invoice_lines").delete().eq("invoice_id", invoiceId)],
     ["delete invoice", await db.from("accounts_receivable").delete().eq("invoice_id", invoiceId)],
   ]
   for (const [what, res] of steps) {
     if (res.error) console.error(`[invoicing] ROLLBACK FAILED (${what}) for invoice ${invoiceId}: ${res.error.message}. Manual review needed.`)
   }
   await releaseSlotOfInvoice(db, invoiceId)
+  return !steps[steps.length - 1][1].error
 }
 
 export interface WorkflowResult {
@@ -1047,6 +1264,132 @@ export async function createSoInvoice(db: Db, soId: number, options: CreateInvoi
     }
   } catch (error: any) {
     console.error("Error creating invoice from SO:", error)
+    return failure(500, error?.message || "Failed to create invoice")
+  }
+}
+
+// ---- Advance invoice: sales order -> invoice for chosen lines, no delivery permit (owner 2026-12-21) ----------
+// Sales orders that cannot be invoiced yet (still waiting for approval) or any more (cancelled).
+// Only approved orders can be invoiced in advance (allow-list: quotations and orders awaiting approval cannot).
+const ADVANCE_INVOICEABLE_ORDER = ["accountant_approved", "approved", "ready_for_delivery", "shipped", "delivered"]
+
+/** product_id -> product name for the stock lines of the order (advance-invoice lines carry the product's name). */
+export async function loadProductNames(db: Db, state: SoInvoicingState): Promise<Map<number, string>> {
+  const productIds = [...new Set(state.soItems.map((i) => i.product_id).filter((id): id is number => id != null))]
+  const products = productIds.length
+    ? (must(await db.from("products").select("product_id, product_name").in("product_id", productIds), "load products") as any[])
+    : []
+  return new Map<number, string>(products.map((p) => [Number(p.product_id), String(p.product_name || "")]))
+}
+
+export async function createAdvanceInvoice(
+  db: Db,
+  soId: number,
+  request: AdvanceRequestLine[],
+  options: CreateInvoiceOptions = {},
+): Promise<WorkflowResult> {
+  try {
+    const state = await loadSoInvoicingState(db, soId)
+    if (!state) return failure(404, "Sales order not found")
+    if (!ADVANCE_INVOICEABLE_ORDER.includes(String(state.so.status || "").toLowerCase())) {
+      return failure(409, `Sales order ${soLabel(state)} is ${state.so.status}: only an approved sales order can be invoiced.`)
+    }
+
+    // An order with an open correction (spec §6.5a): this invoice is its reissue, when the old one was made from the order.
+    const corrections = await openCorrectionsForOrder(db, soId)
+    if (corrections.length > 1) return failure(409, `Sales order ${soLabel(state)} has more than one invoice being corrected. Create each new invoice from its own delivery permits.`, { code: "REISSUE_AMBIGUOUS" })
+    const correction = corrections[0] || null
+    if (correction && correction.permitIds.length > 0) {
+      const old = correction.invoiceNumber || `#${correction.invoiceId}`
+      return failure(409, `${old} was made from delivery permits. Create the corrected invoice from the same delivery permits.`, {
+        code: "REISSUE_USE_PERMITS",
+        errorAr: `الفاتورة ${old} صدرت من أذون تسليم. أنشئ الفاتورة المصححة من أذون التسليم نفسها.`,
+      })
+    }
+
+    const names = await loadProductNames(db, state)
+    const verdict = evaluateAdvanceInvoice(state, request, names)
+    if (!verdict.ok) return failure(verdict.status, verdict.error)
+    if (correction) {
+      const overpaid = options.confirmOverpaid === true ? null : overpaidRefusal(correction, verdict.newValue)
+      if (overpaid) return overpaid
+    }
+
+    const paymentType = state.so.payment_type || state.so.payment_terms || "cash"
+    const row = {
+      customer_id: state.so.customer_id,
+      so_id: state.so.so_id,
+      invoice_date: new Date().toISOString().split("T")[0],
+      due_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
+      amount: verdict.newValue,
+      collected_amount: 0,
+      payment_terms: paymentType,
+      installment_months: resolveInstallmentCount(paymentType, state.so.installments) || 1,
+      months_paid: 0,
+      status: "pending",
+    }
+    const invoiceCode = invoiceCodeForOrders([state.so as any])
+    const manualNumber = options.manualNumber ?? null
+    let invoice: any
+    try {
+      invoice = correction
+        ? await insertReissue(db, correction, row, [], manualNumber, options.confirmOverpaid === true, invoiceCode)
+        : await insertInvoice(db, row, manualNumber, invoiceCode)
+    } catch (error) {
+      if (error instanceof InvoiceNumberTaken) return failure(409, error.message, { code: "NUMBER_TAKEN" })
+      const refused = reissueRefusal(error)
+      if (refused) return refused
+      throw error
+    }
+    const takeBack = async () => (correction ? undoReissue(db, invoice.invoice_id, []) : rollbackInvoice(db, invoice.invoice_id))
+
+    const { error: linesError } = await db.from("ar_invoice_lines").insert(
+      verdict.lines.map((l, i) => ({
+        invoice_id: invoice.invoice_id,
+        line_no: i + 1,
+        description: l.name,
+        quantity: l.quantity,
+        unit_price: l.unitPrice,
+        line_total: round2(l.quantity * l.unitPrice),
+        so_item_id: l.soItemId,
+        product_id: l.productId,
+      })),
+    )
+    if (linesError) {
+      const undone = await takeBack()
+      const why = isMissingSchema(linesError)
+        ? "The database update for advance invoices (scripts/sql/2026-12-21-advance-invoice-lines.sql) has not been applied yet."
+        : `Could not save the invoice lines: ${linesError.message || linesError}`
+      return failure(undone ? 503 : 500, undone ? why : `${why} The new invoice could not be taken back; contact an administrator.`, undone ? { code: "ADVANCE_LINES_FAILED" } : { partialFailure: true })
+    }
+
+    // Safety net against a concurrent request: the lowest invoice_id wins.
+    const after = await loadSoInvoicingState(db, soId)
+    const check = after ? evaluateAfterInsert(after, invoice.invoice_id) : ({ ok: true } as Verdict)
+    if (!check.ok) {
+      if (!(await takeBack())) return failure(500, `${check.error} The new invoice could not be taken back; contact an administrator.`, { partialFailure: true })
+      return failure(check.status, check.error)
+    }
+
+    const customer = state.so.customer_id
+      ? must(await db.from("customers").select("customer_name").eq("customer_id", state.so.customer_id).maybeSingle(), "load customer")
+      : null
+    return {
+      status: 200,
+      body: {
+        ...invoice,
+        invoiceNumber: invoice.invoice_number,
+        customerId: invoice.customer_id,
+        customerName: customer?.customer_name,
+        soId: invoice.so_id,
+        soNumber: state.so.so_number,
+        advance: true,
+        lines: verdict.lines,
+        ...(correction ? { replacesInvoiceId: correction.invoiceId, replacesInvoiceNumber: correction.invoiceNumber } : {}),
+      },
+    }
+  } catch (error: any) {
+    console.error("Error creating advance invoice:", error)
     return failure(500, error?.message || "Failed to create invoice")
   }
 }
@@ -1200,6 +1543,14 @@ export async function createDpInvoices(db: Db, permitIds: number[], manualNumber
     // the order decides the code, so a corrected-and-reissued maintenance invoice stays MINV
     const invoiceCode = invoiceCodeForOrders(groupSoIds.map((id) => orderById.get(id)))
 
+    // An advance invoice being corrected is reissued from the sales order, like it was made (its lines are stored).
+    if (correction && correction.permitIds.length === 0 && (await loadAdvanceLines(db, [correction.invoiceId])).size > 0) {
+      const old = correction.invoiceNumber || `#${correction.invoiceId}`
+      return failure(409, `${old} is an advance invoice made from the sales order. Create the corrected invoice from the sales order (Advance invoice).`, {
+        code: "REISSUE_USE_ORDER",
+        errorAr: `الفاتورة ${old} فاتورة مقدمة صدرت من أمر البيع. أنشئ الفاتورة المصححة من أمر البيع (فاتورة مقدمة).`,
+      })
+    }
     // The reissue takes over every delivery permit of the old invoice (its links move to the new invoice).
     if (correction) {
       // a whole-order invoice (no links) covered every permit of its order (P16)
@@ -1227,7 +1578,7 @@ export async function createDpInvoices(db: Db, permitIds: number[], manualNumber
       const state = await loadSoInvoicingState(db, soId)
       if (!state) return failure(404, "Sales order not found")
       const ids = group.filter((p) => p.sales_order_id === soId).map((p) => p.permit_id)
-      const verdict = evaluateDpInvoice(state, ids)
+      const verdict = evaluateDpInvoice(state, ids, { reissueOfPermits: !!correction && correction.permitIds.length > 0 })
       if (!verdict.ok) return correction && isNothingToInvoice(verdict.error) ? nothingLeftRefusal(correction) : failure(verdict.status, verdict.error)
       amount += verdict.newValue || 0
       states.set(soId, state)
@@ -1264,7 +1615,7 @@ export async function createDpInvoices(db: Db, permitIds: number[], manualNumber
       }
       for (const soId of groupSoIds) {
         const after = await loadSoInvoicingState(db, soId)
-        const check = after ? evaluateAfterInsert(after, invoice.invoice_id) : ({ ok: true } as Verdict)
+        const check = after ? evaluateAfterInsert(after, invoice.invoice_id, { reissueOfPermits: correction.permitIds.length > 0 }) : ({ ok: true } as Verdict)
         if (!check.ok) {
           if (!(await undoReissue(db, invoice.invoice_id, correction.permitIds))) {
             return failure(500, `${check.error} The new invoice could not be taken back; contact an administrator.`, { partialFailure: true })

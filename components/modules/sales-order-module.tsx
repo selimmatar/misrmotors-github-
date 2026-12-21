@@ -55,6 +55,7 @@ import {
   ChevronDown,
   LayoutDashboard,
   MoreHorizontal,
+  Receipt,
 } from "lucide-react"
 import {
   PaymentTypeSelector,
@@ -72,6 +73,7 @@ import { QuotationRequestUploadWidget } from "@/components/sales-order/quotation
 import { SalesOrderMaintenanceTab } from "@/components/sales-order/maintenance-tab"
 import { MaintenanceApprovalTab } from "@/components/sales/maintenance-approval-tab"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { AdvanceInvoiceDialog } from "@/components/sales/advance-invoice-dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Textarea } from "@/components/ui/textarea"
 import { ProductSearchCombobox } from "@/components/product-search-combobox"
@@ -131,6 +133,9 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
   const [editingOrder, setEditingOrder] = useState<SalesOrder | null>(null)
   // "Send to customer" (owner request 2026-11-27): the order whose e-mail window is open
   const [sendingOrderId, setSendingOrderId] = useState<number | null>(null)
+  // Advance invoice (owner 2026-12-21): invoice order lines before delivery; accountant, CEO and admin
+  const [advanceOrder, setAdvanceOrder] = useState<any | null>(null)
+  const canAdvanceInvoice = userRole === "accountant" || userRole === "ceo" || userRole === "admin"
   const [overviewOrder, setOverviewOrder] = useState<any | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
   const [aiInsights, setAiInsights] = useState<any>(null)
@@ -1908,6 +1913,14 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
             <DropdownMenuItem onSelect={() => handlePrintSalesOrder(order)}>{t("so.print-plain")}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => handlePrintSalesOrder(order, "status")}>{t("so.print-delivery-status")}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => handlePrintSalesOrder(order, "delivered")}>{t("so.print-delivered-only")}</DropdownMenuItem>
+            {canAdvanceInvoice && !dpBlocked && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setAdvanceOrder(order)}>
+                  <Receipt className="w-4 h-4 me-2" /> {t("adv.menu")}
+                </DropdownMenuItem>
+              </>
+            )}
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => setSendingOrderId(Number(order.so_id || order.id))}>
               <Mail className="w-4 h-4 me-2" /> {t("send.to-customer")}
@@ -2445,6 +2458,15 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
           onNewDp={() => handleOpenCreateDpDialog(overviewOrder)}
           onOpenOrder={() => setSelectedOrder(overviewOrder)}
           onPrint={() => handlePrintSalesOrder(overviewOrder, "status")}
+        />
+      )}
+      {advanceOrder && Number(advanceOrder.so_id || advanceOrder.id) > 0 && (
+        <AdvanceInvoiceDialog
+          soId={Number(advanceOrder.so_id || advanceOrder.id)}
+          soNumber={advanceOrder.soNumber || advanceOrder.so_number}
+          open
+          onOpenChange={(o) => !o && setAdvanceOrder(null)}
+          onCreated={() => setAdvanceOrder(null)}
         />
       )}
       {sendingOrderId !== null && (

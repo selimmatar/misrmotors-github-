@@ -17,7 +17,8 @@
 // return: never below what the customer keeps), and the customer when no other invoice of the order still counts;
 // removing a kept line or turning it into another item stays refused. Lines on other permits stay locked.
 import { isSOFullyDelivered } from "./delivery-status"
-import { computeWholeOrderAmount, loadSoInvoicingState } from "./invoicing"
+import { computeWholeOrderAmount, loadAdvanceLines, loadSoInvoicingState } from "./invoicing"
+import { excludeReplaced } from "./ar-live"
 import { DELIVERED_PERMIT_STATUSES, lineKey, loadReturnLines, returnedByKey } from "./return-lines"
 
 type Db = any // supabase-js client (or a test double)
@@ -36,6 +37,45 @@ function incomingKey(item: any): string {
   return lineKey(Number.isNaN(productId as number) ? null : productId, name)
 }
 
+// An advance invoice (lib/invoicing.ts, owner 2026-12-21) bills chosen order lines: while it counts, a line it billed
+// keeps its price and the item may not go below the quantity it billed (correct the invoice first to change it).
+async function checkAdvanceInvoiced(db: Db, soId: number, soLabel: string, items: any[] | undefined): Promise<SoEditVerdict | null> {
+  if (!items) return null
+  const invoices = must(await excludeReplaced(db.from("accounts_receivable").select("invoice_id, invoice_number").eq("so_id", soId)), "load invoices") as any[]
+  if (invoices.length === 0) return null
+  const lines = await loadAdvanceLines(db, invoices.map((i) => i.invoice_id))
+  if (lines.size === 0) return null
+  const billed = new Map<string, { qty: number; name: string; invoices: Set<string> }>()
+  const priceBySoItem = new Map<number, number>()
+  for (const inv of invoices) {
+    for (const l of lines.get(inv.invoice_id) || []) {
+      const key = lineKey(l.productId, l.name)
+      const entry = billed.get(key) || { qty: 0, name: l.name, invoices: new Set<string>() }
+      entry.qty += l.quantity
+      entry.invoices.add(inv.invoice_number || `#${inv.invoice_id}`)
+      billed.set(key, entry)
+      if (l.soItemId != null) priceBySoItem.set(l.soItemId, l.unitPrice)
+    }
+  }
+  const after = new Map<string, number>()
+  for (const item of items) after.set(incomingKey(item), (after.get(incomingKey(item)) || 0) + (Number(item?.quantity) || 0))
+  for (const [key, { qty, name, invoices: nums }] of billed) {
+    if ((after.get(key) || 0) + EPS < qty) {
+      return { ok: false, status: 409, error: `"${name}": ${qty} of it was billed on advance invoice ${[...nums].join(", ")} of ${soLabel}; the order cannot go below that. Correct the invoice first.` }
+    }
+  }
+  for (const item of items) {
+    const id = Number(item?.id ?? item?.so_item_id ?? item?.soItemId)
+    const price = item?.unitPrice ?? item?.unit_price
+    if (!priceBySoItem.has(id) || price === undefined || price === null || price === "") continue
+    if (Math.abs(Number(price) - priceBySoItem.get(id)!) > 0.005) {
+      const key = incomingKey(item)
+      return { ok: false, status: 409, error: `"${billed.get(key)?.name || "This line"}" was billed on an advance invoice of ${soLabel}; its price cannot be changed. Correct the invoice first.` }
+    }
+  }
+  return null
+}
+
 export async function validateSoEdit(
   db: Db,
   soId: number,
@@ -44,6 +84,8 @@ export async function validateSoEdit(
   const correction = input.correction || null
   const so = must(await db.from("sales_orders").select("so_id, so_number, customer_id").eq("so_id", soId).maybeSingle(), "load sales order")
   if (!so) return { ok: true } // the route reports "not found" itself
+  const advanced = await checkAdvanceInvoiced(db, soId, so.so_number || `#${so.so_id}`, input.items)
+  if (advanced) return advanced
 
   // A rejected permit never ships, so it holds nothing back (owner request, 2026-11-11).
   const permits = (must(await db.from("delivery_permits").select("permit_id, status").eq("sales_order_id", soId), "load delivery permits") as any[])
