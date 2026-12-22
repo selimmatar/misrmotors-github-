@@ -1,0 +1,196 @@
+// Attendance, CEO side and the worker link (spec 2026-12-22 §5.2–5.4): who may see it, matching device numbers,
+// links, fixes that never delete, and the day built from the device + the link + job cards.
+import test from "node:test"
+import assert from "node:assert/strict"
+import { FakeDb } from "./fake-db"
+import { runAction } from "../attendance/actions"
+import { checkPress, findLinkWorker, pressGate, savePress, todayPunches } from "../attendance/link"
+import { employeePeriod, periodBoard, todayBoard, unmatchedPins, attendanceReady } from "../attendance/board"
+import { monthLines, periodLine, todayLine } from "../../components/attendance/view"
+import { attendanceAllowed } from "../attendance/access"
+import { hashSecret } from "../maintenance-photos"
+
+const NOW = new Date("2026-12-23T14:30:00Z") // 16:30 Cairo, Wednesday
+const seed = () =>
+  new FakeDb({
+    hr_employees: [
+      { employee_id: 1, full_name: "سامي عادل", employee_number: "EMP-T-1", employment_status: "active" },
+      { employee_id: 4, full_name: "رامي سعيد", employee_number: "EMP-T-4", employment_status: "active" },
+      { employee_id: 9, full_name: "Old", employment_status: "terminated" },
+    ],
+    attendance_devices: [{ id: 1, serial_no: "MB20ABC", status: "pending" }],
+    attendance_profiles: [],
+    attendance_punches: [
+      { id: 1, source: "device", device_id: 1, device_pin: "1", employee_id: null, punched_at: "2026-12-23T07:05:00Z" },
+    ],
+    attendance_device_users: [{ id: 1, device_id: 1, device_pin: "1", name: "SAMI" }],
+    attendance_day_notes: [],
+    attendance_holidays: [],
+    attendance_raw_requests: [],
+  })
+const act = (db: FakeDb, body: any) => runAction(db, body, 7, "https://misrmotors.app", NOW)
+const asRoles = (roles: string) => new Request("https://x/api/hr/attendance", { headers: { "x-mm-roles": roles } })
+
+test("only CEO and admin: the accountant is refused even with logins off", () => {
+  const before = process.env.AUTH_MODE
+  process.env.AUTH_MODE = "on"
+  assert.equal(attendanceAllowed(asRoles("ceo")), true)
+  assert.equal(attendanceAllowed(asRoles("admin")), true)
+  assert.equal(attendanceAllowed(asRoles("accountant")), false)
+  assert.equal(attendanceAllowed(asRoles("")), false)
+  process.env.AUTH_MODE = "off"
+  assert.equal(attendanceAllowed(asRoles("accountant")), false)
+  process.env.AUTH_MODE = before
+})
+
+test("approve the device; match a device number: earlier scans move to the employee", async () => {
+  const db = seed()
+  assert.deepEqual(await act(db, { action: "approve_device", device_id: 1, name: "المكتب" }), { ok: true })
+  assert.equal(db.tables.attendance_devices[0].status, "active")
+  assert.equal(db.tables.attendance_devices[0].approved_by, 7)
+  assert.deepEqual((await unmatchedPins(db)).map((u) => [u.devicePin, u.deviceName, u.count]), [["1", "SAMI", 1]])
+  assert.deepEqual(await act(db, { action: "save_profile", employee_id: 1, device_pin: "1", work_group: "field" }), { ok: true })
+  assert.equal(db.tables.attendance_punches[0].employee_id, 1)
+  assert.deepEqual(await unmatchedPins(db), [])
+  const taken = await act(db, { action: "save_profile", employee_id: 4, device_pin: "1" })
+  assert.equal(taken.ok, false)
+  assert.equal((taken as any).error, "pin_taken")
+  assert.equal((await act(db, { action: "save_profile", employee_id: 4, device_pin: "12a" })).ok, false)
+})
+
+test("link: made once, works, stops; a stopped or terminated link finds nobody", async () => {
+  const db = seed()
+  const made: any = await act(db, { action: "make_link", employee_id: 4 })
+  assert.equal(made.ok, true)
+  const secret = String(made.url).split("/a/")[1]
+  assert.match(made.url, /^https:\/\/misrmotors\.app\/a\/[A-Za-z0-9_-]{32}$/)
+  assert.equal(db.tables.attendance_profiles[0].link_secret_hash, hashSecret(secret))
+  assert.deepEqual(await findLinkWorker(db, secret), { employeeId: 4, name: "رامي سعيد" })
+  await act(db, { action: "stop_link", employee_id: 4 })
+  assert.equal(await findLinkWorker(db, secret), null)
+  assert.equal(await findLinkWorker(db, "short"), null)
+  const again: any = await act(db, { action: "make_link", employee_id: 4 })
+  assert.equal(await findLinkWorker(db, secret), null) // the old address is dead
+  assert.ok(await findLinkWorker(db, String(again.url).split("/a/")[1]))
+})
+
+test("press: needs a button and a real location; double tap is one press; server time", async () => {
+  assert.deepEqual(checkPress({ direction: "in", lat: "30.05", lng: "31.24", accuracy: "12" }), {
+    ok: true,
+    direction: "in",
+    lat: 30.05,
+    lng: 31.24,
+    accuracy: 12,
+  })
+  assert.equal(checkPress({ direction: "in", lat: "", lng: "31", accuracy: "" }).ok, false)
+  assert.equal(checkPress({ direction: "in", lat: "0", lng: "0", accuracy: "" }).ok, false)
+  assert.equal(checkPress({ direction: "sideways", lat: "30", lng: "31", accuracy: "" }).ok, false)
+  const db = seed()
+  const press = checkPress({ direction: "out", lat: "30.05", lng: "31.24", accuracy: "8" })
+  assert.ok(press.ok)
+  if (!press.ok) return
+  assert.deepEqual(await pressGate(db, 4, "out", NOW), { kind: "go" })
+  assert.equal(await savePress(db, 4, press, { path: "attendance/4/x.jpg", type: "image/jpeg" }, NOW), "16:30")
+  const row = db.tables.attendance_punches.find((p) => p.source === "link")
+  assert.equal(row?.punched_at, NOW.toISOString())
+  assert.equal(row?.lat, 30.05)
+  assert.deepEqual(await pressGate(db, 4, "out", new Date(NOW.getTime() + 60000)), { kind: "repeat", time: "16:30" })
+  assert.deepEqual(await pressGate(db, 4, "in", new Date(NOW.getTime() + 60000)), { kind: "go" })
+  assert.deepEqual((await todayPunches(db, 4, NOW)).map((p) => [p.time, p.direction]), [["16:30", "out"]])
+})
+
+test("today board: device in + link out make one day; fixes add and cancel, never delete", async () => {
+  const db = seed()
+  await act(db, { action: "save_profile", employee_id: 1, device_pin: "1" })
+  db.tables.attendance_punches.push({ id: 50, source: "link", employee_id: 1, punched_at: "2026-12-23T14:10:00Z", direction: "out", lat: 30, lng: 31, photo_path: "p" })
+  const board = await todayBoard(db, NOW)
+  assert.equal(board.day, "2026-12-23")
+  const ali = board.rows.find((r) => r.employeeId === 1)!
+  assert.equal(ali.day.status, "on_time")
+  assert.equal(ali.day.inSource, "device")
+  assert.equal(ali.day.outSource, "link")
+  assert.equal(ali.punches[1].hasPhoto, true)
+  assert.equal(board.rows.some((r) => r.employeeId === 9), false) // terminated not shown
+  assert.equal(board.rows.find((r) => r.employeeId === 4)!.day.status, "absent")
+
+  assert.equal((await act(db, { action: "add_punch", employee_id: 4, day: "2026-12-23", time: "09:10", direction: "in" })).ok, false) // reason required
+  assert.deepEqual(await act(db, { action: "add_punch", employee_id: 4, day: "2026-12-23", time: "09:10", direction: "in", reason: "نسي البصمة" }), { ok: true })
+  assert.equal((await act(db, { action: "add_punch", employee_id: 4, day: "2026-12-24", time: "09:10", direction: "in", reason: "x" })).ok, false) // future
+  assert.deepEqual(await act(db, { action: "cancel_punch", punch_id: 50, reason: "خطأ" }), { ok: true })
+  assert.equal(db.tables.attendance_punches.length, 3) // nothing deleted
+  assert.equal((await act(db, { action: "cancel_punch", punch_id: 50, reason: "again" })).ok, false)
+  const after = await todayBoard(db, NOW)
+  // today, arrived and no leave yet: "open" (it becomes "missing" only after the day)
+  assert.equal(after.rows.find((r) => r.employeeId === 1)!.day.status, "open")
+  assert.equal(after.rows.find((r) => r.employeeId === 4)!.day.inSource, "manual")
+})
+
+test("employee period: notes, holidays and confirmed job cards count; unconfirmed job cards do not", async () => {
+  const db = seed()
+  db.tables.job_order_visits = [
+    { id: 5, visit_date: "2026-12-22", arrived_at: "09:00:00", finished_at: "18:00:00", confirmed_by: 3 },
+    { id: 6, visit_date: "2026-12-21", arrived_at: "09:00:00", finished_at: "16:00:00", confirmed_by: null },
+  ]
+  db.tables.job_order_visit_workers = [
+    { id: 1, visit_id: 5, employee_id: 4 },
+    { id: 2, visit_id: 6, employee_id: 4 },
+  ]
+  await act(db, { action: "add_note", employee_id: 4, day: "2026-12-20", kind: "sick", note: "تقرير طبي" })
+  await act(db, { action: "add_holiday", day: "2026-12-19", name: "إجازة" })
+  assert.equal((await act(db, { action: "add_note", employee_id: 4, day: "2026-12-20", kind: "extra" })).ok, false) // extra needs minutes
+  const p = await employeePeriod(db, 4, "2026-12", NOW)
+  assert.ok(p)
+  const day = (d: string) => p!.summary.days.find((x) => x.day === d)!
+  assert.equal(day("2026-12-22").status, "on_time")
+  assert.equal(day("2026-12-22").extraMinutes, 120)
+  assert.equal(day("2026-12-21").status, "absent")
+  assert.equal(day("2026-12-20").status, "sick")
+  assert.equal(day("2026-12-19").status, "holiday")
+  assert.equal(day("2026-12-25").status, "future")
+  assert.equal(await employeePeriod(db, 9, "2026-12", NOW), null)
+})
+
+test("tables not applied: not ready, and the link finds nobody", async () => {
+  const db = new FakeDb({})
+  db.failOn["attendance_profiles:select"] = "relation does not exist"
+  db.failCode["attendance_profiles:select"] = "42P01"
+  assert.equal(await attendanceReady(db), false)
+  assert.equal(await findLinkWorker(db, "A".repeat(32)), null)
+})
+
+test("a worker with a link only: no device number, field", async () => {
+  const db = seed()
+  assert.deepEqual(await act(db, { action: "save_profile", employee_id: 4, device_pin: null, work_group: "field" }), { ok: true })
+  assert.deepEqual(await act(db, { action: "save_profile", employee_id: 1, device_pin: "", work_group: "field" }), { ok: true })
+  assert.deepEqual(
+    db.tables.attendance_profiles.map((p) => [p.employee_id, p.device_pin, p.work_group]),
+    [[4, null, "field"], [1, null, "field"]],
+  )
+  assert.equal(db.tables.attendance_punches[0].employee_id, null) // nothing matched by a missing number
+})
+
+test("the CEO tab reads what the routes return: today, month totals, one employee's month", async () => {
+  const db = seed()
+  await act(db, { action: "save_profile", employee_id: 1, device_pin: "1" })
+  db.tables.attendance_punches.push({ id: 60, source: "link", employee_id: 4, punched_at: "2026-12-23T07:40:00Z", direction: "in", lat: 30, lng: 31, photo_path: "p" })
+  const today = (await todayBoard(db, NOW)).rows.map(todayLine)
+  const sami = today.find((r) => r.employeeId === 1)!
+  assert.equal(sami.status, "open")
+  assert.equal(sami.inPunch?.time, "09:05")
+  assert.equal(sami.inPunch?.source, "device")
+  assert.equal(sami.outPunch, null)
+  const rami = today.find((r) => r.employeeId === 4)!
+  assert.equal(rami.lateNow, 40) // 09:40 and still at work: shown as late now
+  assert.equal(rami.inPunch?.hasPhoto, true)
+
+  const period = await periodBoard(db, "2026-12", NOW)
+  const lines = period!.rows.map(periodLine)
+  assert.deepEqual(Object.keys(lines[0]).sort(), ["absent", "deductDays", "employeeId", "extraMinutes", "late", "leaveSick", "makeUps", "missing", "name", "overCap", "perfect", "present", "warnings"])
+  for (const l of lines) for (const v of Object.values(l)) assert.notEqual(v, undefined)
+
+  const one = await employeePeriod(db, 1, "2026-12", NOW)
+  const days = monthLines(one!)
+  assert.equal(days.length, 30) // 26 Nov → 25 Dec
+  assert.equal(days.find((d) => d.day === "2026-12-23")!.scans[0].time, "09:05")
+  assert.equal(days.find((d) => d.day === "2026-12-18")!.status, "off") // Friday
+})

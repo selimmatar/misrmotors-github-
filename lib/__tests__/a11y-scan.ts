@@ -58,6 +58,8 @@ export const OWNED: Record<Area, string[]> = {
     ...mods(["ai-assistant", "user-management", "hr-management", "metrics-validation", "system-health"]),
     "app/admin/", "app/auth/",
     "components/ceo-chat/", "components/ai-assistant/",
+    // attendance: the CEO's tab inside HR and the worker's check-in link (owner, 2026-12-22)
+    "components/attendance/", "app/a/",
   ],
 }
 

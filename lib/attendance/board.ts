@@ -1,0 +1,275 @@
+// What the CEO's attendance pages read (spec 2026-12-22 §5.3–5.4): the days of every employee, built on read from the
+// device scans, the link presses, CEO fixes and confirmed job cards. Nothing is stored per day.
+import { computeDay, summarisePeriod, type DayNote, type DayPunch, type DayResult, type PeriodSummary } from "./rules"
+import { cairoParts, daysBetween, minutesOf, salaryPeriod } from "./time"
+import { cairoDayRange } from "./link"
+import { isMissingTable } from "./adms"
+
+export interface Employee {
+  employeeId: number
+  name: string
+  number: string | null
+  workGroup: "office" | "field"
+  devicePin: string | null
+  linkActive: boolean
+}
+
+export interface PunchView {
+  id: number
+  day: string
+  time: string
+  minutes: number
+  source: "device" | "link" | "manual" | "job"
+  direction: "in" | "out" | null
+  lat: number | null
+  lng: number | null
+  accuracy: number | null
+  hasPhoto: boolean
+  reason: string | null
+}
+
+export interface NoteView {
+  id: number
+  day: string
+  kind: DayNote["kind"]
+  minutes: number | null
+  note: string | null
+}
+
+/** Are the attendance tables there (scripts/sql/2026-12-22-attendance.sql applied)? */
+export async function attendanceReady(db: any): Promise<boolean> {
+  try {
+    const { error } = await db.from("attendance_profiles").select("employee_id").limit(1)
+    return !error
+  } catch {
+    return false
+  }
+}
+
+const must = <T>({ data, error }: { data: T; error: any }): T => {
+  if (error) throw new Error(error.message)
+  return data
+}
+
+/** Active employees with their attendance details (all of them: someone without a device number still shows). */
+export async function loadEmployees(db: any): Promise<Employee[]> {
+  const emps: any[] = must(
+    await db.from("hr_employees").select("employee_id, full_name, employee_number, employment_status").order("full_name", { ascending: true }),
+  ) ?? []
+  const profiles: any[] = must(await db.from("attendance_profiles").select("employee_id, device_pin, work_group, link_active")) ?? []
+  const byId = new Map(profiles.map((p) => [Number(p.employee_id), p]))
+  return emps
+    .filter((e) => e.employment_status !== "terminated")
+    .map((e) => {
+      const p = byId.get(Number(e.employee_id))
+      return {
+        employeeId: Number(e.employee_id),
+        name: String(e.full_name ?? ""),
+        number: e.employee_number ?? null,
+        workGroup: p?.work_group === "field" ? "field" : "office",
+        devicePin: p?.device_pin ?? null,
+        linkActive: !!p?.link_active,
+      }
+    })
+}
+
+export interface RangeData {
+  punches: Map<number, PunchView[]>
+  notes: Map<number, NoteView[]>
+  holidays: Map<string, string>
+}
+
+const push = <T>(map: Map<number, T[]>, key: number, value: T) => {
+  const list = map.get(key)
+  if (list) list.push(value)
+  else map.set(key, [value])
+}
+
+/** Scans, notes, holidays and confirmed job-card times of [from, to] (Cairo days), per employee. */
+export async function loadRange(db: any, from: string, to: string, employeeIds?: number[]): Promise<RangeData> {
+  const start = cairoDayRange(from).from
+  const end = cairoDayRange(to).to
+  let q = db
+    .from("attendance_punches")
+    .select("id, employee_id, source, punched_at, direction, lat, lng, accuracy_m, photo_path, reason, cancelled_at")
+    .gte("punched_at", start)
+    .lte("punched_at", end)
+    .not("employee_id", "is", null)
+    .order("punched_at", { ascending: true })
+  if (employeeIds) q = q.in("employee_id", employeeIds)
+  const rows: any[] = must(await q) ?? []
+  const punches = new Map<number, PunchView[]>()
+  for (const r of rows) {
+    if (r.cancelled_at) continue
+    const at = cairoParts(new Date(r.punched_at))
+    push(punches, Number(r.employee_id), {
+      id: Number(r.id),
+      day: at.day,
+      time: `${String(Math.floor(at.minutes / 60)).padStart(2, "0")}:${String(at.minutes % 60).padStart(2, "0")}`,
+      minutes: at.minutes,
+      source: r.source,
+      direction: r.direction ?? null,
+      lat: r.lat === null || r.lat === undefined ? null : Number(r.lat),
+      lng: r.lng === null || r.lng === undefined ? null : Number(r.lng),
+      accuracy: r.accuracy_m === null || r.accuracy_m === undefined ? null : Number(r.accuracy_m),
+      hasPhoto: !!r.photo_path,
+      reason: r.reason ?? null,
+    })
+  }
+
+  let nq = db.from("attendance_day_notes").select("id, employee_id, day, kind, minutes, note, cancelled_at").gte("day", from).lte("day", to)
+  if (employeeIds) nq = nq.in("employee_id", employeeIds)
+  const noteRows: any[] = must(await nq) ?? []
+  const notes = new Map<number, NoteView[]>()
+  for (const n of noteRows) {
+    if (n.cancelled_at) continue
+    push(notes, Number(n.employee_id), { id: Number(n.id), day: n.day, kind: n.kind, minutes: n.minutes ?? null, note: n.note ?? null })
+  }
+
+  const holidayRows: any[] = must(await db.from("attendance_holidays").select("day, name").gte("day", from).lte("day", to)) ?? []
+  const holidays = new Map(holidayRows.map((h) => [String(h.day), String(h.name)]))
+
+  // Confirmed job cards are the second proof for field work (rule 12): arrival and finish times on the visit day.
+  try {
+    const { data: visits, error } = await db
+      .from("job_order_visits")
+      .select("id, visit_date, arrived_at, finished_at, confirmed_by")
+      .gte("visit_date", from)
+      .lte("visit_date", to)
+      .not("confirmed_by", "is", null)
+    if (!error && visits?.length) {
+      const ids = visits.map((v: any) => v.id)
+      const { data: crew } = await db.from("job_order_visit_workers").select("visit_id, employee_id").in("visit_id", ids)
+      const byVisit = new Map<number, number[]>()
+      for (const c of crew ?? []) push(byVisit, Number(c.visit_id), Number(c.employee_id))
+      for (const v of visits) {
+        for (const emp of byVisit.get(Number(v.id)) ?? []) {
+          if (employeeIds && !employeeIds.includes(emp)) continue
+          for (const [time, direction] of [
+            [v.arrived_at, "in"],
+            [v.finished_at, "out"],
+          ] as const) {
+            const minutes = minutesOf(time)
+            if (minutes === null) continue
+            push(punches, emp, {
+              id: -Number(v.id),
+              day: String(v.visit_date),
+              time: String(time).slice(0, 5),
+              minutes,
+              source: "job",
+              direction,
+              lat: null,
+              lng: null,
+              accuracy: null,
+              hasPhoto: false,
+              reason: null,
+            })
+          }
+        }
+      }
+    }
+  } catch {
+    // job orders not applied: the attendance stands on its own
+  }
+  for (const list of punches.values()) list.sort((a, b) => (a.day === b.day ? a.minutes - b.minutes : a.day.localeCompare(b.day)))
+  return { punches, notes, holidays }
+}
+
+/** One employee's days of [from, to]. */
+export function employeeDays(data: RangeData, employeeId: number, from: string, to: string, now: Date): DayResult[] {
+  const nowParts = cairoParts(now)
+  const punches = data.punches.get(employeeId) ?? []
+  const notes = data.notes.get(employeeId) ?? []
+  return daysBetween(from, to).map((day) =>
+    computeDay({
+      day,
+      punches: punches.filter((p) => p.day === day).map((p): DayPunch => ({ minutes: p.minutes, direction: p.direction, source: p.source })),
+      notes: notes.filter((n) => n.day === day).map((n) => ({ kind: n.kind, minutes: n.minutes })),
+      holiday: data.holidays.get(day) ?? null,
+      today: nowParts.day,
+      nowMinutes: nowParts.minutes,
+    }),
+  )
+}
+
+export interface TodayRow extends Employee {
+  day: DayResult
+  punches: PunchView[]
+}
+
+export async function todayBoard(db: any, now: Date): Promise<{ day: string; rows: TodayRow[] }> {
+  const day = cairoParts(now).day
+  const employees = await loadEmployees(db)
+  const data = await loadRange(db, day, day)
+  return {
+    day,
+    rows: employees.map((e) => ({
+      ...e,
+      day: employeeDays(data, e.employeeId, day, day, now)[0],
+      punches: data.punches.get(e.employeeId) ?? [],
+    })),
+  }
+}
+
+export interface PeriodRow extends Employee {
+  summary: Omit<PeriodSummary, "days">
+}
+
+/** The salary period (26th → 25th) up to today, every employee's totals. */
+export async function periodBoard(db: any, month: string, now: Date): Promise<{ from: string; to: string; rows: PeriodRow[] } | null> {
+  const period = salaryPeriod(month)
+  if (!period) return null
+  const employees = await loadEmployees(db)
+  const data = await loadRange(db, period.from, period.to)
+  return {
+    ...period,
+    rows: employees.map((e) => {
+      const { days: _days, ...summary } = summarisePeriod(employeeDays(data, e.employeeId, period.from, period.to, now))
+      return { ...e, summary }
+    }),
+  }
+}
+
+/** One employee's salary period: every day with its outcome, the scans and the notes. */
+export async function employeePeriod(db: any, employeeId: number, month: string, now: Date) {
+  const period = salaryPeriod(month)
+  if (!period) return null
+  const employee = (await loadEmployees(db)).find((e) => e.employeeId === employeeId)
+  if (!employee) return null
+  const data = await loadRange(db, period.from, period.to, [employeeId])
+  return {
+    ...period,
+    employee,
+    summary: summarisePeriod(employeeDays(data, employeeId, period.from, period.to, now)),
+    punches: data.punches.get(employeeId) ?? [],
+    notes: data.notes.get(employeeId) ?? [],
+  }
+}
+
+/** Device numbers that scanned but are not matched to an employee yet, with the name the device knows. */
+export async function unmatchedPins(db: any) {
+  const rows: any[] = must(
+    await db.from("attendance_punches").select("device_id, device_pin, punched_at").is("employee_id", null).eq("source", "device"),
+  ) ?? []
+  const users: any[] = must(await db.from("attendance_device_users").select("device_id, device_pin, name")) ?? []
+  const matched = new Set(
+    ((must(await db.from("attendance_profiles").select("device_pin").not("device_pin", "is", null)) as any[]) ?? []).map((p) => String(p.device_pin)),
+  )
+  const names = new Map(users.map((u) => [`${u.device_id}:${u.device_pin}`, u.name]))
+  const byPin = new Map<string, { devicePin: string; deviceName: string | null; count: number; last: string }>()
+  for (const r of rows) {
+    const key = String(r.device_pin)
+    const cur = byPin.get(key)
+    if (cur) {
+      cur.count += 1
+      if (r.punched_at > cur.last) cur.last = r.punched_at
+    } else byPin.set(key, { devicePin: key, deviceName: names.get(`${r.device_id}:${r.device_pin}`) ?? null, count: 1, last: r.punched_at })
+  }
+  // names the device sent but nobody scanned yet are useful when matching too
+  for (const u of users) {
+    if (!byPin.has(String(u.device_pin)) && !matched.has(String(u.device_pin))) byPin.set(String(u.device_pin), { devicePin: String(u.device_pin), deviceName: u.name ?? null, count: 0, last: "" })
+  }
+  return [...byPin.values()].sort((a, b) => Number(a.devicePin) - Number(b.devicePin))
+}
+
+export { isMissingTable }

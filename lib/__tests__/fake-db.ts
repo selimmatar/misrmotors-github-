@@ -64,6 +64,11 @@ const PK: Record<string, string> = {
   job_order_purchases: "id",
   job_order_purchase_lines: "id",
   job_order_stock_moves: "id",
+  attendance_devices: "id",
+  attendance_punches: "id",
+  attendance_device_users: "id",
+  attendance_day_notes: "id",
+  attendance_raw_requests: "id",
 }
 // Unique constraints; NULLs are distinct (Postgres semantics).
 const UNIQUE: Record<string, string[][]> = {
@@ -94,6 +99,10 @@ const UNIQUE: Record<string, string[][]> = {
   job_order_advances: [["es_number"]],
   job_order_advance_jobs: [["advance_id", "job_id"]],
   job_order_purchases: [["pur_number"]],
+  attendance_devices: [["serial_no"]],
+  attendance_profiles: [["employee_id"], ["device_pin"], ["link_secret_hash"]],
+  attendance_punches: [["device_id", "device_pin", "punched_at"]],
+  attendance_device_users: [["device_id", "device_pin"]],
 }
 // Column defaults applied on insert (as the database does).
 const DEFAULTS: Record<string, Row> = {
@@ -209,6 +218,7 @@ class Query {
   sortBy: { col: string; asc: boolean }[] = []
   max: number | null = null
   conflict: string[] = []
+  ignoreDup = false
   constructor(private db: FakeDb, private table: string) {}
   embeds: string[] = []
   /** `child_table(*)` embeds are joined on the parent's primary-key column name (e.g. purchase_orders.po_id = purchase_order_items.po_id) */
@@ -224,12 +234,13 @@ class Query {
   }
   insert(p: any) { this.op = "insert"; this.payload = p; return this }
   update(p: any) { this.op = "update"; this.payload = p; return this }
-  upsert(p: any, opts: { onConflict?: string } = {}) { this.op = "upsert"; this.payload = p; this.conflict = (opts.onConflict || "").split(",").filter(Boolean); return this }
+  upsert(p: any, opts: { onConflict?: string; ignoreDuplicates?: boolean } = {}) { this.op = "upsert"; this.payload = p; this.conflict = (opts.onConflict || "").split(",").filter(Boolean); this.ignoreDup = !!opts.ignoreDuplicates; return this }
   delete() { this.op = "delete"; return this }
   eq(c: string, v: any) { this.filters.push((r) => r[c] === v); return this }
   neq(c: string, v: any) { this.filters.push((r) => r[c] !== v); return this }
   gte(c: string, v: any) { this.filters.push((r) => r[c] >= v); return this }
   gt(c: string, v: any) { this.filters.push((r) => r[c] > v); return this }
+  lt(c: string, v: any) { this.filters.push((r) => r[c] < v); return this }
   lte(c: string, v: any) { this.filters.push((r) => r[c] <= v); return this }
   in(c: string, vs: any[]) { this.filters.push((r) => vs.includes(r[c])); return this }
   is(c: string, v: any) { this.filters.push((r) => (r[c] ?? null) === v); return this }
@@ -327,7 +338,9 @@ class Query {
       const rows = this.db.tables[this.table]
       for (const raw of Array.isArray(this.payload) ? this.payload : [this.payload]) {
         const match = rows.find((r) => this.conflict.length > 0 && this.conflict.every((c) => r[c] === raw[c]))
-        if (match) Object.assign(match, raw)
+        if (match) {
+          if (!this.ignoreDup) Object.assign(match, raw)
+        }
         else {
           const item = { ...raw }
           const pk = PK[this.table]

@@ -1,0 +1,652 @@
+"use client"
+
+import { useCallback, useEffect, useRef, useState } from "react"
+import { Camera, Check, Copy, Fingerprint, Link2, Loader2, MapPin, RefreshCw, X } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useI18n } from "@/lib/i18n-context"
+import { api, useInFlight } from "@/components/job-orders/shared"
+import type { PunchView } from "@/lib/attendance/board"
+import type { PeriodSummary } from "@/lib/attendance/rules"
+import { monthLines, periodLine, todayLine, type EmployeePayload, type Loaded, type PeriodPayload, type SetupPayload, type TodayPayload } from "./view"
+
+// The CEO's attendance (spec 2026-12-22 §5.4): today, the salary period, one employee's month, and the setup.
+// CEO and admin only: the routes refuse everyone else.
+
+type Lang = "en" | "ar"
+const STATUS: Record<string, [string, string, string]> = {
+  on_time: ["On time", "في الموعد", "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"],
+  late: ["Late / left early", "تأخير / انصراف مبكر", "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"],
+  absent: ["Absent", "غائب", "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200"],
+  leave: ["Leave", "إجازة", "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200"],
+  sick: ["Sick", "مرضي", "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200"],
+  excused: ["Excused", "مأذون", "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200"],
+  missing_out: ["No leave scan", "لم يسجّل انصراف", "bg-orange-100 text-orange-900 dark:bg-orange-950 dark:text-orange-200"],
+  missing_in: ["No arrival scan", "لم يسجّل حضور", "bg-orange-100 text-orange-900 dark:bg-orange-950 dark:text-orange-200"],
+  off: ["Day off", "راحة", "bg-muted text-muted-foreground"],
+  holiday: ["Holiday", "عطلة رسمية", "bg-muted text-muted-foreground"],
+  future: ["—", "—", "text-muted-foreground"],
+  waiting: ["Not in yet", "لم يحضر بعد", "bg-muted text-foreground"],
+  open: ["At work", "في العمل", "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"],
+}
+const OUTCOME: Record<string, [string, string]> = {
+  make_up: ["Made up (stayed till 17:00)", "تعويض (بقي حتى 5)"],
+  warning: ["Warning", "إنذار"],
+  absence: ["One day deducted", "خصم يوم"],
+  missing_free: ["Missing scan — to fix", "بصمة ناقصة — للتصحيح"],
+}
+const SOURCE: Record<string, [string, string]> = {
+  device: ["device", "جهاز البصمة"],
+  link: ["link", "الرابط"],
+  manual: ["added by hand", "يدوي"],
+  job: ["job card", "أمر شغل"],
+}
+const NOTE: Record<string, [string, string]> = {
+  annual: ["Annual leave", "إجازة سنوية"],
+  casual: ["Casual leave", "إجازة عارضة"],
+  sick: ["Sick (medical report)", "مرضي (بتقرير طبي)"],
+  permission: ["Permission (late / leave early)", "إذن (تأخير / انصراف)"],
+  mission: ["Work outside", "مأمورية / عمل خارجي"],
+  excused: ["Excused", "عذر مقبول"],
+  extra: ["Approved extra time (minutes)", "ساعات إضافية معتمدة (بالدقائق)"],
+}
+const ERR: Record<string, [string, string]> = {
+  pin_taken: ["This device number is already given to someone else.", "رقم البصمة هذا مستخدم لموظف آخر."],
+  pin: ["Device number: digits only.", "رقم البصمة أرقام فقط."],
+  reason: ["Write the reason.", "اكتب السبب."],
+  time: ["Check the day and the time.", "راجع اليوم والوقت."],
+  future: ["That time has not come yet.", "هذا الوقت لم يأتِ بعد."],
+  minutes: ["Write the minutes.", "اكتب عدد الدقائق."],
+  forbidden: ["For the CEO only.", "للمدير التنفيذي فقط."],
+}
+
+const money = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
+const hours = (min: number) => (min ? `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}` : "—")
+const thisMonth = () => {
+  const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Africa/Cairo" }))
+  const d = now.getDate() > 25 ? new Date(now.getFullYear(), now.getMonth() + 1, 1) : now
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
+}
+
+function Chip({ status, lang }: { status: string; lang: Lang }) {
+  const s = STATUS[status] ?? [status, status, ""]
+  return <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${s[2]}`}>{lang === "ar" ? s[1] : s[0]}</span>
+}
+
+function PunchBits({ p, lang, onCancel }: { p: PunchView; lang: Lang; onCancel?: (p: PunchView) => void }) {
+  const src = SOURCE[p.source] ?? [p.source, p.source]
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1 text-sm">
+      <span dir="ltr" className="font-bold tabular-nums">{p.time}</span>
+      <span className="text-muted-foreground">({lang === "ar" ? src[1] : src[0]})</span>
+      {p.lat !== null && p.lng !== null && (
+        <a className="inline-flex items-center text-primary underline" href={`https://maps.google.com/?q=${p.lat},${p.lng}`} target="_blank" rel="noreferrer">
+          <MapPin className="size-3.5" aria-hidden="true" />
+          {lang === "ar" ? "الموقع" : "map"}
+        </a>
+      )}
+      {p.hasPhoto && (
+        <a className="inline-flex items-center text-primary underline" href={`/api/hr/attendance/photo/${p.id}`} target="_blank" rel="noreferrer">
+          <Camera className="size-3.5" aria-hidden="true" />
+          {lang === "ar" ? "الصورة" : "photo"}
+        </a>
+      )}
+      {p.reason && <span className="text-muted-foreground">— {p.reason}</span>}
+      {onCancel && p.id > 0 && (
+        <button type="button" onClick={() => onCancel(p)} className="text-destructive" aria-label={lang === "ar" ? "إلغاء البصمة" : "Cancel scan"}>
+          <X className="size-3.5" aria-hidden="true" />
+        </button>
+      )}
+    </span>
+  )
+}
+
+type Say = (en: string, ar: string) => string
+type Send = (b: Record<string, unknown>) => Promise<any>
+
+export function AttendancePanel() {
+  const { language } = useI18n()
+  const lang: Lang = language === "ar" ? "ar" : "en"
+  const L: Say = (en, ar) => (lang === "ar" ? ar : en)
+  const [tab, setTab] = useState<"today" | "period" | "setup">("today")
+  const [month, setMonth] = useState(thisMonth())
+  const [employeeId, setEmployeeId] = useState<number | null>(null)
+  const [loaded, setLoaded] = useState<Loaded | null>(null)
+  const [notReady, setNotReady] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
+  const [newLink, setNewLink] = useState<{ name: string; url: string } | null>(null)
+  const latest = useRef(0)
+  const guard = useInFlight()
+  const view: Loaded["view"] = employeeId ? "employee" : tab
+
+  const load = useCallback(async () => {
+    const ticket = ++latest.current
+    setLoading(true)
+    const q = new URLSearchParams({ view, month })
+    if (employeeId) q.set("employee_id", String(employeeId))
+    const r = await api(`/api/hr/attendance?${q}`)
+    if (ticket !== latest.current) return // the CEO already moved on: an old answer never fills the new screen
+    setLoading(false)
+    if (r.ok && r.data?.ready === false) return setNotReady(true)
+    setNotReady(false)
+    setFailed(r.ok ? null : String(r.data?.error ?? "failed"))
+    setLoaded(r.ok ? ({ view, data: r.data } as Loaded) : null)
+  }, [view, month, employeeId])
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const send: Send = async (body) =>
+    guard(async () => {
+      setMessage(null)
+      const r = await api("/api/hr/attendance", { method: "POST", body })
+      if (!r.ok) {
+        const e = ERR[r.data?.error]
+        setMessage(e ? L(e[0], e[1]) : L("Not saved. Try again.", "لم يتم الحفظ. جرّب مرة أخرى."))
+        return null
+      }
+      await load()
+      return r.data
+    })
+
+  if (notReady) {
+    return (
+      <Card>
+        <CardContent className="pt-6 text-base">
+          {L(
+            "Attendance is ready but not switched on: its tables are not in the database yet. They are added once the owner approves.",
+            "الحضور جاهز لكنه غير مفعّل: جداوله لم تُضف لقاعدة البيانات بعد. تُضاف بعد موافقة المالك.",
+          )}
+        </CardContent>
+      </Card>
+    )
+  }
+
+  const refresh = (
+    <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
+      {loading ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+      {L("Refresh", "تحديث")}
+    </Button>
+  )
+  const monthBar = (period: { from: string; to: string } | null) => (
+    <div className="flex flex-wrap items-center gap-2">
+      <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="w-44" aria-label={L("Salary month", "شهر المرتب")} />
+      {refresh}
+      {period && (
+        <span className="text-sm text-muted-foreground">
+          {L("Period", "الفترة")}: <span dir="ltr">{period.from} → {period.to}</span>
+        </span>
+      )}
+    </div>
+  )
+  // a tab draws only data that was loaded for it; until then: loading, or why it could not load
+  const waiting = loading ? (
+    <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label={L("Loading", "جارٍ التحميل")} />
+  ) : failed ? (
+    <p className="text-sm font-bold text-red-700 dark:text-red-300">
+      {ERR[failed] ? L(ERR[failed][0], ERR[failed][1]) : L("Could not load. Press Refresh.", "تعذّر التحميل. اضغط تحديث.")}
+    </p>
+  ) : null
+  const open = (id: number) => {
+    setLoaded(null)
+    setEmployeeId(id)
+  }
+
+  return (
+    <div className="space-y-4">
+      {message && <p className="rounded-md bg-red-50 p-3 text-sm font-bold text-red-800 dark:bg-red-950 dark:text-red-200">{message}</p>}
+      {employeeId ? (
+        <div className="space-y-4">
+          <Button variant="outline" size="sm" onClick={() => setEmployeeId(null)}>
+            {L("← Back", "→ رجوع")}
+          </Button>
+          {loaded?.view === "employee" ? (
+            <EmployeeMonth data={loaded.data} bar={monthBar(loaded.data)} send={send} L={L} lang={lang} />
+          ) : (
+            <>
+              {monthBar(null)}
+              {waiting}
+            </>
+          )}
+        </div>
+      ) : (
+        <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
+          <TabsList className="h-auto flex-wrap justify-start">
+            <TabsTrigger value="today">{L("Today", "اليوم")}</TabsTrigger>
+            <TabsTrigger value="period">{L("This month", "الشهر")}</TabsTrigger>
+            <TabsTrigger value="setup">{L("Setup", "الإعداد")}</TabsTrigger>
+          </TabsList>
+          <TabsContent value="today" className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {refresh}
+              {loaded?.view === "today" && <span className="text-sm text-muted-foreground" dir="ltr">{loaded.data.day}</span>}
+            </div>
+            {loaded?.view === "today" ? <TodayTable data={loaded.data} open={open} L={L} lang={lang} /> : waiting}
+          </TabsContent>
+          <TabsContent value="period" className="space-y-3">
+            {monthBar(loaded?.view === "period" ? loaded.data : null)}
+            {loaded?.view === "period" ? <PeriodTable data={loaded.data} open={open} L={L} /> : waiting}
+          </TabsContent>
+          <TabsContent value="setup" className="space-y-4">
+            {loaded?.view === "setup" ? <Setup data={loaded.data} send={send} L={L} lang={lang} newLink={newLink} setNewLink={setNewLink} /> : waiting}
+          </TabsContent>
+        </Tabs>
+      )}
+    </div>
+  )
+}
+
+function TodayTable({ data, open, L, lang }: { data: TodayPayload; open: (id: number) => void; L: Say; lang: Lang }) {
+  return (
+    <div className="overflow-x-auto rounded-lg border">
+      <table className="w-full text-sm">
+        <thead className="bg-muted/50">
+          <tr>
+            <th className="p-2 text-start">{L("Employee", "الموظف")}</th>
+            <th className="p-2 text-start">{L("Status", "الحالة")}</th>
+            <th className="p-2 text-start">{L("Arrived", "الحضور")}</th>
+            <th className="p-2 text-start">{L("Left", "الانصراف")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.rows.map(todayLine).map((r) => (
+            <tr key={r.employeeId} className="cursor-pointer border-t hover:bg-muted/40" onClick={() => open(r.employeeId)}>
+              <td className="p-2">
+                <div className="font-bold">{r.name}</div>
+                <div className="text-xs text-muted-foreground">{r.workGroup === "field" ? L("field", "ميداني") : L("office", "مكتب")}</div>
+              </td>
+              <td className="p-2">
+                <Chip status={r.status} lang={lang} />
+                {r.lateNow !== null && <div className="text-xs font-bold text-amber-700 dark:text-amber-300">{L(`${r.lateNow} min late`, `متأخر ${r.lateNow} دقيقة`)}</div>}
+              </td>
+              <td className="p-2" onClick={(e) => e.stopPropagation()}>{r.inPunch ? <PunchBits p={r.inPunch} lang={lang} /> : "—"}</td>
+              <td className="p-2" onClick={(e) => e.stopPropagation()}>{r.outPunch ? <PunchBits p={r.outPunch} lang={lang} /> : "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function PeriodTable({ data, open, L }: { data: PeriodPayload; open: (id: number) => void; L: Say }) {
+  const heads = [
+    L("Employee", "الموظف"),
+    L("Present", "حضور"),
+    L("Late", "تأخير"),
+    L("Absent", "غياب"),
+    L("Leave / sick", "إجازة / مرضي"),
+    L("Missing", "ناقص"),
+    L("Make-ups", "تعويض"),
+    L("Warnings", "إنذارات"),
+    L("Deduct (days)", "خصم (أيام)"),
+    L("Extra", "إضافي"),
+    L("Perfect", "انضباط كامل"),
+  ]
+  return (
+    <>
+      <div className="overflow-x-auto rounded-lg border">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/50">
+            <tr>
+              {heads.map((h) => (
+                <th key={h} className="p-2 text-start whitespace-nowrap">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {data.rows.map(periodLine).map((s) => (
+              <tr key={s.employeeId} className="cursor-pointer border-t hover:bg-muted/40" onClick={() => open(s.employeeId)}>
+                <td className="p-2 font-bold">{s.name}</td>
+                <td className="p-2 tabular-nums">{s.present}</td>
+                <td className="p-2 tabular-nums">{s.late}</td>
+                <td className="p-2 tabular-nums">{s.absent}</td>
+                <td className="p-2 tabular-nums">{s.leaveSick}</td>
+                <td className="p-2 tabular-nums">{s.missing}</td>
+                <td className="p-2 tabular-nums">{s.makeUps}/5</td>
+                <td className="p-2 tabular-nums">{s.warnings}/3</td>
+                <td className="p-2 tabular-nums">
+                  {money(s.deductDays)}
+                  {s.overCap && <span className="ms-1 text-xs font-bold text-red-700 dark:text-red-300">{L("over the 5-day cap", "فوق حد الـ٥ أيام")}</span>}
+                </td>
+                <td className="p-2 tabular-nums">{hours(s.extraMinutes)}</td>
+                <td className="p-2">{s.perfect ? <Check className="size-4 text-emerald-700 dark:text-emerald-300" aria-label={L("yes", "نعم")} /> : ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {L(
+          "Draft only: nothing is deducted until the CEO approves the month. Deduct = late/early/missing days after 3 warnings and 5 make-ups (cap 5 days) + absence days.",
+          "مسودة فقط: لا يُخصم شيء قبل موافقة المدير التنفيذي على الشهر. الخصم = أيام التأخير/الانصراف المبكر/البصمة الناقصة بعد ٣ إنذارات و٥ تعويضات (بحد أقصى ٥ أيام) + أيام الغياب.",
+        )}
+      </p>
+    </>
+  )
+}
+
+function EmployeeMonth({ data, bar, send, L, lang }: { data: EmployeePayload; bar: React.ReactNode; send: Send; L: Say; lang: Lang }) {
+  const cancelPunch = async (p: PunchView) => {
+    const reason = window.prompt(L("Why cancel this scan?", "سبب إلغاء هذه البصمة؟"))
+    if (reason?.trim()) await send({ action: "cancel_punch", punch_id: p.id, reason })
+  }
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-lg font-bold">{data.employee.name}</h3>
+        <span className="text-sm text-muted-foreground">{data.employee.workGroup === "field" ? L("field", "ميداني") : L("office", "مكتب")}</span>
+      </div>
+      {bar}
+      <SummaryCards s={data.summary} L={L} />
+      <FixForm employeeId={data.employee.employeeId} send={send} L={L} lang={lang} />
+      <div className="overflow-x-auto rounded-lg border">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/50">
+            <tr>
+              <th className="p-2 text-start">{L("Day", "اليوم")}</th>
+              <th className="p-2 text-start">{L("Status", "الحالة")}</th>
+              <th className="p-2 text-start">{L("Scans", "البصمات")}</th>
+              <th className="p-2 text-start">{L("Counts as", "يُحسب")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {monthLines(data).map((d) => {
+              const o = OUTCOME[d.outcome]
+              return (
+                <tr key={d.day} className="border-t align-top">
+                  <td className="p-2 whitespace-nowrap">
+                    {new Date(`${d.day}T12:00:00Z`).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}
+                  </td>
+                  <td className="p-2">
+                    <Chip status={d.status} lang={lang} />
+                    {d.lateBand > 0 && <div className="text-xs text-muted-foreground">{L(`${d.lateMinutes} min late`, `تأخير ${d.lateMinutes} دقيقة`)}</div>}
+                    {d.earlyBand > 0 && <div className="text-xs text-muted-foreground">{L(`left ${d.earlyMinutes} min early`, `انصراف قبل ${d.earlyMinutes} دقيقة`)}</div>}
+                  </td>
+                  <td className="p-2">
+                    <div className="flex flex-col gap-1">
+                      {d.scans.map((p) => (
+                        <PunchBits key={`${p.id}-${p.direction}`} p={p} lang={lang} onCancel={cancelPunch} />
+                      ))}
+                      {d.notes.map((n) => (
+                        <span key={n.id} className="inline-flex items-center gap-1 text-sm text-sky-700 dark:text-sky-300">
+                          {L(NOTE[n.kind]?.[0] ?? n.kind, NOTE[n.kind]?.[1] ?? n.kind)}
+                          {n.minutes ? ` (${n.minutes})` : ""}
+                          {n.note ? ` — ${n.note}` : ""}
+                          <button type="button" className="text-destructive" onClick={() => send({ action: "cancel_note", note_id: n.id })} aria-label={L("Cancel note", "إلغاء")}>
+                            <X className="size-3.5" aria-hidden="true" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </td>
+                  <td className="p-2 text-sm">
+                    {d.outcome === "deduct" ? L(`Deduct ${money(d.deductDays)} day`, `خصم ${money(d.deductDays)} يوم`) : o ? L(o[0], o[1]) : ""}
+                    {d.extraMinutes > 0 && <div className="text-emerald-700 dark:text-emerald-300">{L(`Extra ${hours(d.extraMinutes)}`, `إضافي ${hours(d.extraMinutes)}`)}</div>}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function SummaryCards({ s, L }: { s: PeriodSummary; L: Say }) {
+  const items: [string, string][] = [
+    [L("Present", "حضور"), String(s.present)],
+    [L("Late days", "أيام تأخير"), String(s.late)],
+    [L("Absent", "غياب"), String(s.absent)],
+    [L("Make-ups used", "تعويضات"), `${s.makeUps}/5`],
+    [L("Warnings", "إنذارات"), `${s.warnings}/3`],
+    [L("Deduct (days)", "خصم (أيام)"), money(s.disciplinaryCapped + s.absenceDays)],
+    [L("Extra time", "وقت إضافي"), hours(s.extraMinutes)],
+  ]
+  return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+      {items.map(([k, v]) => (
+        <div key={k} className="rounded-lg border p-2">
+          <div className="text-xs text-muted-foreground">{k}</div>
+          <div className="text-lg font-bold tabular-nums">{v}</div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function FixForm({ employeeId, send, L, lang }: { employeeId: number; send: Send; L: Say; lang: Lang }) {
+  const [kind, setKind] = useState("in")
+  const [day, setDay] = useState("")
+  const [time, setTime] = useState("09:00")
+  const [minutes, setMinutes] = useState("")
+  const [text, setText] = useState("")
+  const isScan = kind === "in" || kind === "out"
+  const submit = async () => {
+    const body = isScan
+      ? { action: "add_punch", employee_id: employeeId, day, time, direction: kind, reason: text }
+      : { action: "add_note", employee_id: employeeId, day, kind, minutes: minutes || null, note: text }
+    if (await send(body)) {
+      setText("")
+      setMinutes("")
+    }
+  }
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">{L("Fix a day", "تصحيح يوم")}</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-wrap items-end gap-2">
+        <select value={kind} onChange={(e) => setKind(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm" aria-label={L("What", "النوع")}>
+          <option value="in">{L("Add arrival", "إضافة حضور")}</option>
+          <option value="out">{L("Add leaving", "إضافة انصراف")}</option>
+          {Object.entries(NOTE).map(([k, v]) => (
+            <option key={k} value={k}>
+              {lang === "ar" ? v[1] : v[0]}
+            </option>
+          ))}
+        </select>
+        <Input type="date" value={day} onChange={(e) => setDay(e.target.value)} className="w-40" aria-label={L("Day", "اليوم")} />
+        {isScan && <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="w-28" aria-label={L("Time", "الوقت")} />}
+        {kind === "extra" && <Input inputMode="numeric" value={minutes} onChange={(e) => setMinutes(e.target.value)} className="w-28" placeholder={L("minutes", "دقائق")} />}
+        <Input value={text} onChange={(e) => setText(e.target.value)} className="min-w-48 flex-1" placeholder={isScan ? L("Reason (required)", "السبب (إجباري)") : L("Note", "ملاحظة")} />
+        <Button size="sm" onClick={() => void submit()} disabled={!day}>
+          {L("Save", "حفظ")}
+        </Button>
+      </CardContent>
+    </Card>
+  )
+}
+
+function Setup({
+  data,
+  send,
+  L,
+  lang,
+  newLink,
+  setNewLink,
+}: {
+  data: SetupPayload
+  send: Send
+  L: Say
+  lang: Lang
+  newLink: { name: string; url: string } | null
+  setNewLink: (v: { name: string; url: string } | null) => void
+}) {
+  const [pins, setPins] = useState<Record<number, string>>({})
+  const [holiday, setHoliday] = useState({ day: "", name: "" })
+  const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(lang === "ar" ? "ar-EG" : "en-GB", { timeZone: "Africa/Cairo" }) : L("never", "لم يتصل"))
+  return (
+    <>
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Fingerprint className="size-5" aria-hidden="true" /> {L("Fingerprint device", "جهاز البصمة")}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <p className="text-muted-foreground">
+            {L(
+              "On the device: Comm. → Cloud Server Setting → Server address misrmotors.app, port 443, HTTPS on. It appears here; approve it.",
+              "على الجهاز: Comm. ← Cloud Server Setting ← عنوان السيرفر misrmotors.app والمنفذ 443 وتشغيل HTTPS. سيظهر هنا، ثم اضغط موافقة.",
+            )}
+          </p>
+          {data.devices.length === 0 && <p>{L("No device has called yet.", "لم يتصل أي جهاز بعد.")}</p>}
+          {data.devices.map((d) => (
+            <div key={d.id} className="flex flex-wrap items-center gap-2 rounded-md border p-2">
+              <span className="font-bold" dir="ltr">{d.serial_no}</span>
+              <span className="text-muted-foreground">{d.name}</span>
+              <span className={d.status === "active" ? "text-emerald-700" : d.status === "pending" ? "text-amber-700" : "text-muted-foreground"}>
+                {d.status === "active" ? L("working", "يعمل") : d.status === "pending" ? L("waiting for approval", "بانتظار الموافقة") : L("off", "متوقف")}
+              </span>
+              <span className="text-muted-foreground">{L("last call", "آخر اتصال")}: {when(d.last_seen_at)}</span>
+              {d.status !== "active" ? (
+                <Button size="sm" onClick={() => send({ action: "approve_device", device_id: d.id, name: d.name || L("Office", "المكتب") })}>
+                  {L("Approve", "موافقة")}
+                </Button>
+              ) : (
+                <Button size="sm" variant="outline" onClick={() => send({ action: "device_status", device_id: d.id, status: "off" })}>
+                  {L("Turn off", "إيقاف")}
+                </Button>
+              )}
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      {data.unmatched.length > 0 && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">{L("Device numbers not matched to an employee", "أرقام على الجهاز غير مربوطة بموظف")}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-1 text-sm">
+            {data.unmatched.map((u) => (
+              <div key={u.devicePin} className="flex flex-wrap items-center gap-2">
+                <span className="font-bold" dir="ltr">#{u.devicePin}</span>
+                <span>{u.deviceName || "—"}</span>
+                <span className="text-muted-foreground">{L(`${u.count} scans`, `${u.count} بصمة`)}</span>
+                <select
+                  defaultValue=""
+                  onChange={(e) => e.target.value && send({ action: "save_profile", employee_id: Number(e.target.value), device_pin: u.devicePin, work_group: data.employees.find((x) => x.employeeId === Number(e.target.value))?.workGroup })}
+                  className="h-8 rounded-md border bg-background px-2"
+                  aria-label={L("Belongs to", "يخص")}
+                >
+                  <option value="">{L("Belongs to…", "يخص…")}</option>
+                  {data.employees.filter((e) => !e.devicePin).map((e) => (
+                    <option key={e.employeeId} value={e.employeeId}>
+                      {e.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">{L("Employees: device number, office/field, check-in link", "الموظفون: رقم البصمة، مكتب/ميداني، رابط الحضور")}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2 text-sm">
+          {newLink && (
+            <div className="space-y-2 rounded-md border border-emerald-300 bg-emerald-50 p-3 dark:bg-emerald-950">
+              <p className="font-bold">
+                {L(`New check-in link for ${newLink.name} (shown once — send it now):`, `رابط الحضور الجديد لـ ${newLink.name} (يظهر مرة واحدة — أرسله الآن):`)}
+              </p>
+              <p dir="ltr" className="break-all font-mono text-xs">{newLink.url}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" onClick={() => void navigator.clipboard?.writeText(newLink.url)}>
+                  <Copy className="size-4" /> {L("Copy", "نسخ")}
+                </Button>
+                <Button size="sm" variant="outline" asChild>
+                  <a href={`https://wa.me/?text=${encodeURIComponent(`رابط تسجيل الحضور والانصراف الخاص بك: ${newLink.url}`)}`} target="_blank" rel="noreferrer">
+                    WhatsApp
+                  </a>
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setNewLink(null)}>
+                  {L("Done", "تم")}
+                </Button>
+              </div>
+            </div>
+          )}
+          {data.employees.map((e) => (
+            <div key={e.employeeId} className="flex flex-wrap items-center gap-2 border-t pt-2">
+              <span className="min-w-36 font-bold">{e.name}</span>
+              <Input
+                inputMode="numeric"
+                className="h-8 w-24"
+                value={pins[e.employeeId] ?? e.devicePin ?? ""}
+                onChange={(ev) => setPins({ ...pins, [e.employeeId]: ev.target.value })}
+                placeholder={L("device no.", "رقم البصمة")}
+                aria-label={L("Device number", "رقم البصمة")}
+              />
+              <select
+                value={e.workGroup}
+                onChange={(ev) => send({ action: "save_profile", employee_id: e.employeeId, device_pin: pins[e.employeeId] ?? e.devicePin, work_group: ev.target.value })}
+                className="h-8 rounded-md border bg-background px-2"
+                aria-label={L("Office or field", "مكتب أو ميداني")}
+              >
+                <option value="office">{L("office", "مكتب")}</option>
+                <option value="field">{L("field", "ميداني")}</option>
+              </select>
+              <Button size="sm" variant="outline" onClick={() => send({ action: "save_profile", employee_id: e.employeeId, device_pin: pins[e.employeeId] ?? e.devicePin, work_group: e.workGroup })}>
+                {L("Save", "حفظ")}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={async () => {
+                  const r = await send({ action: "make_link", employee_id: e.employeeId })
+                  if (r?.url) setNewLink({ name: e.name, url: r.url })
+                }}
+              >
+                <Link2 className="size-4" /> {e.linkActive ? L("New link", "رابط جديد") : L("Make link", "عمل رابط")}
+              </Button>
+              {e.linkActive && (
+                <Button size="sm" variant="ghost" onClick={() => send({ action: "stop_link", employee_id: e.employeeId })}>
+                  {L("Stop link", "إيقاف الرابط")}
+                </Button>
+              )}
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">{L("Official holidays", "العطلات الرسمية")}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2 text-sm">
+          {data.holidays.map((h) => (
+            <div key={h.day} className="flex items-center gap-2">
+              <span dir="ltr">{h.day}</span>
+              <span>{h.name}</span>
+              <button type="button" className="text-destructive" onClick={() => send({ action: "remove_holiday", day: h.day })} aria-label={L("Remove", "حذف")}>
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+          <div className="flex flex-wrap gap-2">
+            <Input type="date" value={holiday.day} onChange={(e) => setHoliday({ ...holiday, day: e.target.value })} className="w-40" aria-label={L("Day", "اليوم")} />
+            <Input value={holiday.name} onChange={(e) => setHoliday({ ...holiday, name: e.target.value })} className="w-56" placeholder={L("Holiday name", "اسم العطلة")} />
+            <Button
+              size="sm"
+              disabled={!holiday.day || !holiday.name}
+              onClick={async () => {
+                if (await send({ action: "add_holiday", ...holiday })) setHoliday({ day: "", name: "" })
+              }}
+            >
+              {L("Add", "إضافة")}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+    </>
+  )
+}
