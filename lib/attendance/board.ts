@@ -15,6 +15,7 @@ export interface Employee {
   /** hire date and leaving date from HR: days outside them are not counted */
   startDay: string | null
   endDay: string | null
+  birthDay: string | null
 }
 
 export interface PunchView {
@@ -60,7 +61,7 @@ export async function loadEmployees(db: any, since?: string): Promise<Employee[]
   const emps: any[] = must(
     await db
       .from("hr_employees")
-      .select("employee_id, full_name, employee_number, employment_status, hire_date, termination_date")
+      .select("employee_id, full_name, employee_number, employment_status, hire_date, termination_date, date_of_birth")
       .order("full_name", { ascending: true }),
   ) ?? []
   const profiles: any[] = must(await db.from("attendance_profiles").select("employee_id, device_pin, work_group, link_active")) ?? []
@@ -78,6 +79,7 @@ export async function loadEmployees(db: any, since?: string): Promise<Employee[]
         linkActive: !!p?.link_active,
         startDay: e.hire_date ? String(e.hire_date).slice(0, 10) : null,
         endDay: e.termination_date ? String(e.termination_date).slice(0, 10) : null,
+        birthDay: e.date_of_birth ? String(e.date_of_birth).slice(0, 10) : null,
       }
     })
 }

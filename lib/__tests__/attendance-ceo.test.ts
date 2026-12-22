@@ -8,6 +8,7 @@ import { checkPress, findLinkWorker, pressGate, savePress, todayPunches } from "
 import { employeePeriod, periodBoard, todayBoard, unmatchedPins, attendanceReady } from "../attendance/board"
 import { monthLines, periodLine, todayLine } from "../../components/attendance/view"
 import { attendanceAllowed } from "../attendance/access"
+import { employeeLeave } from "../attendance/months"
 import { hashSecret } from "../maintenance-photos"
 
 const NOW = new Date("2026-12-23T14:30:00Z") // 16:30 Cairo, Wednesday
@@ -190,7 +191,9 @@ test("the CEO tab reads what the routes return: today, month totals, one employe
   for (const l of lines) for (const v of Object.values(l)) assert.notEqual(v, undefined)
 
   const one = await employeePeriod(db, 1, "2026-12", NOW)
-  const days = monthLines(one!)
+  const leave = await employeeLeave(db, one!.employee, 2026) // the route adds it: GET ?view=employee
+  const days = monthLines({ ...one!, leave })
+  assert.equal(leave.year, 2026)
   assert.equal(days.length, 30) // 26 Nov → 25 Dec
   assert.equal(days.find((d) => d.day === "2026-12-23")!.scans[0].time, "09:05")
   assert.equal(days.find((d) => d.day === "2026-12-18")!.status, "off") // Friday

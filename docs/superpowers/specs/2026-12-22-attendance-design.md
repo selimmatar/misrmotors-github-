@@ -83,7 +83,8 @@ without CEO approval of the month; anything changing existing tables, invoices o
 attendance_devices, attendance_profiles (employee ↔ device PIN, link secret hash, office/field), attendance_punches
 (source device|link|manual, time, GPS, accuracy, photo, raw, employee nullable = unmatched), attendance_day_notes
 (leave/sick/permission/fix with reason and who), attendance_holidays, attendance_settings (hours, bands, amounts),
-attendance_month_drafts (per employee per period, lines JSON, status draft/approved, approved_by/at).
+attendance_months (per employee per period, lines JSON, status draft/approved, approved_by/at — built as
+`attendance_months` in part 2), attendance_leave_opening (leave days carried in, per employee and year).
 
 ## 7. Stages
 1. Now: 5.1, 5.2, 5.3, 5.4 (works from setup day).
@@ -120,3 +121,24 @@ device or the link.
   or the first link made; the CEO can move it (never into the future). Per worker the start is the later of that day
   and the HR hire date, and it ends on the HR leaving date. Days outside are «لا يُحتسب»: scans still show, never an
   absence, no deduction. Someone who left during a salary period stays on that period's pages.
+
+## 12. Builder decisions, part 2 — month close (2026-12-23)
+- Salaries and bank accounts are read from HR's existing `employee_compensation` (active row, latest effective date);
+  nothing about pay is stored twice. No salary row = "no salary in HR": not paid, not on the bank sheet — never 0.
+- Day rate = basic ÷ 30, hour = day ÷ 7. Allowances are paid in full; deductions are on basic only. Someone hired or
+  leaving inside the period gets basic and allowances × employed days ÷ 30. Days before the count-from day are paid.
+- Lateness/early/missing deductions are capped at 5 days a month; absence days are deducted in full and flagged above
+  5 for the CEO (§10.2). Sick days with a report are paid in full on the draft (owner to confirm full or 75 %).
+- Approval freezes the month: the lines are copied into `attendance_months.lines`, and later day fixes do not change
+  it. A month can be approved only once its period is over (no future/open day). Reopen needs a reason, is logged
+  (who/when/why) and never deletes; the frozen lines stay until it is approved again.
+- Approve, approve-all, reopen and the bonus amount: CEO only. Admin can see and adjust, not approve.
+- The CEO adjustment is one +/− amount with a required reason (e.g. night work at 170 %).
+- Bank sheet: Excel, approved months only, column list in one place (`lib/attendance/bank.ts`) until FAB's template
+  arrives; national ID and account are text cells. A second sheet lists who is not on it and why.
+- Rules sheet: printable A4 page in formal Arabic, every number read from the rules in code, a signature block; per
+  worker from their page. A lawyer should read it once before it is signed.
+- Holidays: a button adds the fixed Egyptian holidays of a year (and Sham El-Nessim from the Coptic Easter date);
+  it never overwrites the CEO's own. Moon-based holidays are added by the CEO when the government announces them.
+- Leave: calendar year. 15 days after 6 months of service, 21 from the second year, 30 after 10 years or age 50;
+  plus days carried in (entered by the CEO). Casual: at most 7 a year and 2 in a row, refused when added.

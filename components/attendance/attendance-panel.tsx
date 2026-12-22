@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Camera, Check, Copy, Fingerprint, Link2, Loader2, MapPin, RefreshCw, X } from "lucide-react"
+import { Camera, Check, Copy, Fingerprint, Link2, Loader2, MapPin, Printer, RefreshCw, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -11,6 +11,7 @@ import { api, useInFlight } from "@/components/job-orders/shared"
 import type { PunchView } from "@/lib/attendance/board"
 import type { PeriodSummary } from "@/lib/attendance/rules"
 import { monthLines, periodLine, todayLine, type EmployeePayload, type Loaded, type PeriodPayload, type SetupPayload, type TodayPayload } from "./view"
+import { Salaries } from "./salaries"
 
 // The CEO's attendance (spec 2026-12-22 §5.4): today, the salary period, one employee's month, and the setup.
 // CEO and admin only: the routes refuse everyone else.
@@ -61,6 +62,16 @@ const ERR: Record<string, [string, string]> = {
   future: ["That time has not come yet.", "هذا الوقت لم يأتِ بعد."],
   minutes: ["Write the minutes.", "اكتب عدد الدقائق."],
   forbidden: ["For the CEO only.", "للمدير التنفيذي فقط."],
+  ceo_only: ["Only the CEO approves or reopens a month.", "اعتماد الشهر أو إعادة فتحه للمدير التنفيذي فقط."],
+  no_salary: ["No salary for this worker in HR › Compensation.", "لا يوجد راتب لهذا الموظف في الموارد البشرية › الأجور."],
+  not_ended: ["The period is not over yet (ends on the 25th).", "الفترة لم تنتهِ بعد (تنتهي يوم ٢٥)."],
+  approved: ["This month is approved. Reopen it first.", "هذا الشهر معتمد. أعد فتحه أولاً."],
+  not_approved: ["This month is not approved.", "هذا الشهر غير معتمد."],
+  amount: ["Check the amount.", "راجع المبلغ."],
+  days: ["Days: a whole or half number.", "الأيام: عدد صحيح أو نصف."],
+  year: ["Check the year.", "راجع السنة."],
+  casual_year: ["Casual leave: 7 days a year are used up.", "الإجازة العارضة: انتهت الأيام السبعة لهذه السنة."],
+  casual_run: ["Casual leave: at most 2 days in a row.", "الإجازة العارضة: يومان متتاليان بحد أقصى."],
 }
 
 const money = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
@@ -111,7 +122,7 @@ export function AttendancePanel() {
   const { language } = useI18n()
   const lang: Lang = language === "ar" ? "ar" : "en"
   const L: Say = (en, ar) => (lang === "ar" ? ar : en)
-  const [tab, setTab] = useState<"today" | "period" | "setup">("today")
+  const [tab, setTab] = useState<"today" | "period" | "salaries" | "setup">("today")
   const [month, setMonth] = useState(thisMonth())
   const [employeeId, setEmployeeId] = useState<number | null>(null)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
@@ -219,6 +230,7 @@ export function AttendancePanel() {
           <TabsList className="h-auto flex-wrap justify-start">
             <TabsTrigger value="today">{L("Today", "اليوم")}</TabsTrigger>
             <TabsTrigger value="period">{L("This month", "الشهر")}</TabsTrigger>
+            <TabsTrigger value="salaries">{L("Salaries", "الرواتب")}</TabsTrigger>
             <TabsTrigger value="setup">{L("Setup", "الإعداد")}</TabsTrigger>
           </TabsList>
           <TabsContent value="today" className="space-y-3">
@@ -231,6 +243,14 @@ export function AttendancePanel() {
           <TabsContent value="period" className="space-y-3">
             {monthBar(loaded?.view === "period" ? loaded.data : null)}
             {loaded?.view === "period" ? <PeriodTable data={loaded.data} open={open} L={L} /> : waiting}
+          </TabsContent>
+          <TabsContent value="salaries" className="space-y-3">
+            {loaded?.view === "salaries" ? <Salaries data={loaded.data} bar={monthBar(loaded.data)} send={send} L={L} /> : (
+              <>
+                {monthBar(null)}
+                {waiting}
+              </>
+            )}
           </TabsContent>
           <TabsContent value="setup" className="space-y-4">
             {loaded?.view === "setup" ? <Setup data={loaded.data} send={send} L={L} lang={lang} newLink={newLink} setNewLink={setNewLink} /> : waiting}
@@ -341,9 +361,15 @@ function EmployeeMonth({ data, bar, send, L, lang }: { data: EmployeePayload; ba
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-lg font-bold">{data.employee.name}</h3>
         <span className="text-sm text-muted-foreground">{data.employee.workGroup === "field" ? L("field", "ميداني") : L("office", "مكتب")}</span>
+        <Button size="sm" variant="outline" asChild>
+          <a href={`/api/hr/attendance/rules-sheet?employee_id=${data.employee.employeeId}`} target="_blank" rel="noreferrer">
+            <Printer className="size-4" aria-hidden="true" /> {L("Rules sheet to sign", "لائحة الجزاءات للتوقيع")}
+          </a>
+        </Button>
       </div>
       {bar}
       <SummaryCards s={data.summary} L={L} />
+      <LeaveBox data={data} send={send} L={L} />
       <FixForm employeeId={data.employee.employeeId} send={send} L={L} lang={lang} />
       <div className="overflow-x-auto rounded-lg border">
         <table className="w-full text-sm">
@@ -396,6 +422,38 @@ function EmployeeMonth({ data, bar, send, L, lang }: { data: EmployeePayload; ba
         </table>
       </div>
     </div>
+  )
+}
+
+function LeaveBox({ data, send, L }: { data: EmployeePayload; send: Send; L: Say }) {
+  const b = data.leave
+  const [opening, setOpening] = useState(String(b.opening || ""))
+  const [note, setNote] = useState(b.openingNote ?? "")
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">{L(`Leave ${b.year}`, `الإجازات ${b.year}`)}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        {b.entitled === null ? (
+          <p className="font-bold text-amber-800 dark:text-amber-200">{L("No hire date in HR: the yearly leave cannot be worked out.", "لا يوجد تاريخ تعيين في الموارد البشرية: لا يمكن حساب الإجازة السنوية.")}</p>
+        ) : (
+          <p>
+            {L(
+              `By law: ${b.entitled} days. Carried in: ${b.opening}. Annual taken: ${b.annualUsed}. Casual taken: ${b.casualUsed}/7. Left: ${b.left}.`,
+              `حسب القانون: ${b.entitled} يوم. رصيد سابق: ${b.opening}. سنوية مأخوذة: ${b.annualUsed}. عارضة مأخوذة: ${b.casualUsed}/٧. المتبقي: ${b.left}.`,
+            )}
+          </p>
+        )}
+        <div className="flex flex-wrap items-end gap-2">
+          <Input inputMode="decimal" value={opening} onChange={(e) => setOpening(e.target.value)} className="w-24" aria-label={L("Days carried in", "الرصيد السابق")} placeholder={L("carried in", "رصيد سابق")} />
+          <Input value={note} onChange={(e) => setNote(e.target.value)} className="min-w-48 flex-1" aria-label={L("Note", "ملاحظة")} placeholder={L("Note (e.g. from the old records)", "ملاحظة (مثلاً من السجلات القديمة)")} />
+          <Button size="sm" variant="outline" onClick={() => send({ action: "set_leave_opening", employee_id: data.employee.employeeId, year: b.year, days: Number(opening) || 0, note })}>
+            {L("Save", "حفظ")}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
   )
 }
 
@@ -482,6 +540,8 @@ function Setup({
   const [pins, setPins] = useState<Record<number, string>>({})
   const [holiday, setHoliday] = useState({ day: "", name: "" })
   const [countFrom, setCountFrom] = useState(data.countFrom ?? "")
+  const [bonus, setBonus] = useState(String(data.perfectBonus || ""))
+  const year = new Date().getFullYear()
   const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(lang === "ar" ? "ar-EG" : "en-GB", { timeZone: "Africa/Cairo" }) : L("never", "لم يتصل"))
   return (
     <>
@@ -529,6 +589,14 @@ function Setup({
                 ? L("Days before it are never absences.", "الأيام قبله لا تُحسب غيابًا.")
                 : L("Starts by itself the day you approve the device.", "يبدأ تلقائيًا يوم الموافقة على الجهاز.")}
             </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+            <span>{L("Perfect attendance bonus (EGP a month)", "مكافأة الانتظام (جنيه شهريًا)")}</span>
+            <Input inputMode="decimal" value={bonus} onChange={(e) => setBonus(e.target.value)} className="w-28" aria-label={L("Bonus amount", "مبلغ المكافأة")} />
+            <Button size="sm" variant="outline" disabled={Number(bonus || 0) === data.perfectBonus} onClick={() => send({ action: "set_perfect_bonus", amount: Number(bonus) || 0 })}>
+              {L("Save", "حفظ")}
+            </Button>
+            <span className="text-muted-foreground">{L("0 = no bonus.", "٠ = بدون مكافأة.")}</span>
           </div>
         </CardContent>
       </Card>
@@ -637,6 +705,19 @@ function Setup({
           <CardTitle className="text-base">{L("Official holidays", "العطلات الرسمية")}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            {[year, year + 1].map((y) => (
+              <Button key={y} size="sm" variant="outline" onClick={() => send({ action: "add_suggested_holidays", year: y })}>
+                {L(`Add the fixed holidays of ${y}`, `إضافة العطلات الثابتة لسنة ${y}`)}
+              </Button>
+            ))}
+            <span className="text-muted-foreground">
+              {L(
+                "Eid and the Prophet's birthday follow the moon: add them when the government announces them.",
+                "الأعياد والمولد النبوي حسب رؤية الهلال: أضفها عند إعلان الحكومة.",
+              )}
+            </span>
+          </div>
           {data.holidays.map((h) => (
             <div key={h.day} className="flex items-center gap-2">
               <span dir="ltr">{h.day}</span>

@@ -2,6 +2,9 @@
 // cancelled with a reason; a forgotten one is added by hand with a reason.
 import { hashSecret, newSecret } from "../maintenance-photos"
 import { cairoParts, cairoWallToDate } from "./time"
+import { runMonthAction } from "./months"
+import { casualRefusal } from "./leave"
+import { suggestedHolidays } from "./holidays"
 
 export type ActionResult = { ok: true; [k: string]: unknown } | { ok: false; status: number; error: string }
 
@@ -32,6 +35,8 @@ async function startCounting(db: any, now: Date, actor: number | null) {
 export async function runAction(db: any, body: any, actor: number | null, origin: string, now: Date): Promise<ActionResult> {
   const action = String(body?.action ?? "")
   const stamp = now.toISOString()
+  const monthResult = await runMonthAction(db, body, actor, now)
+  if (monthResult) return monthResult
 
   if (action === "approve_device" || action === "device_status") {
     const deviceId = id(body.device_id)
@@ -140,6 +145,18 @@ export async function runAction(db: any, body: any, actor: number | null, origin
     const minutes = body.minutes === undefined || body.minutes === null || body.minutes === "" ? null : Number(body.minutes)
     if (minutes !== null && (!Number.isInteger(minutes) || minutes <= 0 || minutes > 24 * 60)) return fail(400, "minutes")
     if (kind === "extra" && minutes === null) return fail(400, "minutes")
+    if (kind === "casual") {
+      const { data: casual, error: casualError } = await db
+        .from("attendance_day_notes")
+        .select("day, cancelled_at")
+        .eq("employee_id", employeeId)
+        .eq("kind", "casual")
+        .gte("day", `${Number(day.slice(0, 4)) - 1}-12-01`)
+        .lte("day", `${day.slice(0, 4)}-12-31`)
+      if (casualError) return fail(500, casualError.message)
+      const refused = casualRefusal(day, (casual ?? []).filter((n: any) => !n.cancelled_at).map((n: any) => String(n.day)))
+      if (refused) return fail(400, refused)
+    }
     const { error } = await db
       .from("attendance_day_notes")
       .insert({ employee_id: employeeId, day, kind, minutes, note: text(body.note, 300) || null, made_by: actor })
@@ -169,6 +186,28 @@ export async function runAction(db: any, body: any, actor: number | null, origin
     const name = text(body.name, 80)
     if (!name) return fail(400, "name")
     const { error } = await db.from("attendance_holidays").upsert({ day, name, made_by: actor }, { onConflict: "day" })
+    return error ? fail(500, error.message) : { ok: true }
+  }
+
+  if (action === "add_suggested_holidays") {
+    const year = Number(body.year)
+    if (!Number.isInteger(year) || year < 2020 || year > 2100) return fail(400, "year")
+    const rows = suggestedHolidays(year).map((h) => ({ ...h, made_by: actor }))
+    // never overwrites a day the CEO already set
+    const { error } = await db.from("attendance_holidays").upsert(rows, { onConflict: "day", ignoreDuplicates: true })
+    return error ? fail(500, error.message) : { ok: true, added: rows.length }
+  }
+
+  if (action === "set_leave_opening") {
+    const employeeId = id(body.employee_id)
+    if (!employeeId || !(await employeeExists(db, employeeId))) return fail(400, "employee")
+    const year = Number(body.year)
+    const days = Number(body.days)
+    if (!Number.isInteger(year) || year < 2000 || year > 2100) return fail(400, "year")
+    if (!Number.isFinite(days) || days < 0 || days > 120 || Math.round(days * 2) !== days * 2) return fail(400, "days")
+    const { error } = await db
+      .from("attendance_leave_opening")
+      .upsert({ employee_id: employeeId, year, days, note: text(body.note, 200) || null, updated_by: actor, updated_at: stamp }, { onConflict: "employee_id,year" })
     return error ? fail(500, error.message) : { ok: true }
   }
 

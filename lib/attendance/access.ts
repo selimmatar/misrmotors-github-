@@ -8,3 +8,10 @@ export function attendanceAllowed(request: Request): boolean {
   if (roles.includes("ceo") || roles.includes("admin")) return true
   return roles.length === 0 && authMode() === "off"
 }
+
+/** Approving or reopening a salary month, and the bonus amount: the CEO only (spec §5.5 "CEO approves"). */
+export function attendanceCeo(request: Request): boolean {
+  const roles = requestRoles(request)
+  if (roles.includes("ceo")) return true
+  return roles.length === 0 && authMode() === "off"
+}
