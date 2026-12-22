@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { attendanceAllowed } from "@/lib/attendance/access"
 import { attendanceReady } from "@/lib/attendance/board"
-import { loadPayRecords, monthRows } from "@/lib/attendance/months"
+import { loadPayRecords, monthCloseReady, monthRows } from "@/lib/attendance/months"
 import { bankSplit, bankWorkbook } from "@/lib/attendance/bank"
 
 // The salary transfer sheet for the bank (spec 2026-12-22 §5.5): approved months only, CEO and admin only.
@@ -12,7 +12,7 @@ export async function GET(request: Request) {
   if (!attendanceAllowed(request)) return NextResponse.json({ error: "forbidden" }, { status: 403 })
   const month = new URL(request.url).searchParams.get("month") || ""
   const db = createAdminClient()
-  if (!(await attendanceReady(db))) return NextResponse.json({ ready: false })
+  if (!(await attendanceReady(db)) || !(await monthCloseReady(db))) return NextResponse.json({ ready: false }, { status: 409 })
   try {
     const board = await monthRows(db, month, new Date())
     if (!board) return NextResponse.json({ error: "month" }, { status: 400 })

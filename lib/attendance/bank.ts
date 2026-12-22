@@ -43,7 +43,8 @@ export function bankSplit(
                 ? "nothing_to_pay"
                 : null
     if (reason) skipped.push({ employeeId: r.employeeId, name: r.name, reason })
-    else included.push({ employeeId: r.employeeId, name: r.name, nationalId: p!.nationalId!, bank: p!.bankName || "FAB", account: p!.account!, amount: r.draft!.net })
+    // the bank name is left empty when HR has none: never guessed on a payment sheet
+    else included.push({ employeeId: r.employeeId, name: r.name, nationalId: p!.nationalId!, bank: p!.bankName || "", account: p!.account!, amount: r.draft!.net })
   }
   return { included, skipped }
 }

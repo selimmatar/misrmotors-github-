@@ -245,7 +245,7 @@ export function AttendancePanel() {
             {loaded?.view === "period" ? <PeriodTable data={loaded.data} open={open} L={L} /> : waiting}
           </TabsContent>
           <TabsContent value="salaries" className="space-y-3">
-            {loaded?.view === "salaries" ? <Salaries data={loaded.data} bar={monthBar(loaded.data)} send={send} L={L} /> : (
+            {loaded?.view === "salaries" ? <Salaries data={loaded.data} bar={monthBar("from" in loaded.data ? loaded.data : null)} send={send} L={L} /> : (
               <>
                 {monthBar(null)}
                 {waiting}
@@ -369,7 +369,7 @@ function EmployeeMonth({ data, bar, send, L, lang }: { data: EmployeePayload; ba
       </div>
       {bar}
       <SummaryCards s={data.summary} L={L} />
-      <LeaveBox data={data} send={send} L={L} />
+      <LeaveBox key={`${data.employee.employeeId}-${data.leave.year}`} data={data} send={send} L={L} />
       <FixForm employeeId={data.employee.employeeId} send={send} L={L} lang={lang} />
       <div className="overflow-x-auto rounded-lg border">
         <table className="w-full text-sm">

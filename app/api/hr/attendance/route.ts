@@ -4,7 +4,7 @@ import { actorUserId } from "@/lib/auth/actor"
 import { attendanceAllowed, attendanceCeo } from "@/lib/attendance/access"
 import { attendanceReady, employeePeriod, loadCountFrom, loadEmployees, periodBoard, todayBoard, unmatchedPins } from "@/lib/attendance/board"
 import { runAction } from "@/lib/attendance/actions"
-import { CEO_ONLY_ACTIONS, employeeLeave, loadSetting, monthRows } from "@/lib/attendance/months"
+import { employeeLeave, loadSetting, monthCloseReady, monthRows } from "@/lib/attendance/months"
 import { periodOfDay, cairoParts } from "@/lib/attendance/time"
 
 // The CEO's attendance pages (spec 2026-12-22 §5.4): today, the salary period, one employee, and the setup
@@ -35,6 +35,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ ready: true, month, ...result, leave })
     }
     if (view === "salaries") {
+      if (!(await monthCloseReady(db))) return NextResponse.json({ ready: true, monthClose: false })
       const board = await monthRows(db, month, now)
       return board ? NextResponse.json({ ready: true, canApprove: attendanceCeo(request), ...board }) : NextResponse.json({ error: "month" }, { status: 400 })
     }
@@ -63,9 +64,8 @@ export async function POST(request: Request) {
   if (!(await attendanceReady(db))) return notReady()
   const body = await request.json().catch(() => null)
   if (!body || typeof body !== "object") return NextResponse.json({ error: "body" }, { status: 400 })
-  if (CEO_ONLY_ACTIONS.has(String(body.action)) && !attendanceCeo(request)) return NextResponse.json({ error: "ceo_only" }, { status: 403 })
   try {
-    const result = await runAction(db, body, actorUserId(request), new URL(request.url).origin, new Date())
+    const result = await runAction(db, body, actorUserId(request), new URL(request.url).origin, new Date(), attendanceCeo(request))
     if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status })
     return NextResponse.json(result)
   } catch (error: any) {

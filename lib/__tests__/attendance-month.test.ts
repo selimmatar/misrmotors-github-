@@ -5,7 +5,7 @@ import { FakeDb } from "./fake-db"
 import { runAction } from "../attendance/actions"
 import { monthRows } from "../attendance/months"
 import { attendanceCeo } from "../attendance/access"
-import { employeeLeave } from "../attendance/months"
+import { employeeLeave, monthCloseReady } from "../attendance/months"
 import { salaryLine, salaryTotals, type SalariesPayload } from "../../components/attendance/view"
 
 const END = new Date("2026-12-26T10:00:00Z") // the period 26 Nov → 25 Dec is over
@@ -42,7 +42,7 @@ const seed = () =>
       { compensation_id: 3, employee_id: 4, is_active: true, effective_date: "2026-12-16", base_salary: 4500 },
     ],
   })
-const act = (db: FakeDb, body: any, now = END) => runAction(db, body, 7, "https://misrmotors.app", now)
+const act = (db: FakeDb, body: any, now = END, ceo = true) => runAction(db, body, 7, "https://misrmotors.app", now, ceo)
 
 test("every worker's draft: salary from HR, deductions from attendance, part-period pay, no salary = not paid", async () => {
   const db = seed()
@@ -111,6 +111,16 @@ test("approving and the bonus amount are for the CEO only; bonus amount and leav
   assert.equal(attendanceCeo(req("accountant")), false)
   process.env.AUTH_MODE = before
   const db = seed()
+  // the route passes attendanceCeo(request); admin can adjust but not approve, reopen or set the bonus
+  for (const body of [
+    { action: "month_approve", employee_id: 1, month: "2026-12" },
+    { action: "month_approve_all", month: "2026-12" },
+    { action: "month_reopen", employee_id: 1, month: "2026-12", reason: "x" },
+    { action: "set_perfect_bonus", amount: 100 },
+  ])
+    assert.deepEqual(await act(db, body, END, false), { ok: false, status: 403, error: "ceo_only" })
+  assert.deepEqual(await act(db, { action: "month_adjust", employee_id: 1, month: "2026-12", amount: 5, reason: "x" }, END, false), { ok: true })
+  assert.equal(db.tables.attendance_months[0].status, "draft")
   assert.equal((await act(db, { action: "set_perfect_bonus", amount: -5 })).ok, false)
   assert.deepEqual(await act(db, { action: "set_perfect_bonus", amount: 250 }), { ok: true })
   assert.equal(db.tables.attendance_settings.find((s) => s.key === "perfect_bonus")!.value, "250")
@@ -165,4 +175,21 @@ test("leave this year: by law from the hire date, plus what was carried in, minu
   const fresh = await employeeLeave(db, { employeeId: 4, startDay: "2026-12-16", birthDay: null }, 2026)
   assert.equal(fresh.entitled, 0) // under 6 months
   assert.equal((await employeeLeave(db, { employeeId: 4, startDay: null, birthDay: null }, 2026)).left, null)
+})
+
+test("no early approval by the calendar, even when no day is counted yet; salaries say 'not switched on' without their table", async () => {
+  const db = seed()
+  db.tables.attendance_settings = db.tables.attendance_settings.filter((r) => r.key !== "count_from") // device not approved yet
+  const row = (await monthRows(db, "2026-12", BEFORE))!.rows.find((r) => r.employeeId === 1)!
+  assert.equal(row.draft!.flags.includes("not_ended"), false) // every day is "not counted"…
+  assert.deepEqual(await act(db, { action: "month_approve", employee_id: 1, month: "2026-12" }, BEFORE), { ok: false, status: 409, error: "not_ended" })
+  const lastDay = new Date("2026-12-25T20:00:00Z") // 22:00 in Cairo on the 25th: still the period
+  assert.equal((await act(db, { action: "month_approve", employee_id: 1, month: "2026-12" }, lastDay)).ok, false)
+  assert.deepEqual(await act(db, { action: "month_approve", employee_id: 1, month: "2026-12" }), { ok: true })
+
+  assert.equal(await monthCloseReady(db), true)
+  const missing = seed()
+  missing.failOn["attendance_months:select"] = 'relation "attendance_months" does not exist'
+  missing.failCode["attendance_months:select"] = "42P01"
+  assert.equal(await monthCloseReady(missing), false)
 })

@@ -130,12 +130,13 @@ device or the link.
 - Lateness/early/missing deductions are capped at 5 days a month; absence days are deducted in full and flagged above
   5 for the CEO (§10.2). Sick days with a report are paid in full on the draft (owner to confirm full or 75 %).
 - Approval freezes the month: the lines are copied into `attendance_months.lines`, and later day fixes do not change
-  it. A month can be approved only once its period is over (no future/open day). Reopen needs a reason, is logged
+  it. A month can be approved only once its period is over by the Cairo calendar (after the 25th). Reopen needs a reason, is logged
   (who/when/why) and never deletes; the frozen lines stay until it is approved again.
 - Approve, approve-all, reopen and the bonus amount: CEO only. Admin can see and adjust, not approve.
 - The CEO adjustment is one +/− amount with a required reason (e.g. night work at 170 %).
 - Bank sheet: Excel, approved months only, column list in one place (`lib/attendance/bank.ts`) until FAB's template
-  arrives; national ID and account are text cells. A second sheet lists who is not on it and why.
+  arrives; national ID and account are text cells; an empty bank name stays empty. A second sheet lists who is not
+  on it and why. Part 2 has its own SQL file: until it is applied the Salaries tab says "not switched on yet".
 - Rules sheet: printable A4 page in formal Arabic, every number read from the rules in code, a signature block; per
   worker from their page. A lawyer should read it once before it is signed.
 - Holidays: a button adds the fixed Egyptian holidays of a year (and Sham El-Nessim from the Coptic Easter date);

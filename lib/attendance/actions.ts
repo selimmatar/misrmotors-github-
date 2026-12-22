@@ -32,10 +32,11 @@ async function startCounting(db: any, now: Date, actor: number | null) {
   return error ? fail(500, error.message) : null
 }
 
-export async function runAction(db: any, body: any, actor: number | null, origin: string, now: Date): Promise<ActionResult> {
+/** `ceo`: the caller is the CEO (attendanceCeo); approving or reopening a month and the bonus amount need it. */
+export async function runAction(db: any, body: any, actor: number | null, origin: string, now: Date, ceo = false): Promise<ActionResult> {
   const action = String(body?.action ?? "")
   const stamp = now.toISOString()
-  const monthResult = await runMonthAction(db, body, actor, now)
+  const monthResult = await runMonthAction(db, body, actor, now, ceo)
   if (monthResult) return monthResult
 
   if (action === "approve_device" || action === "device_status") {

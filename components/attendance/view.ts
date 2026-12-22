@@ -18,6 +18,8 @@ export type EmployeePayload = {
   leave: LeaveBalance & { openingNote: string | null }
 }
 export type SalariesPayload = { month: string; from: string; to: string; perfectBonus: number; canApprove: boolean; rows: MonthRow[] }
+/** GET ?view=salaries while the part-2 table is not in the database yet. */
+export type SalariesNotSetUp = { monthClose: false }
 export type SetupPayload = {
   devices: { id: number; serial_no: string; name: string | null; status: string; last_seen_at: string | null }[]
   employees: Employee[]
@@ -33,7 +35,7 @@ export type Loaded =
   | { view: "period"; data: PeriodPayload }
   | { view: "employee"; data: EmployeePayload }
   | { view: "setup"; data: SetupPayload }
-  | { view: "salaries"; data: SalariesPayload }
+  | { view: "salaries"; data: SalariesPayload | SalariesNotSetUp }
 
 export interface TodayLine {
   employeeId: number

@@ -5,7 +5,7 @@ import { ChevronDown, ChevronUp, Download, Printer } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import type { MonthRow } from "@/lib/attendance/months"
-import { salaryLine, salaryTotals, type SalariesPayload } from "./view"
+import { salaryLine, salaryTotals, type SalariesNotSetUp, type SalariesPayload } from "./view"
 
 // The month close (spec 2026-12-22 §5.5): every worker's salary draft, the CEO's adjustment, approval that freezes
 // the month, reopening with a reason, the bank sheet and the rules sheet. Approve and reopen are for the CEO only.
@@ -41,7 +41,21 @@ const STATUS: Record<MonthRow["status"], [string, string, string]> = {
 
 const egp = (n: number | null) => (n === null ? "—" : n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
 
-export function Salaries({ data, bar, send, L }: { data: SalariesPayload; bar: React.ReactNode; send: Send; L: Say }) {
+export function Salaries({ data, bar, send, L }: { data: SalariesPayload | SalariesNotSetUp; bar: React.ReactNode; send: Send; L: Say }) {
+  if ("monthClose" in data) {
+    return (
+      <p className="rounded-md border p-3 text-base">
+        {L(
+          "Salaries are ready but not switched on: their two tables are not in the database yet. They are added once the owner approves.",
+          "الرواتب جاهزة لكنها غير مفعّلة: جدولاها لم يُضافا لقاعدة البيانات بعد. يُضافان بعد موافقة المالك.",
+        )}
+      </p>
+    )
+  }
+  return <SalaryTable data={data} bar={bar} send={send} L={L} />
+}
+
+function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React.ReactNode; send: Send; L: Say }) {
   const [openId, setOpenId] = useState<number | null>(null)
   const [skipped, setSkipped] = useState<string | null>(null)
   const totals = salaryTotals(data.rows)
@@ -155,7 +169,7 @@ export function Salaries({ data, bar, send, L }: { data: SalariesPayload; bar: R
                   {isOpen && row.draft && (
                     <tr className="border-t bg-muted/20">
                       <td colSpan={10} className="p-3">
-                        <MonthDetail row={row} month={data.month} canApprove={data.canApprove} send={send} L={L} />
+                        <MonthDetail key={`${data.month}-${row.employeeId}-${row.status}`} row={row} month={data.month} canApprove={data.canApprove} send={send} L={L} />
                       </td>
                     </tr>
                   )}
@@ -215,7 +229,7 @@ function MonthDetail({ row, month, canApprove, send, L }: { row: MonthRow; month
           {L(`Day rate ${egp(draft.dayRate)} — hour ${egp(draft.hourRate)}.`, `أجر اليوم ${egp(draft.dayRate)} — الساعة ${egp(draft.hourRate)}.`)}
           {draft.employedDays < draft.periodDays &&
             L(` Worked ${draft.employedDays} of ${draft.periodDays} days of the period.`, ` عمل ${draft.employedDays} من ${draft.periodDays} يوم في الفترة.`)}
-          {row.approvedAt &&
+          {approved && row.approvedAt &&
             L(
               ` Approved ${new Date(row.approvedAt).toLocaleString("en-GB", { timeZone: "Africa/Cairo" })}.`,
               ` اعتُمد ${new Date(row.approvedAt).toLocaleString("ar-EG", { timeZone: "Africa/Cairo" })}.`,
