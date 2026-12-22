@@ -1,7 +1,7 @@
 // What the CEO changes on the attendance pages (spec 2026-12-22 §5.4). Scans are never deleted: a wrong one is
 // cancelled with a reason; a forgotten one is added by hand with a reason.
 import { hashSecret, newSecret } from "../maintenance-photos"
-import { cairoWallToDate } from "./time"
+import { cairoParts, cairoWallToDate } from "./time"
 
 export type ActionResult = { ok: true; [k: string]: unknown } | { ok: false; status: number; error: string }
 
@@ -19,6 +19,16 @@ async function employeeExists(db: any, employeeId: number) {
   return !!data
 }
 
+/** Attendance counts from the day the first device is approved or the first link is made (the CEO can move it). */
+async function startCounting(db: any, now: Date, actor: number | null) {
+  const { data } = await db.from("attendance_settings").select("key").eq("key", "count_from").maybeSingle()
+  if (data) return null
+  const { error } = await db
+    .from("attendance_settings")
+    .insert({ key: "count_from", value: cairoParts(now).day, updated_by: actor, updated_at: now.toISOString() })
+  return error ? fail(500, error.message) : null
+}
+
 export async function runAction(db: any, body: any, actor: number | null, origin: string, now: Date): Promise<ActionResult> {
   const action = String(body?.action ?? "")
   const stamp = now.toISOString()
@@ -33,6 +43,10 @@ export async function runAction(db: any, body: any, actor: number | null, origin
     const { data, error } = await db.from("attendance_devices").update(patch).eq("id", deviceId).select("id")
     if (error) return fail(500, error.message)
     if (!data?.length) return fail(404, "device")
+    if (status === "active") {
+      const failed = await startCounting(db, now, actor)
+      if (failed) return failed
+    }
     return { ok: true }
   }
 
@@ -78,6 +92,8 @@ export async function runAction(db: any, body: any, actor: number | null, origin
       ? await db.from("attendance_profiles").update(patch).eq("employee_id", employeeId)
       : await db.from("attendance_profiles").insert({ employee_id: employeeId, work_group: "field", ...patch })
     if (error) return fail(500, error.message)
+    const failed = await startCounting(db, now, actor)
+    if (failed) return failed
     return { ok: true, url: `${origin}/a/${secret}` }
   }
 
@@ -153,6 +169,16 @@ export async function runAction(db: any, body: any, actor: number | null, origin
     const name = text(body.name, 80)
     if (!name) return fail(400, "name")
     const { error } = await db.from("attendance_holidays").upsert({ day, name, made_by: actor }, { onConflict: "day" })
+    return error ? fail(500, error.message) : { ok: true }
+  }
+
+  if (action === "set_count_from") {
+    const day = String(body.day ?? "")
+    if (!DAY.test(day)) return fail(400, "day")
+    if (day > cairoParts(now).day) return fail(400, "future")
+    const { error } = await db
+      .from("attendance_settings")
+      .upsert({ key: "count_from", value: day, updated_by: actor, updated_at: stamp }, { onConflict: "key" })
     return error ? fail(500, error.message) : { ok: true }
   }
 

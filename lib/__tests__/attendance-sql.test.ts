@@ -14,6 +14,7 @@ const TABLES = [
   "attendance_day_notes",
   "attendance_holidays",
   "attendance_raw_requests",
+  "attendance_settings",
 ]
 
 test("not-applied header; every table created if missing, with row level security and no policies", () => {

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { actorUserId } from "@/lib/auth/actor"
 import { attendanceAllowed } from "@/lib/attendance/access"
-import { attendanceReady, employeePeriod, loadEmployees, periodBoard, todayBoard, unmatchedPins } from "@/lib/attendance/board"
+import { attendanceReady, employeePeriod, loadCountFrom, loadEmployees, periodBoard, todayBoard, unmatchedPins } from "@/lib/attendance/board"
 import { runAction } from "@/lib/attendance/actions"
 import { periodOfDay, cairoParts } from "@/lib/attendance/time"
 
@@ -32,14 +32,15 @@ export async function GET(request: Request) {
       return result ? NextResponse.json({ ready: true, month, ...result }) : NextResponse.json({ error: "employee" }, { status: 404 })
     }
     if (view === "setup") {
-      const [devices, employees, unmatched, holidays] = await Promise.all([
+      const [devices, employees, unmatched, holidays, countFrom] = await Promise.all([
         db.from("attendance_devices").select("id, serial_no, name, status, last_seen_at, approved_at").order("id", { ascending: true }),
         loadEmployees(db),
         unmatchedPins(db),
         db.from("attendance_holidays").select("day, name").gte("day", `${cairoParts(now).day.slice(0, 4)}-01-01`).order("day", { ascending: true }),
+        loadCountFrom(db),
       ])
       if (devices.error) throw new Error(devices.error.message)
-      return NextResponse.json({ ready: true, devices: devices.data ?? [], employees, unmatched, holidays: holidays.data ?? [] })
+      return NextResponse.json({ ready: true, devices: devices.data ?? [], employees, unmatched, holidays: holidays.data ?? [], countFrom })
     }
     return NextResponse.json({ error: "view" }, { status: 400 })
   } catch (error: any) {

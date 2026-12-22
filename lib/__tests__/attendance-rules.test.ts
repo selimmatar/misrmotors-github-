@@ -128,3 +128,29 @@ test("period: missing scans free twice, then counted; absences full; cap at 5 da
   const good = summarisePeriod([day([dev("09:00"), dev("16:00")])])
   assert.equal(good.perfect, true)
 })
+
+test("owner 2026-12-23: confirmed job-card time after 16:00 is extra without a separate approval", () => {
+  const jobOut: DayPunch = { minutes: t("17:15"), direction: "out", source: "job" }
+  const d = day([dev("09:00"), jobOut]) // no "extra" note at all
+  assert.equal(d.extraMinutes, 75)
+  assert.equal(day([dev("09:00"), dev("17:15")]).extraMinutes, 0) // staying late on the device alone is not extra
+})
+
+test("owner 2026-12-23: a made-up late day still loses the perfect-attendance bonus", () => {
+  const s = summarisePeriod([late("2026-12-01", "09:30", "17:05"), day([dev("09:00"), dev("16:00")], [], "2026-12-02")])
+  assert.equal(s.days[0].outcome, "make_up")
+  assert.equal(s.days[0].deductDays, 0)
+  assert.equal(s.perfect, false)
+})
+
+test("a day that is not counted is shown but never an absence, and earns no bonus alone", () => {
+  const before = computeDay({ day: "2026-12-01", punches: [], notes: [], holiday: null, today: "2026-12-30", nowMinutes: 600, counted: false })
+  assert.equal(before.status, "not_counted")
+  const s = summarisePeriod([before, { ...before, day: "2026-12-02" }])
+  assert.equal(s.absenceDays, 0)
+  assert.equal(s.present, 0)
+  assert.equal(s.perfect, false)
+  const scanned = computeDay({ day: "2026-12-01", punches: [dev("09:40")], notes: [], holiday: null, today: "2026-12-30", nowMinutes: 600, counted: false })
+  assert.equal(scanned.status, "not_counted")
+  assert.equal(scanned.inAt, t("09:40")) // the scan is still visible
+})

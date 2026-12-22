@@ -27,6 +27,7 @@ const seed = () =>
     attendance_day_notes: [],
     attendance_holidays: [],
     attendance_raw_requests: [],
+    attendance_settings: [{ key: "count_from", value: "2026-11-26" }],
   })
 const act = (db: FakeDb, body: any) => runAction(db, body, 7, "https://misrmotors.app", NOW)
 const asRoles = (roles: string) => new Request("https://x/api/hr/attendance", { headers: { "x-mm-roles": roles } })
@@ -193,4 +194,32 @@ test("the CEO tab reads what the routes return: today, month totals, one employe
   assert.equal(days.length, 30) // 26 Nov → 25 Dec
   assert.equal(days.find((d) => d.day === "2026-12-23")!.scans[0].time, "09:05")
   assert.equal(days.find((d) => d.day === "2026-12-18")!.status, "off") // Friday
+})
+
+test("counting starts the day the device is approved: no absences before it, nor before hiring or after leaving", async () => {
+  const db = seed()
+  db.tables.attendance_settings = []
+  db.tables.hr_employees[1].hire_date = "2026-12-24"
+  Object.assign(db.tables.hr_employees[2], { termination_date: "2026-12-10" })
+  const none = await periodBoard(db, "2026-12", NOW)
+  assert.ok(none!.rows.every((r) => r.summary.absent === 0 && !r.summary.perfect)) // nothing set up: nothing counts
+  assert.ok(none!.rows.some((r) => r.employeeId === 9)) // left during the period: still listed for the days worked
+
+  await act(db, { action: "approve_device", device_id: 1 })
+  assert.deepEqual(db.tables.attendance_settings.map((r) => [r.key, r.value, r.updated_by]), [["count_from", "2026-12-23", 7]])
+  await act(db, { action: "approve_device", device_id: 1 }) // a second approval does not move the start
+  assert.equal(db.tables.attendance_settings.length, 1)
+  await act(db, { action: "save_profile", employee_id: 1, device_pin: "1" })
+  const one = await employeePeriod(db, 1, "2026-12", NOW)
+  assert.equal(one!.summary.absenceDays, 0)
+  assert.ok(one!.summary.days.filter((d) => d.day < "2026-12-23").every((d) => d.status === "not_counted"))
+  assert.equal(one!.summary.days.find((d) => d.day === "2026-12-23")!.status, "open")
+  const rami = await employeePeriod(db, 4, "2026-12", NOW)
+  assert.equal(rami!.summary.days.find((d) => d.day === "2026-12-23")!.status, "not_counted") // hired on the 24th
+
+  assert.equal((await act(db, { action: "set_count_from", day: "2027-01-01" })).ok, false) // not in the future
+  assert.deepEqual(await act(db, { action: "set_count_from", day: "2026-11-26" }), { ok: true })
+  const left = await employeePeriod(db, 9, "2026-12", NOW)
+  assert.ok(left!.summary.absenceDays > 0) // worked days before leaving count
+  assert.ok(left!.summary.days.filter((d) => d.day > "2026-12-10").every((d) => d.status === "not_counted"))
 })

@@ -11,6 +11,7 @@ export type SetupPayload = {
   employees: Employee[]
   unmatched: { devicePin: string; deviceName: string | null; count: number }[]
   holidays: { day: string; name: string }[]
+  countFrom: string | null
 }
 
 /** One screen's data, tagged with the view it was asked for: a table only ever draws its own kind of rows. */

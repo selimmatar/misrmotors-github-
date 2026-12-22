@@ -46,8 +46,10 @@ without CEO approval of the month; anything changing existing tables, invoices o
 7. Sick day with a medical report = excused. Pay per social insurance (75% first 90 days, then 85%); all workers are
    insured (owner).
 8. Extra hours count only when approved by CEO/manager, or job-card field work after 16:00; 135% of hourly rate,
-   200% Friday/holiday (170% night).
-9. Perfect attendance bonus (no late, no absence in the month): yes, fixed amount set by the CEO.
+   200% Friday/holiday (170% night). Owner 2026-12-23: confirmed job-card time after 16:00 counts as extra by itself,
+   no separate approval.
+9. Perfect attendance bonus (no late, no absence in the month): yes, fixed amount set by the CEO. Owner 2026-12-23:
+   a made-up late day (stayed till 17:00) still loses the bonus.
 10. Legal cap: total deductions never above 5 days' basic pay in a month; anything beyond is flagged to the CEO.
 11. Day rate = basic monthly salary ÷ 30; hourly = day rate ÷ 7 (builder's call, standard practice; shown on the draft).
 12. Field workers use the link on days they don't pass the office; they may also use the office device. Confirmed job
@@ -114,3 +116,7 @@ device or the link.
 - Device times are Cairo wall-clock times converted with the Africa/Cairo zone (summer time included).
 - MB20-VL has an HTTPS switch in Comm. › Cloud Server Setting; plain-http relay only if that fails.
 - All code stays harmless while the tables are missing (shows "attendance not set up yet").
+- Attendance counts from a "count-from" day (attendance_settings): set by itself the day the first device is approved
+  or the first link made; the CEO can move it (never into the future). Per worker the start is the later of that day
+  and the HR hire date, and it ends on the HR leaving date. Days outside are «لا يُحتسب»: scans still show, never an
+  absence, no deduction. Someone who left during a salary period stays on that period's pages.

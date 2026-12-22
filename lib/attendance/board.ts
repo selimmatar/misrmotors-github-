@@ -12,6 +12,9 @@ export interface Employee {
   workGroup: "office" | "field"
   devicePin: string | null
   linkActive: boolean
+  /** hire date and leaving date from HR: days outside them are not counted */
+  startDay: string | null
+  endDay: string | null
 }
 
 export interface PunchView {
@@ -51,15 +54,19 @@ const must = <T>({ data, error }: { data: T; error: any }): T => {
   return data
 }
 
-/** Active employees with their attendance details (all of them: someone without a device number still shows). */
-export async function loadEmployees(db: any): Promise<Employee[]> {
+/** Active employees with their attendance details (all of them: someone without a device number still shows).
+ *  With `since`, someone who left on or after that day is kept too (they are paid for the days they worked). */
+export async function loadEmployees(db: any, since?: string): Promise<Employee[]> {
   const emps: any[] = must(
-    await db.from("hr_employees").select("employee_id, full_name, employee_number, employment_status").order("full_name", { ascending: true }),
+    await db
+      .from("hr_employees")
+      .select("employee_id, full_name, employee_number, employment_status, hire_date, termination_date")
+      .order("full_name", { ascending: true }),
   ) ?? []
   const profiles: any[] = must(await db.from("attendance_profiles").select("employee_id, device_pin, work_group, link_active")) ?? []
   const byId = new Map(profiles.map((p) => [Number(p.employee_id), p]))
   return emps
-    .filter((e) => e.employment_status !== "terminated")
+    .filter((e) => e.employment_status !== "terminated" || (!!since && !!e.termination_date && String(e.termination_date) >= since))
     .map((e) => {
       const p = byId.get(Number(e.employee_id))
       return {
@@ -69,6 +76,8 @@ export async function loadEmployees(db: any): Promise<Employee[]> {
         workGroup: p?.work_group === "field" ? "field" : "office",
         devicePin: p?.device_pin ?? null,
         linkActive: !!p?.link_active,
+        startDay: e.hire_date ? String(e.hire_date).slice(0, 10) : null,
+        endDay: e.termination_date ? String(e.termination_date).slice(0, 10) : null,
       }
     })
 }
@@ -77,6 +86,16 @@ export interface RangeData {
   punches: Map<number, PunchView[]>
   notes: Map<number, NoteView[]>
   holidays: Map<string, string>
+  /** the day attendance started (set when the first device is approved or the first link made); null = not yet */
+  countFrom: string | null
+}
+
+/** The count-from day (attendance_settings key count_from), or null when it is not set. */
+export async function loadCountFrom(db: any): Promise<string | null> {
+  const { data, error } = await db.from("attendance_settings").select("value").eq("key", "count_from").maybeSingle()
+  if (error) return null
+  const v = String(data?.value ?? "")
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null
 }
 
 const push = <T>(map: Map<number, T[]>, key: number, value: T) => {
@@ -172,11 +191,21 @@ export async function loadRange(db: any, from: string, to: string, employeeIds?:
     // job orders not applied: the attendance stands on its own
   }
   for (const list of punches.values()) list.sort((a, b) => (a.day === b.day ? a.minutes - b.minutes : a.day.localeCompare(b.day)))
-  return { punches, notes, holidays }
+  return { punches, notes, holidays, countFrom: await loadCountFrom(db) }
 }
 
-/** One employee's days of [from, to]. */
-export function employeeDays(data: RangeData, employeeId: number, from: string, to: string, now: Date): DayResult[] {
+/** One employee's days of [from, to]. A day counts only from the count-from day and the hire date, and up to the
+ *  leaving date; before that nothing is an absence (the device did not exist, or they did not work here yet). */
+export function employeeDays(
+  data: RangeData,
+  employee: Pick<Employee, "employeeId" | "startDay" | "endDay">,
+  from: string,
+  to: string,
+  now: Date,
+): DayResult[] {
+  const employeeId = employee.employeeId
+  const start = [data.countFrom, employee.startDay].filter((d): d is string => !!d).sort().pop() ?? null
+  const counted = (day: string) => !!data.countFrom && !!start && day >= start && (!employee.endDay || day <= employee.endDay)
   const nowParts = cairoParts(now)
   const punches = data.punches.get(employeeId) ?? []
   const notes = data.notes.get(employeeId) ?? []
@@ -188,6 +217,7 @@ export function employeeDays(data: RangeData, employeeId: number, from: string, 
       holiday: data.holidays.get(day) ?? null,
       today: nowParts.day,
       nowMinutes: nowParts.minutes,
+      counted: counted(day),
     }),
   )
 }
@@ -205,7 +235,7 @@ export async function todayBoard(db: any, now: Date): Promise<{ day: string; row
     day,
     rows: employees.map((e) => ({
       ...e,
-      day: employeeDays(data, e.employeeId, day, day, now)[0],
+      day: employeeDays(data, e, day, day, now)[0],
       punches: data.punches.get(e.employeeId) ?? [],
     })),
   }
@@ -219,12 +249,12 @@ export interface PeriodRow extends Employee {
 export async function periodBoard(db: any, month: string, now: Date): Promise<{ from: string; to: string; rows: PeriodRow[] } | null> {
   const period = salaryPeriod(month)
   if (!period) return null
-  const employees = await loadEmployees(db)
+  const employees = await loadEmployees(db, period.from)
   const data = await loadRange(db, period.from, period.to)
   return {
     ...period,
     rows: employees.map((e) => {
-      const { days: _days, ...summary } = summarisePeriod(employeeDays(data, e.employeeId, period.from, period.to, now))
+      const { days: _days, ...summary } = summarisePeriod(employeeDays(data, e, period.from, period.to, now))
       return { ...e, summary }
     }),
   }
@@ -234,13 +264,13 @@ export async function periodBoard(db: any, month: string, now: Date): Promise<{ 
 export async function employeePeriod(db: any, employeeId: number, month: string, now: Date) {
   const period = salaryPeriod(month)
   if (!period) return null
-  const employee = (await loadEmployees(db)).find((e) => e.employeeId === employeeId)
+  const employee = (await loadEmployees(db, period.from)).find((e) => e.employeeId === employeeId)
   if (!employee) return null
   const data = await loadRange(db, period.from, period.to, [employeeId])
   return {
     ...period,
     employee,
-    summary: summarisePeriod(employeeDays(data, employeeId, period.from, period.to, now)),
+    summary: summarisePeriod(employeeDays(data, employee, period.from, period.to, now)),
     punches: data.punches.get(employeeId) ?? [],
     notes: data.notes.get(employeeId) ?? [],
   }

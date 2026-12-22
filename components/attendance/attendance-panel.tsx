@@ -30,6 +30,7 @@ const STATUS: Record<string, [string, string, string]> = {
   future: ["—", "—", "text-muted-foreground"],
   waiting: ["Not in yet", "لم يحضر بعد", "bg-muted text-foreground"],
   open: ["At work", "في العمل", "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"],
+  not_counted: ["Not counted", "لا يُحتسب", "text-muted-foreground"],
 }
 const OUTCOME: Record<string, [string, string]> = {
   make_up: ["Made up (stayed till 17:00)", "تعويض (بقي حتى 5)"],
@@ -480,6 +481,7 @@ function Setup({
 }) {
   const [pins, setPins] = useState<Record<number, string>>({})
   const [holiday, setHoliday] = useState({ day: "", name: "" })
+  const [countFrom, setCountFrom] = useState(data.countFrom ?? "")
   const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(lang === "ar" ? "ar-EG" : "en-GB", { timeZone: "Africa/Cairo" }) : L("never", "لم يتصل"))
   return (
     <>
@@ -516,6 +518,18 @@ function Setup({
               )}
             </div>
           ))}
+          <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+            <span>{L("Attendance counts from", "يُحتسب الحضور ابتداءً من")}</span>
+            <Input type="date" value={countFrom} onChange={(e) => setCountFrom(e.target.value)} className="w-40" aria-label={L("Counts from", "يُحتسب من")} />
+            <Button size="sm" variant="outline" disabled={!countFrom || countFrom === data.countFrom} onClick={() => send({ action: "set_count_from", day: countFrom })}>
+              {L("Save", "حفظ")}
+            </Button>
+            <span className="text-muted-foreground">
+              {data.countFrom
+                ? L("Days before it are never absences.", "الأيام قبله لا تُحسب غيابًا.")
+                : L("Starts by itself the day you approve the device.", "يبدأ تلقائيًا يوم الموافقة على الجهاز.")}
+            </span>
+          </div>
         </CardContent>
       </Card>
 

@@ -48,6 +48,7 @@ export type DayStatus =
   | "future"
   | "waiting" // today, nothing yet and not past 12:00
   | "open" // today, arrived, not left yet
+  | "not_counted" // before attendance started for this person (count-from date, hire date) or after they left
 
 export interface DayResult {
   day: string
@@ -76,6 +77,8 @@ export interface DayInput {
   /** today's Cairo day and the minutes now; days after it are "future" */
   today: string
   nowMinutes: number
+  /** false before the count-from / hire date or after the leaving date: shown, never an absence */
+  counted?: boolean
 }
 
 const lateBandOf = (inAt: number) => (inAt <= RULES.start + RULES.grace ? 0 : inAt <= RULES.quarterUntil ? 0.25 : 0.5)
@@ -132,6 +135,7 @@ export function computeDay(input: DayInput): DayResult {
   base.outSource = outP?.source ?? null
   if (inP && outP) base.workedMinutes = outP.minutes - inP.minutes
 
+  if (input.counted === false) return { ...base, status: "not_counted" }
   if (day > today) return { ...base, status: "future" }
   if (holiday) return { ...base, status: "holiday" }
   if (!workday) return { ...base, status: "off" }
@@ -236,6 +240,11 @@ export function summarisePeriod(days: DayResult[]): PeriodSummary {
     absenceDays,
     overCap: disciplinary > RULES.monthlyCapDays || absenceDays > RULES.monthlyCapDays,
     extraMinutes: out.reduce((s, d) => s + d.extraMinutes, 0),
-    perfect: absenceDays === 0 && missing === 0 && !out.some((d) => d.status === "late"),
+    // a made-up late day still loses it (owner, 2026-12-23); a period with no counted workday earns nothing
+    perfect:
+      absenceDays === 0 &&
+      missing === 0 &&
+      !out.some((d) => d.status === "late") &&
+      out.some((d) => d.workday && !["not_counted", "future", "waiting"].includes(d.status)),
   }
 }

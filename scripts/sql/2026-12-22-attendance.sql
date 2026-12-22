@@ -102,6 +102,14 @@ create table if not exists public.attendance_raw_requests (
 );
 create index if not exists attendance_raw_requests_created on public.attendance_raw_requests (created_at);
 
+-- settings the CEO changes: count_from = the first day attendance counts (nothing before it is an absence)
+create table if not exists public.attendance_settings (
+  key text primary key,
+  value text not null,
+  updated_by integer,
+  updated_at timestamptz default now()
+);
+
 alter table public.attendance_devices enable row level security;
 alter table public.attendance_profiles enable row level security;
 alter table public.attendance_punches enable row level security;
@@ -109,3 +117,4 @@ alter table public.attendance_device_users enable row level security;
 alter table public.attendance_day_notes enable row level security;
 alter table public.attendance_holidays enable row level security;
 alter table public.attendance_raw_requests enable row level security;
+alter table public.attendance_settings enable row level security;
