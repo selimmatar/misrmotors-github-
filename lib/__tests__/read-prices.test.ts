@@ -97,7 +97,7 @@ async function withReader(reply: (seen: Seen) => { status: number; json: any }, 
   }
 }
 // Every AI setting is cleared for each stand-in so a real key in the environment is never used.
-const AI_ENV = ["CLAUDE_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_MODEL", "grokAPI", "GROQ_API_KEY", "GROQ_BASE_URL", "GROQ_MODEL", "XAI_API_KEY", "XAI_BASE_URL", "XAI_MODEL"]
+const AI_ENV = ["CLAUDE_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_MODEL", "CLAUDE_READ_MODEL", "grokAPI", "GROQ_API_KEY", "GROQ_BASE_URL", "GROQ_MODEL", "XAI_API_KEY", "XAI_BASE_URL", "XAI_MODEL"]
 const CLAUDE_URL = "/v1/messages"
 const claudeAnswer = (text: string) => ({ status: 200, json: { type: "message", role: "assistant", content: [{ type: "text", text }], stop_reason: "end_turn" } })
 const message = (sheet: unknown) => claudeAnswer(JSON.stringify(sheet))
@@ -137,7 +137,12 @@ test("reader route: prices come back per item (row 1 = lowest item id), nothing 
       assert.equal(seen[0].url, CLAUDE_URL)
       assert.equal(seen[0].headers["x-api-key"], "test-key")
       assert.equal(seen[0].headers["anthropic-version"], "2023-06-01")
-      assert.equal(sent.model, "claude-sonnet-5-5")
+      // Handwriting (owner, 2026-12-22: digits dropped, messy boxes left empty): the strongest model, thinking first.
+      assert.equal(sent.model, "claude-opus-5-5")
+      assert.deepEqual(sent.thinking, { type: "adaptive" })
+      assert.equal(sent.max_tokens, 16000)
+      assert.match(sent.system, /best reading/)
+      assert.match(sent.system, /only some of the rows/)
       const parts = sent.messages[0].content
       assert.deepEqual(parts[0], { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "aGVsbG8=" } })
       assert.match(parts[1].text, /1\. Valve \(× 4\)\n2\. Pump \(× 2 pcs\)/)
@@ -220,11 +225,16 @@ test("reader route: when Claude is busy, the backup reads the same photo", async
     assert.equal((await read(PHOTO)).status, 502)
     assert.equal(seen.length, 1)
   })
-  // CLAUDE_MODEL in Vercel replaces the Claude model.
+  // CLAUDE_READ_MODEL in Vercel replaces the price-reading model (CLAUDE_MODEL is for the other readers).
   await withReader(() => message({ request_number: null, rows: [] }), async (seen) => {
     process.env.CLAUDE_MODEL = "claude-custom"
-    await read(PHOTO)
-    assert.equal(seen[0].body.model, "claude-custom")
+    process.env.CLAUDE_READ_MODEL = "claude-read-custom"
+    try {
+      await read(PHOTO)
+    } finally {
+      delete process.env.CLAUDE_READ_MODEL
+    }
+    assert.equal(seen[0].body.model, "claude-read-custom")
   })
 })
 

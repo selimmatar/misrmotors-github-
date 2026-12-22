@@ -6,17 +6,22 @@ import { photoReaderReady, readPhoto } from "@/lib/photo-reader"
 import { failed, NOT_SETUP_PHOTOS } from "@/lib/photo-read-failure"
 
 export const dynamic = "force-dynamic"
-export const maxDuration = 60
+// Reading handwriting carefully (a stronger model that thinks first) takes longer than a typed sheet.
+export const maxDuration = 120
 
 const MEDIA_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const
 // The phone shrinks the photo well below this before sending.
 const MAX_IMAGE_BASE64 = 7_000_000
+// Handwritten prices need the strongest reader: the everyday model dropped digits and left messy boxes empty.
+const READ_MODEL = "claude-opus-5-5"
 
 const SYSTEM = `You read photos of a printed price request from Misr Motors. The sheet has a table with numbered rows (column "م"), an item name, and a "سعر الوحدة" box (older sheets label it "سعر الوحدة / Unit Price") where the supplier hand-writes one unit price per row.
-For every row number you are given, copy exactly what is hand-written in that row's price box, digit by digit, in the same digits the supplier used (Arabic-Indic like ١٢٥٠ or English like 1250), keeping any commas or dots. Do not convert, round or calculate.
-Use null when the box is empty, crossed out, or you cannot read every digit with confidence. Never guess a digit, and never take a number from another column (quantity, code, row number).
-Newer sheets also have a "الماركة" (brand) box in each row. Copy the brand name written there as written (Arabic or English letters), or null when it is empty or you cannot read it. Never put a brand into "written" or a price into "brand".
-Newer sheets also have a "الكود" (code) box in each row where the supplier writes the part or item code. Copy it character by character as written (letters, digits, dashes), or null when it is empty or you cannot read every character. Never put a code into "written" or "brand".
+A long request is printed on several pages, so the photo may show only some of the rows: answer only the rows you can see, using the row number printed in the "م" column.
+For each visible row, copy what is hand-written in that row's price box, digit by digit, in the same digits the supplier used (Arabic-Indic like ١٢٥٠ or English like 1250), keeping any commas or dots. Do not convert, round or calculate.
+Handwritten Arabic-Indic digits are often joined or slanted: ٢ can look like a hooked "م" or "ح" at the start, ٣ has two bumps, ٤ looks like a backwards "3" or "ع", ٥ is a small loop like "o", ٠ is a dot or short dash, and a run of zeros is often written as short dashes: write each of them as a zero ("٢٤--" is ٢٤٠٠). Count every digit, including each zero, before you answer: never drop or add a digit.
+Give your best reading even when the handwriting is messy (a person checks every price before saving). Use null only when the box is empty, crossed out, or has nothing that looks like a number. Never take a number from another column (quantity, code, row number).
+Newer sheets also have a "الماركة" (brand) box in each row. Copy the brand name written there as written (Arabic or English letters), or null when it is empty. Never put a brand into "written" or a price into "brand".
+Newer sheets also have a "الكود" (code) box in each row where the supplier writes the part or item code. Copy it character by character as written (letters, digits, dashes), or null when it is empty or you cannot read it. Never put a code into "written" or "brand".
 Also copy the request number printed on the sheet (رقم الطلب), or null if you cannot see it.`
 
 // The JSON shape every reader (Claude, then the backup) is told to answer in.
@@ -56,6 +61,11 @@ export async function POST(request: NextRequest) {
       image,
       mediaType,
       jsonShape: SHEET_SHAPE,
+      model: process.env.CLAUDE_READ_MODEL || READ_MODEL,
+      think: true,
+      claudeMsWithBackup: 90_000,
+      claudeMs: 110_000,
+      totalMs: 115_000,
     })
     if (!answer.ok) return failed(answer.kind, answer.why, "type the prices")
 

@@ -69,11 +69,24 @@ export function QuoteReceivedDialog({
     let wrongRequest = false
     const failedPhotos: number[] = []
     let lastError = ""
+    // Up to 3 photos are read at the same time: a careful reading takes up to a minute or two per page.
+    // Shrunk first, in the order picked, and kept for Save even when reading one fails.
+    const shrunk: (Awaited<ReturnType<typeof shrinkPhoto>> | null)[] = []
     for (const [index, one] of picked.entries()) {
       try {
-        const photo = await shrinkPhoto(one)
-        // kept for Save even when reading it fails
-        setPhotos((prev) => [...prev, { file: photo.file, width: photo.width, height: photo.height }])
+        shrunk.push(await shrinkPhoto(one))
+      } catch (error) {
+        shrunk.push(null)
+        failedPhotos.push(index)
+        lastError = error instanceof Error ? error.message : t("chain.photo-read-failed")
+      }
+    }
+    const kept = shrunk.filter((p): p is NonNullable<typeof p> => p !== null)
+    setPhotos((prev) => [...prev, ...kept.map((p) => ({ file: p.file, width: p.width, height: p.height }))])
+    const readOne = async (index: number) => {
+      const photo = shrunk[index]
+      if (!photo) return
+      try {
         const response = await postPhotoRead("/api/po-requests/read-prices", { request_id: request.request_id, image: photo.base64, media_type: "image/jpeg" })
         const body = await response.json().catch(() => ({}))
         if (!response.ok) throw new Error(body.error || t("chain.photo-read-failed"))
@@ -87,6 +100,15 @@ export function QuoteReceivedDialog({
         lastError = error instanceof Error ? error.message : t("chain.photo-read-failed")
       }
     }
+    let next = 0
+    const worker = async () => {
+      while (next < picked.length) {
+        const index = next++
+        await readOne(index)
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(3, picked.length) }, worker))
+    failedPhotos.sort((a, b) => a - b)
     setFromPhoto((prev) => new Set([...prev, ...readIds]))
     setReading(false)
     if (failedPhotos.length === picked.length) {

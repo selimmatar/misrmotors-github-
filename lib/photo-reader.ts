@@ -27,6 +27,12 @@ export interface PhotoRequest {
   jsonShape: string
   /** Time for Claude when there is no backup. Background readings (worker photos) can wait longer than a screen. */
   claudeMs?: number
+  /** Time for Claude before the backup takes over, and the time for both together (the route's maxDuration must allow it). */
+  claudeMsWithBackup?: number
+  totalMs?: number
+  /** A stronger Claude model and step-by-step thinking for hard photos (handwriting). Slower: give it more time above. */
+  model?: string
+  think?: boolean
 }
 
 const systemWithShape = (req: PhotoRequest) => `${req.system}\n\nAnswer with JSON only, no other text, in exactly this shape:\n${req.jsonShape}`
@@ -36,6 +42,8 @@ async function viaClaude<T>(req: PhotoRequest, timeoutMs: number): Promise<Photo
   try {
     const response = await askClaude(
       {
+        ...(req.model ? { model: req.model } : {}),
+        ...(req.think ? { thinking: { type: "adaptive" }, max_tokens: 16000 } : {}),
         system: systemWithShape(req),
         messages: [
           {
@@ -103,11 +111,11 @@ export async function readPhoto<T>(req: PhotoRequest): Promise<PhotoRead<T>> {
   const start = Date.now()
   let first: PhotoRead<T> | null = null
   if (claudeKey()) {
-    first = await viaClaude<T>(req, b ? CLAUDE_MS_WITH_BACKUP : req.claudeMs ?? 50_000)
+    first = await viaClaude<T>(req, b ? req.claudeMsWithBackup ?? CLAUDE_MS_WITH_BACKUP : req.claudeMs ?? 50_000)
     if (!b || (first.ok && first.data !== null)) return first
     console.error(`${req.tag}: Claude could not read the photo (${first.ok ? "unreadable answer" : first.kind}) - trying ${b.name}`)
   }
-  const second = await viaBackup<T>(req, b!, TOTAL_MS - (Date.now() - start))
+  const second = await viaBackup<T>(req, b!, (req.totalMs ?? TOTAL_MS) - (Date.now() - start))
   if (second.ok || !first) return second
   if (first.ok) return { ok: true, data: null, via: "claude" } // Claude answered, the backup failed: treat as unreadable
   // Both failed: "limit" wins (it tells the person to wait), otherwise the backup's reason.
