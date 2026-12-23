@@ -1,0 +1,210 @@
+// Attendance part 2: the monthly salary close over the database (spec 2026-12-22 §5.5). Invented people and salaries.
+import test from "node:test"
+import assert from "node:assert/strict"
+import { FakeDb } from "./fake-db"
+import { runAction } from "../attendance/actions"
+import { monthRows } from "../attendance/months"
+import { attendanceCeo } from "../attendance/access"
+import { employeeLeave, monthCloseReady } from "../attendance/months"
+import { salaryLine, salaryTotals, type SalariesPayload } from "../../components/attendance/view"
+
+const END = new Date("2026-12-26T10:00:00Z") // the period 26 Nov → 25 Dec is over
+const BEFORE = new Date("2026-12-24T12:00:00Z")
+const scan = (id: number, emp: number, at: string) => ({ id, source: "device", device_id: 1, device_pin: String(emp), employee_id: emp, punched_at: at })
+const seed = () =>
+  new FakeDb({
+    hr_employees: [
+      { employee_id: 1, full_name: "Worker One", employee_number: "T-1", employment_status: "active", hire_date: "2025-01-01" },
+      { employee_id: 4, full_name: "Worker Four", employee_number: "T-4", employment_status: "active", hire_date: "2026-12-16" },
+      { employee_id: 9, full_name: "Worker Nine", employment_status: "terminated", hire_date: "2024-01-01", termination_date: "2026-12-10" },
+      { employee_id: 12, full_name: "Worker Late Hire", employment_status: "active", hire_date: "2027-01-05" },
+    ],
+    attendance_profiles: [],
+    attendance_devices: [{ id: 1, serial_no: "X", status: "active" }],
+    attendance_punches: [
+      // Worker One: 20, 22, 23, 24 Dec on time; 21 Dec missing (absent)
+      ...["20", "22", "23", "24"].flatMap((d, i) => [scan(10 + i * 2, 1, `2026-12-${d}T07:00:00Z`), scan(11 + i * 2, 1, `2026-12-${d}T14:00:00Z`)]),
+    ],
+    attendance_day_notes: [],
+    attendance_holidays: [],
+    attendance_settings: [
+      { key: "count_from", value: "2026-12-20" },
+      { key: "perfect_bonus", value: "300" },
+    ],
+    attendance_months: [],
+    attendance_leave_opening: [],
+    employee_compensation: [
+      { compensation_id: 1, employee_id: 1, is_active: false, effective_date: "2025-01-01", base_salary: 5000 },
+      {
+        compensation_id: 2, employee_id: 1, is_active: true, effective_date: "2026-06-01", base_salary: "6000", housing_allowance: "500",
+        social_insurance: "660", income_tax: "100", bank_name: "FAB", bank_account_number: "0012345678901234",
+      },
+      { compensation_id: 3, employee_id: 4, is_active: true, effective_date: "2026-12-16", base_salary: 4500 },
+    ],
+  })
+const act = (db: FakeDb, body: any, now = END, ceo = true) => runAction(db, body, 7, "https://misrmotors.app", now, ceo)
+
+test("every worker's draft: salary from HR, deductions from attendance, part-period pay, no salary = not paid", async () => {
+  const db = seed()
+  const board = (await monthRows(db, "2026-12", END))!
+  // hired after the period (12): not listed; left during it (9): listed, no salary in HR → not paid
+  assert.deepEqual(board.rows.map((r) => [r.employeeId, r.status]).sort((a, b) => Number(a[0]) - Number(b[0])), [[1, "draft"], [4, "draft"], [9, "no_salary"]])
+  const one = board.rows.find((r) => r.employeeId === 1)!
+  const amounts = Object.fromEntries(one.draft!.lines.map((l) => [l.key, l.amount]))
+  assert.equal(amounts.basic, 6000) // the active row, not the old 5000
+  assert.equal(amounts.allowances, 500)
+  assert.equal(amounts.absence, -200) // 21 Dec
+  assert.equal(amounts.bonus, 0)
+  assert.equal(one.draft!.net, 6000 + 500 - 200 - 660 - 100)
+  assert.equal(one.hasBank, true)
+  const four = board.rows.find((r) => r.employeeId === 4)!
+  assert.equal(four.draft!.lines[0].amount, 1500) // hired 16 Dec: 10 days of 4500
+  assert.ok(four.draft!.flags.includes("part_period"))
+  assert.equal(four.hasBank, false)
+  assert.equal(four.draft!.lines.find((l) => l.key === "absence")!.days, 5) // 20–24 Dec, no scans
+})
+
+test("adjust with a reason, approve only after the period ends, frozen after approval, reopen with a reason", async () => {
+  const db = seed()
+  assert.equal((await act(db, { action: "month_adjust", employee_id: 1, month: "2026-12", amount: 50 })).ok, false) // no reason
+  assert.deepEqual(await act(db, { action: "month_adjust", employee_id: 1, month: "2026-12", amount: 50, reason: "مواصلات" }), { ok: true })
+  const early = await act(db, { action: "month_approve", employee_id: 1, month: "2026-12" }, BEFORE)
+  assert.deepEqual(early, { ok: false, status: 409, error: "not_ended" })
+  assert.deepEqual(await act(db, { action: "month_approve", employee_id: 1, month: "2026-12" }), { ok: true })
+  const stored = db.tables.attendance_months.find((r) => r.employee_id === 1)!
+  assert.equal(stored.status, "approved")
+  assert.equal(stored.net, 5590)
+  assert.equal(stored.approved_by, 7)
+
+  // a fix after approval does not change the approved month
+  db.tables.attendance_punches.push(scan(90, 1, "2026-12-21T07:00:00Z"), scan(91, 1, "2026-12-21T14:00:00Z"))
+  let one = (await monthRows(db, "2026-12", END))!.rows.find((r) => r.employeeId === 1)!
+  assert.equal(one.status, "approved")
+  assert.equal(one.draft!.net, 5590)
+  assert.equal((await act(db, { action: "month_adjust", employee_id: 1, month: "2026-12", amount: 10, reason: "x" })).ok, false)
+
+  assert.equal((await act(db, { action: "month_reopen", employee_id: 1, month: "2026-12" })).ok, false) // reason needed
+  assert.deepEqual(await act(db, { action: "month_reopen", employee_id: 1, month: "2026-12", reason: "تصحيح بصمة ٢١" }), { ok: true })
+  one = (await monthRows(db, "2026-12", END))!.rows.find((r) => r.employeeId === 1)!
+  assert.equal(one.status, "draft")
+  assert.equal(one.draft!.net, 5790 + 300) // the fix counts now: no absence, and a perfect month
+  assert.equal(db.tables.attendance_months[0].reopen_reason, "تصحيح بصمة ٢١")
+  assert.equal(db.tables.attendance_months.length, 1) // nothing deleted, one row per worker and month
+})
+
+test("approve all: everyone with a salary; people without one are skipped and say why", async () => {
+  const db = seed()
+  const r: any = await act(db, { action: "month_approve_all", month: "2026-12" })
+  assert.equal(r.approved, 2)
+  assert.deepEqual(r.skipped, [{ employeeId: 9, reason: "no_salary" }])
+  const again: any = await act(db, { action: "month_approve_all", month: "2026-12" })
+  assert.equal(again.approved, 0)
+  assert.equal((await act(db, { action: "month_approve", employee_id: 1, month: "2026-13" })).ok, false)
+})
+
+// Owner 2026-12-23 (fix 1): "Approve all" leaves out anyone with missing scans still to fix, also past the 2 free ones
+// (those count as late); they are approved one by one once the scans are fixed.
+test("approve all skips a worker with unfixed missing scans; approving that worker alone still works", async () => {
+  const db = seed()
+  // Worker Four: in only, on 22, 23 and 24 Dec (3 missing "out" scans: 2 free, the 3rd counts as late)
+  db.tables.attendance_punches.push(...["22", "23", "24"].map((d, i) => scan(60 + i, 4, `2026-12-${d}T07:00:00Z`)))
+  const four = (await monthRows(db, "2026-12", END))!.rows.find((r) => r.employeeId === 4)!
+  assert.ok(four.draft!.flags.includes("missing_scans"))
+  const r: any = await act(db, { action: "month_approve_all", month: "2026-12" })
+  assert.equal(r.approved, 1)
+  assert.deepEqual(r.skipped, [{ employeeId: 4, reason: "missing_scans" }, { employeeId: 9, reason: "no_salary" }])
+  assert.equal(db.tables.attendance_months.find((m) => m.employee_id === 4), undefined)
+  assert.deepEqual(await act(db, { action: "month_approve", employee_id: 4, month: "2026-12" }), { ok: true })
+})
+
+test("approving and the bonus amount are for the CEO only; bonus amount and leave opening are checked", async () => {
+  const before = process.env.AUTH_MODE
+  process.env.AUTH_MODE = "on"
+  const req = (roles: string) => new Request("https://x/api/hr/attendance", { headers: { "x-mm-roles": roles } })
+  assert.equal(attendanceCeo(req("ceo")), true)
+  assert.equal(attendanceCeo(req("admin")), false)
+  assert.equal(attendanceCeo(req("accountant")), false)
+  process.env.AUTH_MODE = before
+  const db = seed()
+  // the route passes attendanceCeo(request); admin can adjust but not approve, reopen or set the bonus
+  for (const body of [
+    { action: "month_approve", employee_id: 1, month: "2026-12" },
+    { action: "month_approve_all", month: "2026-12" },
+    { action: "month_reopen", employee_id: 1, month: "2026-12", reason: "x" },
+    { action: "set_perfect_bonus", amount: 100 },
+  ])
+    assert.deepEqual(await act(db, body, END, false), { ok: false, status: 403, error: "ceo_only" })
+  assert.deepEqual(await act(db, { action: "month_adjust", employee_id: 1, month: "2026-12", amount: 5, reason: "x" }, END, false), { ok: true })
+  assert.equal(db.tables.attendance_months[0].status, "draft")
+  assert.equal((await act(db, { action: "set_perfect_bonus", amount: -5 })).ok, false)
+  assert.deepEqual(await act(db, { action: "set_perfect_bonus", amount: 250 }), { ok: true })
+  assert.equal(db.tables.attendance_settings.find((s) => s.key === "perfect_bonus")!.value, "250")
+  assert.equal((await act(db, { action: "set_leave_opening", employee_id: 1, year: 2027, days: 3.3 })).ok, false)
+  assert.deepEqual(await act(db, { action: "set_leave_opening", employee_id: 1, year: 2027, days: 4.5, note: "من قبل النظام" }), { ok: true })
+  assert.deepEqual(await act(db, { action: "set_leave_opening", employee_id: 1, year: 2027, days: 5 }), { ok: true })
+  assert.deepEqual(db.tables.attendance_leave_opening.map((r) => [r.employee_id, r.year, r.days]), [[1, 2027, 5]])
+})
+
+test("holiday suggestions never overwrite the CEO's own; casual leave limits are enforced when added", async () => {
+  const db = seed()
+  db.tables.attendance_holidays.push({ day: "2027-01-07", name: "عيد الميلاد (إجازة الشركة)" })
+  assert.equal((await act(db, { action: "add_suggested_holidays", year: 2027 })).ok, true)
+  await act(db, { action: "add_suggested_holidays", year: 2027 })
+  assert.equal(db.tables.attendance_holidays.length, 8)
+  assert.equal(db.tables.attendance_holidays.find((h) => h.day === "2027-01-07")!.name, "عيد الميلاد (إجازة الشركة)")
+
+  const casual = (day: string) => act(db, { action: "add_note", employee_id: 1, day, kind: "casual" })
+  assert.deepEqual(await casual("2027-03-08"), { ok: true })
+  assert.deepEqual(await casual("2027-03-09"), { ok: true })
+  assert.deepEqual(await casual("2027-03-10"), { ok: false, status: 400, error: "casual_run" })
+  db.tables.attendance_day_notes[1].cancelled_at = "2027-03-09T10:00:00Z" // a cancelled one does not count
+  assert.deepEqual(await casual("2027-03-10"), { ok: true })
+})
+
+test("the Salaries screen reads the real payload: lines grouped, totals in whole cents, approve only when finished", async () => {
+  const db = seed()
+  const board = (await monthRows(db, "2026-12", END))!
+  const payload: SalariesPayload = { ...board, canApprove: true, advances: [], firstMonths: [] } // what GET ?view=salaries returns
+  const one = salaryLine(payload.rows.find((r) => r.employeeId === 1)!)
+  assert.deepEqual([one.pay, one.attendance, one.extra, one.bonus, one.fixed, one.adjust, one.net], [6500, -200, 0, 0, -760, 0, 5540])
+  assert.equal(one.canApprove, true)
+  assert.equal(salaryLine((await monthRows(db, "2026-12", BEFORE))!.rows.find((r) => r.employeeId === 1)!).canApprove, false)
+  const nine = salaryLine(payload.rows.find((r) => r.employeeId === 9)!)
+  assert.equal(nine.net, null)
+  assert.equal(nine.canApprove, false)
+  await act(db, { action: "month_approve", employee_id: 4, month: "2026-12" })
+  const totals = salaryTotals((await monthRows(db, "2026-12", END))!.rows)
+  assert.deepEqual(totals, { approvedCount: 1, approvedNet: 750, draftCount: 1, draftNet: 5540, noSalary: 1, noBank: 1 })
+})
+
+test("leave this year: by law from the hire date, plus what was carried in, minus annual and casual days taken", async () => {
+  const db = seed()
+  await act(db, { action: "set_leave_opening", employee_id: 1, year: 2026, days: 4 })
+  await act(db, { action: "add_note", employee_id: 1, day: "2026-03-01", kind: "annual" })
+  await act(db, { action: "add_note", employee_id: 1, day: "2026-03-02", kind: "casual" })
+  const cancelled = await act(db, { action: "add_note", employee_id: 1, day: "2026-04-01", kind: "annual" })
+  assert.equal(cancelled.ok, true)
+  db.tables.attendance_day_notes[2].cancelled_at = "2026-04-01T08:00:00Z"
+  const leave = await employeeLeave(db, { employeeId: 1, startDay: "2025-01-01", birthDay: null }, 2026)
+  assert.deepEqual([leave.entitled, leave.opening, leave.annualUsed, leave.casualUsed, leave.left], [21, 4, 1, 1, 23])
+  const fresh = await employeeLeave(db, { employeeId: 4, startDay: "2026-12-16", birthDay: null }, 2026)
+  assert.equal(fresh.entitled, 0) // under 6 months
+  assert.equal((await employeeLeave(db, { employeeId: 4, startDay: null, birthDay: null }, 2026)).left, null)
+})
+
+test("no early approval by the calendar, even when no day is counted yet; salaries say 'not switched on' without their table", async () => {
+  const db = seed()
+  db.tables.attendance_settings = db.tables.attendance_settings.filter((r) => r.key !== "count_from") // device not approved yet
+  const row = (await monthRows(db, "2026-12", BEFORE))!.rows.find((r) => r.employeeId === 1)!
+  assert.equal(row.draft!.flags.includes("not_ended"), false) // every day is "not counted"…
+  assert.deepEqual(await act(db, { action: "month_approve", employee_id: 1, month: "2026-12" }, BEFORE), { ok: false, status: 409, error: "not_ended" })
+  const lastDay = new Date("2026-12-25T20:00:00Z") // 22:00 in Cairo on the 25th: still the period
+  assert.equal((await act(db, { action: "month_approve", employee_id: 1, month: "2026-12" }, lastDay)).ok, false)
+  assert.deepEqual(await act(db, { action: "month_approve", employee_id: 1, month: "2026-12" }), { ok: true })
+
+  assert.equal(await monthCloseReady(db), true)
+  const missing = seed()
+  missing.failOn["attendance_months:select"] = 'relation "attendance_months" does not exist'
+  missing.failCode["attendance_months:select"] = "42P01"
+  assert.equal(await monthCloseReady(missing), false)
+})

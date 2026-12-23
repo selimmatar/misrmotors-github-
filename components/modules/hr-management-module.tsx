@@ -47,6 +47,7 @@ import { PageHeader } from "@/components/erp/page-header"
 import { StatusBadge } from "@/components/erp/status-badge"
 import { Money } from "@/components/erp/money"
 import type { UserRole } from "@/lib/types"
+import { AttendancePanel } from "@/components/attendance/attendance-panel"
 
 interface HRManagementModuleProps {
   userRole: UserRole
@@ -315,6 +316,10 @@ export function HRManagementModule({ userRole }: HRManagementModuleProps) {
             <Briefcase className="w-4 h-4" />
             {t("hr.positions")}
           </TabsTrigger>
+          <TabsTrigger value="attendance" className="gap-2">
+            <Calendar className="w-4 h-4" />
+            {t("hr.attendance")}
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="employees" className="space-y-4">
@@ -567,6 +572,10 @@ export function HRManagementModule({ userRole }: HRManagementModuleProps) {
               </div>
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="attendance">
+          {activeTab === "attendance" && <AttendancePanel />}
         </TabsContent>
       </Tabs>
 
