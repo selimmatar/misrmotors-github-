@@ -205,7 +205,9 @@ async function proposeDeliveryPermit(db: Db, args: any): Promise<AccountantPropo
   const number = permitNumber(args?.permit_number)
   if (number && typeof number === "object") return number
   if (number) {
-    const taken = (await readAll(db, "delivery_permits", "permit_id, permit_no", "permit_id")).find((r) => String(r.permit_no || "").trim().toUpperCase() === number.toUpperCase())
+    // the screen saves a typed book number as written ("3566"), the assistant as "DP-3566": the same permit either way
+    const same = (v: unknown) => String(v ?? "").trim().toUpperCase().replace(/^DP-(?=\d{1,9}$)/, "")
+    const taken = (await readAll(db, "delivery_permits", "permit_id, permit_no", "permit_id")).find((r) => same(r.permit_no) === same(number))
     if (taken) return { error: `Delivery permit number ${number} is already used. Ask for another number, or leave it out for the next automatic one.` }
   }
   const items = lines.map((l) => ({ product_id: l.product_id, ...(l.so_item_id ? { so_item_id: l.so_item_id } : {}), name: l.name, quantity: l.quantity, warehouse_id: l.warehouse_id }))

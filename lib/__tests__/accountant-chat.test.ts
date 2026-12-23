@@ -87,6 +87,9 @@ test("propose_delivery_permit (owner, 2026-12-13): the user's permit number from
   assert.equal(out.proposal?.number, "DP-3566", JSON.stringify(out.result))
   assert.equal((await run(db, "propose_delivery_permit", { so_number: "SO-4" }) as any).proposal.number, undefined, "no number → the automatic one")
   assert.match(JSON.stringify((await run(db, "propose_delivery_permit", { so_number: "SO-4", permit_number: "dp-3562" }) as any).result), /already used/)
+  // a book number typed on the screen is saved bare ("3567"): asking for 3567 or DP-3567 is the same permit
+  db.tables.delivery_permits.push({ permit_id: 2, permit_no: "3567", status: "PRINTED", sales_order_id: 9 })
+  for (const n of ["3567", "DP-3567"]) assert.match(JSON.stringify((await run(db, "propose_delivery_permit", { so_number: "SO-4", permit_number: n }) as any).result), /already used/)
 })
 
 test("propose_delivery_permit: outside-bought lines go on only once received, up to what arrived", async () => {
