@@ -13,6 +13,8 @@ import { cairoParts, periodOfDay } from "./time"
 
 export const MONTH_END_OPERATION = "attendance_month_end_email"
 export const MONTH_END_DAY = 24
+/** The daily job (60 s) runs the e-invoice job first; the reminder starts only before this point (SMTP may take 20 s). */
+export const MONTH_END_START_BY_MS = 30_000
 const STALE_MS = 30 * 60_000 // a claim still "processing" after this was cut off
 
 export interface MonthEndFacts {

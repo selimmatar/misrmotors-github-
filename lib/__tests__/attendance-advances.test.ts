@@ -108,6 +108,13 @@ test("CEO gives an advance; each month takes the installment; approved months co
   view = await advancesView(db, "2027-01")
   assert.deepEqual(view!.map((v) => [v.taken, v.left, v.status]), [[1000, 2000, "cancelled"]])
   assert.equal((await act(db, { action: "advance_cancel", id: stored.id, reason: "again" })).ok, false, "already stopped")
+
+  // reopening a month that took an installment before the stop: it still takes it
+  assert.deepEqual(await act(db, { action: "month_reopen", employee_id: 1, month: "2026-12", reason: "fix a day" }, JAN_END), { ok: true })
+  const redo = (await monthRows(db, "2026-12", JAN_END))!.rows[0]
+  assert.equal(redo.status, "draft")
+  assert.deepEqual(lineOf(redo, "advance").parts, [{ id: stored.id, amount: 1000 }])
+  assert.equal((await monthRows(db, "2027-01", JAN_END))!.rows[0].draft!.lines.some((l) => l.key === "advance"), false)
 })
 
 test("approving a later month first never takes more than the advance", async () => {
@@ -124,12 +131,18 @@ test("approving a later month first never takes more than the advance", async ()
   assert.deepEqual((await advancesView(late, "2027-01"))!.map((v) => [v.thisMonth, v.left]), [[1000, 1500]])
 })
 
-test("before the SQL is applied: salaries work as before, the advances list says not set up", async () => {
+test("before the SQL is applied: salaries work as before, the advances list says not set up; any other error stops", async () => {
   const db = seed()
   db.failOn["attendance_advances:select"] = "relation does not exist"
   const dec = (await monthRows(db, "2026-12", END))!.rows[0]
   assert.equal(lineOf(dec, "advance"), undefined)
   assert.equal(await advancesView(db, "2026-12"), null)
+  // a passing database error must not freeze a salary without its installment
+  const flaky = seed()
+  flaky.failOn["attendance_advances:select"] = "canceling statement due to statement timeout"
+  await assert.rejects(() => monthRows(flaky, "2026-12", END))
+  await assert.rejects(() => act(flaky, { action: "month_approve", employee_id: 1, month: "2026-12" }))
+  assert.equal(flaky.tables.attendance_months.length, 0)
 })
 
 test("wired in: CEO-only actions, the salaries page and the label", () => {
@@ -138,6 +151,7 @@ test("wired in: CEO-only actions, the salaries page and the label", () => {
   assert.match(route, /advancesView\(/)
   const ui = fs.readFileSync(path.join(REPO, "components/attendance/salaries.tsx"), "utf8")
   assert.match(ui, /advance: \["Salary advance installment", "قسط سلفة"\]/)
+  assert.match(ui, /a\.firstMonth > month \? "later"/, "an advance that starts next month does not say it is being paid back")
   assert.match(ui, /"advance_add"/)
   assert.match(ui, /"advance_cancel"/)
 })

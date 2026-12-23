@@ -268,11 +268,14 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
   )
 }
 
-const ADV_STATUS: Record<AdvanceView["status"], [string, string, string]> = {
+const ADV_STATUS: Record<AdvanceView["status"] | "later", [string, string, string]> = {
   active: ["Being paid back", "جارٍ السداد", "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"],
+  later: ["Starts later", "تبدأ لاحقاً", "bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-200"],
   paid: ["Paid back", "تم السداد", "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"],
   cancelled: ["Stopped", "موقوفة", "bg-muted text-muted-foreground"],
 }
+/** An active advance whose first salary month is still ahead shows "Starts later". */
+const advStatus = (a: AdvanceView, month: string) => (a.status === "active" && a.firstMonth > month ? "later" : a.status)
 const period = (m: { from: string; to: string }) => `${dmyFromDay(m.from).slice(0, 5)} → ${dmyFromDay(m.to).slice(0, 5)}`
 
 // Salary advances (سلف, owner 2026-12-23): paid back from the salary in monthly installments. Separate from the
@@ -320,7 +323,7 @@ function Advances({ data, send, L }: { data: SalariesPayload; send: Send; L: Say
                     {a.note && <div className="text-xs text-muted-foreground">{a.note}</div>}
                     {a.cancelReason && <div className="text-xs text-muted-foreground">{L("Stopped: ", "سبب الإيقاف: ")}{a.cancelReason}</div>}
                   </div>
-                  <span className={`inline-flex shrink-0 rounded-md px-2 py-0.5 text-xs font-bold ${ADV_STATUS[a.status][2]}`}>{L(ADV_STATUS[a.status][0], ADV_STATUS[a.status][1])}</span>
+                  <span className={`inline-flex shrink-0 rounded-md px-2 py-0.5 text-xs font-bold ${ADV_STATUS[advStatus(a, data.month)][2]}`}>{L(ADV_STATUS[advStatus(a, data.month)][0], ADV_STATUS[advStatus(a, data.month)][1])}</span>
                 </div>
                 <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-1 text-sm">
                   {cells(a).map(([k, v]) => (
@@ -364,7 +367,7 @@ function Advances({ data, send, L }: { data: SalariesPayload; send: Send; L: Say
                         </td>
                       ))}
                       <td className="p-2">
-                        <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${ADV_STATUS[a.status][2]}`}>{L(ADV_STATUS[a.status][0], ADV_STATUS[a.status][1])}</span>
+                        <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${ADV_STATUS[advStatus(a, data.month)][2]}`}>{L(ADV_STATUS[advStatus(a, data.month)][0], ADV_STATUS[advStatus(a, data.month)][1])}</span>
                       </td>
                       <td className="p-2">
                         {data.canApprove && a.status === "active" && (

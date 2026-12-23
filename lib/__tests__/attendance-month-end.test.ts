@@ -127,8 +127,9 @@ test("a failed send can be tried again; attendance not set up: nothing happens",
   assert.equal((await runMonthEnd(noCeo, ON_24, { env: ENV, transport: ok, loadLogo: async () => null })).status, "no_recipient")
 })
 
-test("the daily job runs it, in its own try so neither job stops the other", () => {
+test("the daily job runs it after the e-invoice job, in its own try, only while time is left", () => {
   const route = fs.readFileSync(path.join(REPO, "app/api/eta-sync/route.ts"), "utf8")
-  assert.match(route, /runMonthEnd\(/)
   assert.match(route, /cronAuthorized/)
+  assert.ok(route.indexOf("runDailySync(db)") < route.indexOf("runMonthEnd("), "the e-invoice job goes first")
+  assert.match(route, /Date\.now\(\) - started < MONTH_END_START_BY_MS\) \{\s*try \{\s*monthEnd = await runMonthEnd\(/)
 })
