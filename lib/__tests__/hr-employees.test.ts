@@ -152,3 +152,29 @@ test("HR screen: Edit and Delete buttons, edit form saves with PUT, Resigned off
     assert.equal(i18n.split(`"${k}":`).length - 1, 2, k)
   }
 })
+
+// Owner 2026-12-23: staff without an e-mail can be added and edited. A blank e-mail is saved as empty (null), never
+// as "", so a second person without an e-mail does not clash with the first (scripts/sql/2026-12-23-hr-email-optional.sql).
+test("POST: a blank e-mail is saved as null, so two people without an e-mail can both be added", async () => {
+  const { db } = setup()
+  db.rpcHandlers.generate_employee_number = () => `EMP-${db.snapshot().hr_employees.length + 1}`
+  for (const [name, email] of [["Hany", ""], ["Walid", "   "], ["Karim", undefined]] as const) {
+    const r = await send("POST", { full_name: name, email, hire_date: "2026-11-04" })
+    assert.equal(r.status, 200, JSON.stringify(r.body))
+  }
+  const added = db.snapshot().hr_employees.filter((e: any) => ["Hany", "Walid", "Karim"].includes(e.full_name))
+  assert.equal(added.length, 3)
+  for (const e of added) assert.equal(e.email, null)
+  const r = await send("POST", { full_name: "Sara", email: " sara@example.com ", hire_date: "2026-11-04" })
+  assert.equal(r.status, 200, JSON.stringify(r.body))
+  assert.equal(db.snapshot().hr_employees.find((e: any) => e.full_name === "Sara").email, "sara@example.com")
+})
+
+test("HR screen search and SQL: an employee without an e-mail does not break the list", () => {
+  const src = read("components/modules/hr-management-module.tsx")
+  assert.doesNotMatch(src, /emp\.email\.toLowerCase\(\)/)
+  assert.match(src, /email: string \| null/)
+  const sql = read("scripts/sql/2026-12-23-hr-email-optional.sql")
+  assert.match(sql, /alter table (public\.)?hr_employees alter column email drop not null/i)
+  assert.doesNotMatch(sql, /drop constraint|update |delete /i)
+})

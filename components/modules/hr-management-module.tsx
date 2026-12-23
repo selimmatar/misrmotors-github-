@@ -56,7 +56,7 @@ interface Employee {
   employee_id: number
   employee_number: string
   full_name: string
-  email: string
+  email: string | null
   phone: string
   national_id: string
   hire_date: string
@@ -210,7 +210,7 @@ export function HRManagementModule({ userRole }: HRManagementModuleProps) {
     const matchesSearch =
       emp.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       emp.employee_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      emp.email.toLowerCase().includes(searchQuery.toLowerCase())
+      (emp.email || "").toLowerCase().includes(searchQuery.toLowerCase())
 
     const matchesStatus = statusFilter === "all" || emp.employment_status === statusFilter
 

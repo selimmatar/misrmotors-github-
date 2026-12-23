@@ -65,12 +65,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Failed to generate employee number" }, { status: 500 })
     }
     
+    // A blank e-mail is saved as empty (null), never as "", so many staff can have no e-mail (owner 2026-12-23).
+    const email = typeof body.email === "string" && body.email.trim() ? body.email.trim() : null
     // If email provided, check it isn't already taken
-    if (body.email) {
+    if (email) {
       const { data: existing } = await adminClient
         .from("hr_employees")
         .select("employee_id, full_name")
-        .eq("email", body.email)
+        .eq("email", email)
         .maybeSingle()
 
       if (existing) {
@@ -88,7 +90,7 @@ export async function POST(request: Request) {
         employee_number: employeeNumberData,
         full_name: body.full_name,
         national_id: body.national_id || null,
-        email: body.email,
+        email,
         phone: body.phone || null,
         date_of_birth: body.date_of_birth || null,
         gender: body.gender || null,
