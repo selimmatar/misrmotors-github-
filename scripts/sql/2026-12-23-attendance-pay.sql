@@ -1,4 +1,4 @@
--- WRITTEN, NOT APPLIED. Attendance part 2 (spec docs/superpowers/specs/2026-12-22-attendance-design.md §5.5): the
+-- APPLIED 2026-12-23 (owner approved). Attendance part 2 (spec docs/superpowers/specs/2026-12-22-attendance-design.md §5.5): the
 -- monthly salary close and leave opening balances. Needs 2026-12-22-attendance.sql first.
 -- Additive only: two new tables; nothing existing is changed. Safe to run twice.
 -- Salaries and bank accounts stay in employee_compensation (HR › Compensation); these tables keep only the CEO's

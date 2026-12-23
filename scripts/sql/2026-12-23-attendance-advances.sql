@@ -1,4 +1,4 @@
--- WRITTEN, NOT APPLIED. Attendance addition 10 (owner 2026-12-23): salary advances (سلف) paid back in monthly
+-- APPLIED 2026-12-23 (owner approved). Attendance addition 10 (owner 2026-12-23): salary advances (سلف) paid back in monthly
 -- installments taken from the salary. Separate from the job-order cash advances (job_order_advances, for purchases).
 -- Needs 2026-12-22-attendance.sql and 2026-12-23-attendance-pay.sql first.
 -- Additive only: one new table; nothing existing is changed. Safe to run twice.

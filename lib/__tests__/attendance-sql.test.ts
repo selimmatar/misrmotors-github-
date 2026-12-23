@@ -19,7 +19,7 @@ const TABLES = [
 
 test("not-applied header; every table created if missing, with row level security and no policies", () => {
   const s = sql()
-  assert.ok(s.startsWith("-- WRITTEN, NOT APPLIED."))
+  assert.ok(s.startsWith("-- APPLIED 2026-12-23 (owner approved)."))
   for (const t of TABLES) {
     assert.ok(s.includes(`create table if not exists public.${t}`), t)
     assert.ok(s.includes(`alter table public.${t} enable row level security`), `rls ${t}`)

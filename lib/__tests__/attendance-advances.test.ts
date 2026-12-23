@@ -34,7 +34,7 @@ const lineOf = (row: any, key: string) => row.draft.lines.find((l: any) => l.key
 
 test("the SQL file: one new table, written not applied, nothing deleted or changed", () => {
   const sql = fs.readFileSync(path.join(REPO, "scripts/sql/2026-12-23-attendance-advances.sql"), "utf8")
-  assert.match(sql, /WRITTEN, NOT APPLIED/)
+  assert.match(sql, /^-- APPLIED 2026-12-23 \(owner approved\)\. /)
   assert.match(sql, /create table if not exists public\.attendance_advances/)
   assert.match(sql, /amount numeric\(12,2\) not null check \(amount > 0\)/)
   assert.match(sql, /check \(installment > 0 and installment <= amount\)/)

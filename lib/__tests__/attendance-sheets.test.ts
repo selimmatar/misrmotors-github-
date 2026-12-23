@@ -77,7 +77,7 @@ test("rules sheet: the system's own numbers, the owner's answers, the phone-link
 
 test("month-close SQL: not applied, two own tables with row level security, additive, one row per worker and month", () => {
   const s = sql()
-  assert.ok(s.startsWith("-- WRITTEN, NOT APPLIED."))
+  assert.ok(s.startsWith("-- APPLIED 2026-12-23 (owner approved)."))
   const tables = ["attendance_months", "attendance_leave_opening"]
   for (const t of tables) {
     assert.ok(s.includes(`create table if not exists public.${t}`), t)

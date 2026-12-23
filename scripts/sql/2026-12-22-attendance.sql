@@ -1,4 +1,4 @@
--- WRITTEN, NOT APPLIED. Attendance (spec docs/superpowers/specs/2026-12-22-attendance-design.md): fingerprint/face
+-- APPLIED 2026-12-23 (owner approved). Attendance (spec docs/superpowers/specs/2026-12-22-attendance-design.md): fingerprint/face
 -- device push (ZKTeco ADMS), the worker's check-in link, day fixes and holidays.
 -- Additive only: eight new tables and their indexes; nothing existing is changed. Safe to run twice.
 -- Row level security is on with no policies: the tables are reached only through the server routes (service role).
