@@ -164,7 +164,7 @@ test("holiday suggestions never overwrite the CEO's own; casual leave limits are
 test("the Salaries screen reads the real payload: lines grouped, totals in whole cents, approve only when finished", async () => {
   const db = seed()
   const board = (await monthRows(db, "2026-12", END))!
-  const payload: SalariesPayload = { ...board, canApprove: true } // what GET ?view=salaries returns
+  const payload: SalariesPayload = { ...board, canApprove: true, advances: [], firstMonths: [] } // what GET ?view=salaries returns
   const one = salaryLine(payload.rows.find((r) => r.employeeId === 1)!)
   assert.deepEqual([one.pay, one.attendance, one.extra, one.bonus, one.fixed, one.adjust, one.net], [6500, -200, 0, 0, -760, 0, 5540])
   assert.equal(one.canApprove, true)

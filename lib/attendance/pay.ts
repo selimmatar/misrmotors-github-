@@ -30,6 +30,7 @@ export type LineKey =
   | "tax"
   | "other"
   | "adjust"
+  | "advance" // salary advance installments (attendance_advances), taken last
 
 export interface PayLine {
   key: LineKey
@@ -37,6 +38,8 @@ export interface PayLine {
   days?: number
   minutes?: number
   note?: string | null
+  /** advance line: what each advance took (its id → amount) */
+  parts?: { id: number; amount: number }[]
 }
 
 export type PayFlag =
@@ -45,6 +48,7 @@ export type PayFlag =
   | "not_ended" // the period still has days to come
   | "missing_scans" // missing scans not fixed yet (the first 2 cost nothing, later ones count as late): fix them first
   | "sick_days" // sick days with a report, paid in full on this draft
+  | "advance_capped" // the salary is too short for the whole advance installment: less is taken, the rest stays owed
 
 export interface Draft {
   dayRate: number
@@ -65,6 +69,8 @@ export interface DraftInput {
   /** calendar days of the period the person was employed (hire → leaving), and the period's length */
   employedDays: number
   periodDays: number
+  /** salary advance installments due this month, oldest advance first */
+  advances?: { id: number; due: number }[]
 }
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
@@ -95,7 +101,23 @@ export function draftPay(input: DraftInput): Draft {
     { key: "other", amount: -r2(Math.max(0, safe(pay.otherDeductions))) },
     { key: "adjust", amount: r2(safe(input.adjust.amount)), note: input.adjust.reason },
   ]
-  const lines = raw.map((l) => ({ ...l, amount: l.amount === 0 ? 0 : l.amount })) // no "-0"
+  const lines: PayLine[] = raw.map((l) => ({ ...l, amount: l.amount === 0 ? 0 : l.amount })) // no "-0"
+
+  // advance installments come last and never take the net below 0; what is not taken stays owed
+  const dues = (input.advances ?? []).filter((a) => a.due > 0)
+  let capped = false
+  if (dues.length) {
+    let room = Math.max(0, lines.reduce((s, l) => s + Math.round(l.amount * 100), 0))
+    const parts = dues.map((a) => {
+      const want = Math.round(a.due * 100)
+      const take = Math.min(want, room)
+      room -= take
+      if (take < want) capped = true
+      return { id: a.id, amount: take / 100 }
+    })
+    const total = parts.reduce((s, p) => s + Math.round(p.amount * 100), 0) / 100
+    lines.push({ key: "advance", amount: total ? -total : 0, parts })
+  }
 
   const net = r2(lines.reduce((s, l) => s + Math.round(l.amount * 100), 0) / 100)
   const sickDays = summary.days.filter((d) => d.status === "sick").length
@@ -105,6 +127,7 @@ export function draftPay(input: DraftInput): Draft {
   if (summary.days.some((d) => ["future", "open", "waiting"].includes(d.status))) flags.push("not_ended")
   if (summary.days.some((d) => d.status === "missing_in" || d.status === "missing_out")) flags.push("missing_scans")
   if (sickDays > 0) flags.push("sick_days")
+  if (capped) flags.push("advance_capped")
   return { dayRate: r2(dayRate), hourRate: r2(hourRate), lines, net, flags, sickDays, employedDays: input.employedDays, periodDays: input.periodDays }
 }
 

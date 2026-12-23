@@ -6,6 +6,7 @@ import { attendanceReady, employeePeriod, loadCountFrom, loadEmployees, periodBo
 import { runAction } from "@/lib/attendance/actions"
 import { employeeLeave, loadSetting, monthCloseReady, monthRows } from "@/lib/attendance/months"
 import { periodOfDay, cairoParts } from "@/lib/attendance/time"
+import { advancesView, firstMonthChoices } from "@/lib/attendance/advances"
 
 // The CEO's attendance pages (spec 2026-12-22 §5.4): today, the salary period, one employee, and the setup
 // (device, device numbers, check-in links, holidays).
@@ -37,7 +38,13 @@ export async function GET(request: Request) {
     if (view === "salaries") {
       if (!(await monthCloseReady(db))) return NextResponse.json({ ready: true, monthClose: false })
       const board = await monthRows(db, month, now)
-      return board ? NextResponse.json({ ready: true, canApprove: attendanceCeo(request), ...board }) : NextResponse.json({ error: "month" }, { status: 400 })
+      if (!board) return NextResponse.json({ error: "month" }, { status: 400 })
+      // what this month's drafts take per advance (less than the installment when a salary is short)
+      const draftParts = new Map<number, number>()
+      for (const r of board.rows)
+        if (r.status === "draft") for (const p of r.draft?.lines.find((l) => l.key === "advance")?.parts ?? []) draftParts.set(p.id, p.amount)
+      const advances = await advancesView(db, month, draftParts)
+      return NextResponse.json({ ready: true, canApprove: attendanceCeo(request), ...board, advances, firstMonths: firstMonthChoices(now) })
     }
     if (view === "setup") {
       const [devices, employees, unmatched, holidays, countFrom, perfectBonus] = await Promise.all([

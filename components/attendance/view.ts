@@ -1,5 +1,6 @@
 // What the attendance tab shows, worked out from what /api/hr/attendance returns. Kept apart from the screen so the
 // tests can feed it the real payloads (lib/__tests__/attendance-ceo.test.ts): a renamed field fails the type check.
+import type { AdvanceView } from "../../lib/attendance/advances"
 import type { Employee, NoteView, PeriodRow, PunchView, TodayRow } from "../../lib/attendance/board"
 import type { PeriodDay, PeriodSummary } from "../../lib/attendance/rules"
 import type { MonthRow } from "../../lib/attendance/months"
@@ -17,7 +18,17 @@ export type EmployeePayload = {
   notes: NoteView[]
   leave: LeaveBalance & { openingNote: string | null }
 }
-export type SalariesPayload = { month: string; from: string; to: string; perfectBonus: number; canApprove: boolean; rows: MonthRow[] }
+export type SalariesPayload = {
+  month: string
+  from: string
+  to: string
+  perfectBonus: number
+  canApprove: boolean
+  rows: MonthRow[]
+  /** salary advances (null: its table is not in the database yet) and the months an advance can start from */
+  advances: AdvanceView[] | null
+  firstMonths: { month: string; from: string; to: string }[]
+}
 /** GET ?view=salaries while the part-2 table is not in the database yet. */
 export type SalariesNotSetUp = { monthClose: false }
 export type SetupPayload = {
@@ -135,6 +146,7 @@ export interface SalaryLine {
   bonus: number
   fixed: number // insurance + tax + other (negative)
   adjust: number
+  advance: number // salary advance installments (negative)
   flags: string[]
   canApprove: boolean // a draft whose period is over
   hasBank: boolean
@@ -156,6 +168,7 @@ export function salaryLine(r: MonthRow): SalaryLine {
     bonus: sum(r, ["bonus"]),
     fixed: sum(r, ["insurance", "tax", "other"]),
     adjust: sum(r, ["adjust"]),
+    advance: sum(r, ["advance"]),
     flags,
     canApprove: r.status === "draft" && !flags.includes("not_ended"),
     hasBank: r.hasBank,

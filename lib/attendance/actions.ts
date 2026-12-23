@@ -3,6 +3,7 @@
 import { hashSecret, newSecret } from "../maintenance-photos"
 import { cairoParts, cairoWallToDate } from "./time"
 import { runMonthAction } from "./months"
+import { runAdvanceAction } from "./advances"
 import { casualRefusal } from "./leave"
 import { suggestedHolidays } from "./holidays"
 
@@ -32,11 +33,11 @@ async function startCounting(db: any, now: Date, actor: number | null) {
   return error ? fail(500, error.message) : null
 }
 
-/** `ceo`: the caller is the CEO (attendanceCeo); approving or reopening a month and the bonus amount need it. */
+/** `ceo`: the caller is the CEO (attendanceCeo); approving or reopening a month, the bonus amount and salary advances need it. */
 export async function runAction(db: any, body: any, actor: number | null, origin: string, now: Date, ceo = false): Promise<ActionResult> {
   const action = String(body?.action ?? "")
   const stamp = now.toISOString()
-  const monthResult = await runMonthAction(db, body, actor, now, ceo)
+  const monthResult = (await runMonthAction(db, body, actor, now, ceo)) ?? (await runAdvanceAction(db, body, actor, now, ceo))
   if (monthResult) return monthResult
 
   if (action === "approve_device" || action === "device_status") {

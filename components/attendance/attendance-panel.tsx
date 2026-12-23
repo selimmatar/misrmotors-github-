@@ -62,7 +62,7 @@ const ERR: Record<string, [string, string]> = {
   future: ["That time has not come yet.", "هذا الوقت لم يأتِ بعد."],
   minutes: ["Write the minutes.", "اكتب عدد الدقائق."],
   forbidden: ["For the CEO only.", "للمدير التنفيذي فقط."],
-  ceo_only: ["Only the CEO approves or reopens a month.", "اعتماد الشهر أو إعادة فتحه للمدير التنفيذي فقط."],
+  ceo_only: ["For the CEO only (approving, reopening, salary advances).", "للمدير التنفيذي فقط (الاعتماد وإعادة الفتح والسلف)."],
   no_salary: ["No salary for this worker in HR › Compensation.", "لا يوجد راتب لهذا الموظف في الموارد البشرية › الأجور."],
   not_ended: ["The period is not over yet (ends on the 25th).", "الفترة لم تنتهِ بعد (تنتهي يوم ٢٥)."],
   approved: ["This month is approved. Reopen it first.", "هذا الشهر معتمد. أعد فتحه أولاً."],
@@ -72,6 +72,9 @@ const ERR: Record<string, [string, string]> = {
   year: ["Check the year.", "راجع السنة."],
   casual_year: ["Casual leave: 7 days a year are used up.", "الإجازة العارضة: انتهت الأيام السبعة لهذه السنة."],
   casual_run: ["Casual leave: at most 2 days in a row.", "الإجازة العارضة: يومان متتاليان بحد أقصى."],
+  installment: ["The monthly installment must be more than 0 and not more than the advance.", "القسط الشهري أكبر من صفر ولا يزيد عن السلفة."],
+  day: ["Check the date (day/month/year).", "راجع التاريخ (يوم/شهر/سنة)."],
+  not_open: ["This advance is already stopped.", "هذه السلفة موقوفة بالفعل."],
 }
 
 const money = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))

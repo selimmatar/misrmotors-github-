@@ -5,7 +5,8 @@ import { ChevronDown, ChevronUp, Download, Printer } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import type { MonthRow } from "@/lib/attendance/months"
-import { salaryLine, salaryTotals, type SalariesNotSetUp, type SalariesPayload, type SalaryLine } from "./view"
+import type { AdvanceView } from "@/lib/attendance/advances"
+import { dayFromDmy, dmyFromDay, salaryLine, salaryTotals, type SalariesNotSetUp, type SalariesPayload, type SalaryLine } from "./view"
 
 // The month close (spec 2026-12-22 §5.5): every worker's salary draft, the CEO's adjustment, approval that freezes
 // the month, reopening with a reason, the bank sheet and the rules sheet. Approve and reopen are for the CEO only.
@@ -25,6 +26,7 @@ const LINE: Record<string, [string, string]> = {
   tax: ["Income tax", "ضريبة كسب العمل"],
   other: ["Other deductions", "استقطاعات أخرى"],
   adjust: ["CEO adjustment", "تعديل المدير التنفيذي"],
+  advance: ["Salary advance installment", "قسط سلفة"],
 }
 const FLAG: Record<string, [string, string]> = {
   over_cap: ["Over 5 days — check", "أكثر من ٥ أيام — راجِع"],
@@ -32,6 +34,7 @@ const FLAG: Record<string, [string, string]> = {
   not_ended: ["Month not over", "الشهر لم ينتهِ"],
   missing_scans: ["Missing scans — fix first", "بصمات ناقصة — صحّحها أولاً"],
   sick_days: ["Sick days (full pay)", "أيام مرضية (بأجر كامل)"],
+  advance_capped: ["Advance: salary too short, less taken", "السلفة: الراتب لا يكفي، خُصم أقل"],
 }
 const STATUS: Record<MonthRow["status"], [string, string, string]> = {
   approved: ["Approved", "معتمد", "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"],
@@ -148,6 +151,7 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
                       [L("Bonus", "مكافأة"), s.bonus],
                       [L("Insurance / tax", "تأمينات / ضرائب"), s.fixed],
                       [L("Adjust", "تعديل"), s.adjust],
+                      [L("Advance", "سلفة"), s.advance],
                     ].map(([k, v]) => (
                       <div key={String(k)}>
                         <dt className="text-xs text-muted-foreground">{k}</dt>
@@ -193,6 +197,7 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
                 L("Bonus", "مكافأة"),
                 L("Insurance / tax", "تأمينات / ضرائب"),
                 L("Adjust", "تعديل"),
+                L("Advance", "سلفة"),
                 L("Net", "الصافي"),
                 "",
               ].map((h, i) => (
@@ -223,6 +228,7 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
                     <td className="p-2 tabular-nums">{s.status === "no_salary" ? "—" : egp(s.bonus)}</td>
                     <td className="p-2 tabular-nums">{s.status === "no_salary" ? "—" : egp(s.fixed)}</td>
                     <td className="p-2 tabular-nums">{s.status === "no_salary" ? "—" : egp(s.adjust)}</td>
+                    <td className="p-2 tabular-nums">{s.status === "no_salary" ? "—" : egp(s.advance)}</td>
                     <td className="p-2 font-bold tabular-nums">{egp(s.net)}</td>
                     <td className="p-2">
                       {s.status !== "no_salary" && (
@@ -240,7 +246,7 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
                   </tr>
                   {isOpen && row.draft && (
                     <tr className="border-t bg-muted/20">
-                      <td colSpan={10} className="p-3">
+                      <td colSpan={11} className="p-3">
                         <MonthDetail key={`${data.month}-${row.employeeId}-${row.status}`} row={row} month={data.month} canApprove={data.canApprove} send={send} L={L} />
                       </td>
                     </tr>
@@ -257,6 +263,204 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
           "الرواتب والحسابات البنكية من الموارد البشرية › الموظف › الأجور. أجر اليوم = الأساسي ÷ ٣٠، والساعة = اليوم ÷ ٧. الشهر المعتمد لا يتغيّر بتصحيح الأيام بعده؛ أعد فتحه لإعادة حسابه.",
         )}
       </p>
+      <Advances data={data} send={send} L={L} />
+    </div>
+  )
+}
+
+const ADV_STATUS: Record<AdvanceView["status"], [string, string, string]> = {
+  active: ["Being paid back", "جارٍ السداد", "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"],
+  paid: ["Paid back", "تم السداد", "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"],
+  cancelled: ["Stopped", "موقوفة", "bg-muted text-muted-foreground"],
+}
+const period = (m: { from: string; to: string }) => `${dmyFromDay(m.from).slice(0, 5)} → ${dmyFromDay(m.to).slice(0, 5)}`
+
+// Salary advances (سلف, owner 2026-12-23): paid back from the salary in monthly installments. Separate from the
+// "Cash advances" page (money for job purchases). The CEO records and stops them; nothing is deleted.
+function Advances({ data, send, L }: { data: SalariesPayload; send: Send; L: Say }) {
+  const list = data.advances
+  const stop = async (a: AdvanceView) => {
+    const why = window.prompt(L(`Stop ${a.name}'s advance? What is left (${egp(a.left)}) will not be taken. Why?`, `إيقاف سلفة ${a.name}؟ الباقي (${egp(a.left)}) لن يُخصم. السبب؟`))
+    if (why?.trim()) await send({ action: "advance_cancel", id: a.id, reason: why })
+  }
+  const cells = (a: AdvanceView) =>
+    [
+      [L("Given on", "تاريخ الصرف"), dmyFromDay(a.givenOn)],
+      [L("Advance", "السلفة"), egp(a.amount)],
+      [L("Monthly", "القسط الشهري"), egp(a.installment)],
+      [L("From salary", "من راتب"), period(data.firstMonths.find((m) => m.month === a.firstMonth) ?? salaryPeriodOf(a.firstMonth))],
+      [L("Taken so far", "خُصم حتى الآن"), egp(a.taken)],
+      [L("This month", "هذا الشهر"), egp(a.thisMonth)],
+      [L("Left", "الباقي"), egp(a.left)],
+    ] as const
+  return (
+    <section className="space-y-3 border-t pt-4">
+      <div>
+        <h3 className="text-lg font-bold">{L("Salary advances", "السلف")}</h3>
+        <p className="text-sm text-muted-foreground">
+          {L(
+            "Taken from the salary every month until paid back, never below a net of 0. Not the same as Cash advances (money for job purchases).",
+            "تُخصم من الراتب كل شهر حتى السداد، ولا يقل الصافي عن صفر. ليست «أذون الصرف» (مبالغ مشتريات أوامر الشغل).",
+          )}
+        </p>
+      </div>
+      {list === null ? (
+        <p className="rounded-md border p-3 text-base">
+          {L("Salary advances are ready but not switched on: their table is added once the owner approves.", "السلف جاهزة لكنها غير مفعّلة: جدولها يُضاف بعد موافقة المالك.")}
+        </p>
+      ) : (
+        <>
+          {list.length === 0 && <p className="text-sm text-muted-foreground">{L("No salary advances.", "لا توجد سلف.")}</p>}
+          <div className="space-y-2 md:hidden">
+            {list.map((a) => (
+              <div key={a.id} className="rounded-lg border p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-bold">{a.name}</div>
+                    {a.note && <div className="text-xs text-muted-foreground">{a.note}</div>}
+                    {a.cancelReason && <div className="text-xs text-muted-foreground">{L("Stopped: ", "سبب الإيقاف: ")}{a.cancelReason}</div>}
+                  </div>
+                  <span className={`inline-flex shrink-0 rounded-md px-2 py-0.5 text-xs font-bold ${ADV_STATUS[a.status][2]}`}>{L(ADV_STATUS[a.status][0], ADV_STATUS[a.status][1])}</span>
+                </div>
+                <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-1 text-sm">
+                  {cells(a).map(([k, v]) => (
+                    <div key={k}>
+                      <dt className="text-xs text-muted-foreground">{k}</dt>
+                      <dd className="tabular-nums" dir="ltr">{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+                {data.canApprove && a.status === "active" && (
+                  <Button size="sm" variant="outline" className="mt-2" onClick={() => void stop(a)}>
+                    {L("Stop", "إيقاف")}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+          {list.length > 0 && (
+            <div className="hidden overflow-x-auto rounded-lg border md:block">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/50">
+                  <tr>
+                    {[L("Employee", "الموظف"), ...cells(list[0]).map(([k]) => k), L("Status", "الحالة"), ""].map((h, i) => (
+                      <th key={i} className="p-2 text-start whitespace-nowrap">
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.map((a) => (
+                    <tr key={a.id} className="border-t align-top">
+                      <td className="p-2">
+                        <div className="font-bold">{a.name}</div>
+                        {a.note && <div className="text-xs text-muted-foreground">{a.note}</div>}
+                        {a.cancelReason && <div className="text-xs text-muted-foreground">{L("Stopped: ", "سبب الإيقاف: ")}{a.cancelReason}</div>}
+                      </td>
+                      {cells(a).map(([k, v]) => (
+                        <td key={k} className="p-2 tabular-nums whitespace-nowrap" dir="ltr">
+                          {v}
+                        </td>
+                      ))}
+                      <td className="p-2">
+                        <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${ADV_STATUS[a.status][2]}`}>{L(ADV_STATUS[a.status][0], ADV_STATUS[a.status][1])}</span>
+                      </td>
+                      <td className="p-2">
+                        {data.canApprove && a.status === "active" && (
+                          <Button size="sm" variant="outline" onClick={() => void stop(a)}>
+                            {L("Stop", "إيقاف")}
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {data.canApprove && <AdvanceForm data={data} send={send} L={L} />}
+        </>
+      )}
+    </section>
+  )
+}
+
+function salaryPeriodOf(month: string) {
+  const [y, m] = month.split("-").map(Number)
+  const before = new Date(Date.UTC(y, m - 2, 26)).toISOString().slice(0, 10)
+  return { from: before, to: `${month}-25` }
+}
+
+function AdvanceForm({ data, send, L }: { data: SalariesPayload; send: Send; L: Say }) {
+  const people = data.rows.filter((r) => r.status !== "no_salary")
+  const [employeeId, setEmployeeId] = useState("")
+  const [amount, setAmount] = useState("")
+  const [installment, setInstallment] = useState("")
+  const [firstMonth, setFirstMonth] = useState(data.firstMonths[0]?.month ?? "")
+  const [given, setGiven] = useState(dmyFromDay(new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" })))
+  const [note, setNote] = useState("")
+  const a = Number(amount)
+  const i = Number(installment)
+  const day = dayFromDmy(given)
+  const valid = !!employeeId && a > 0 && i > 0 && i <= a && !!day && !!firstMonth
+  const months = a > 0 && i > 0 && i <= a ? Math.ceil(Math.round(a * 100) / Math.round(i * 100)) : null
+  const save = async () => {
+    if (!valid) return
+    const r = await send({ action: "advance_add", employee_id: Number(employeeId), amount: a, installment: i, first_month: firstMonth, given_on: day, note })
+    if (r) {
+      setEmployeeId("")
+      setAmount("")
+      setInstallment("")
+      setNote("")
+    }
+  }
+  return (
+    <div className="space-y-2 rounded-lg border p-3">
+      <div className="font-bold">{L("Record a salary advance", "تسجيل سلفة")}</div>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="space-y-1 text-sm">
+          <span className="block">{L("Employee", "الموظف")}</span>
+          <select className="h-9 rounded-md border bg-background px-2" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
+            <option value="">{L("Choose…", "اختر…")}</option>
+            {people.map((p) => (
+              <option key={p.employeeId} value={p.employeeId}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-1 text-sm">
+          <span className="block">{L("Advance (EGP)", "السلفة (جنيه)")}</span>
+          <Input inputMode="decimal" className="w-28" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        </label>
+        <label className="space-y-1 text-sm">
+          <span className="block">{L("Monthly installment", "القسط الشهري")}</span>
+          <Input inputMode="decimal" className={`w-28 ${installment && !(i > 0 && i <= a) ? "border-red-600" : ""}`} value={installment} onChange={(e) => setInstallment(e.target.value)} />
+        </label>
+        <label className="space-y-1 text-sm">
+          <span className="block">{L("First taken from salary", "يبدأ الخصم من راتب")}</span>
+          <select className="h-9 rounded-md border bg-background px-2" value={firstMonth} onChange={(e) => setFirstMonth(e.target.value)}>
+            {data.firstMonths.map((m) => (
+              <option key={m.month} value={m.month}>
+                {period(m)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-1 text-sm">
+          <span className="block">{L("Given on (day/month/year)", "تاريخ الصرف (يوم/شهر/سنة)")}</span>
+          <Input className={`w-32 ${given && !day ? "border-red-600" : ""}`} value={given} onChange={(e) => setGiven(e.target.value)} placeholder="dd/mm/yyyy" dir="ltr" />
+        </label>
+        <label className="min-w-48 flex-1 space-y-1 text-sm">
+          <span className="block">{L("Note", "ملاحظة")}</span>
+          <Input value={note} onChange={(e) => setNote(e.target.value)} />
+        </label>
+        <Button size="sm" onClick={() => void save()} disabled={!valid}>
+          {L("Save advance", "حفظ السلفة")}
+        </Button>
+      </div>
+      {months && <p className="text-sm text-muted-foreground">{L(`Paid back in ${months} month(s).`, `تُسدَّد على ${months} شهر.`)}</p>}
     </div>
   )
 }

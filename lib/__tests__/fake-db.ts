@@ -69,6 +69,7 @@ const PK: Record<string, string> = {
   attendance_device_users: "id",
   attendance_day_notes: "id",
   attendance_raw_requests: "id",
+  attendance_advances: "id",
 }
 // Unique constraints; NULLs are distinct (Postgres semantics).
 const UNIQUE: Record<string, string[][]> = {

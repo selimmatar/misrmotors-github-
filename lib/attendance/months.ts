@@ -5,6 +5,7 @@ import { summarisePeriod } from "./rules"
 import { cairoParts, daysBetween, salaryPeriod } from "./time"
 import { draftPay, employedDaysIn, payRecordOf, type Draft, type PayRecord } from "./pay"
 import { leaveBalance } from "./leave"
+import { loadAdvanceDue } from "./advances"
 
 export type MonthStatus = "no_salary" | "draft" | "approved"
 export interface MonthRow {
@@ -69,11 +70,12 @@ export async function monthRows(db: any, month: string, now: Date, only?: number
   employees = employees.filter((e) => !e.startDay || e.startDay <= period.to)
   if (only) employees = employees.filter((e) => only.includes(e.employeeId))
   const ids = employees.map((e) => e.employeeId)
-  const [data, pay, storedRows, bonusText] = await Promise.all([
+  const [data, pay, storedRows, bonusText, advances] = await Promise.all([
     loadRange(db, period.from, period.to, only),
     loadPayRecords(db, ids),
     ids.length ? db.from("attendance_months").select("*").eq("month", month).in("employee_id", ids) : { data: [], error: null },
     loadSetting(db, "perfect_bonus"),
+    loadAdvanceDue(db, ids, month),
   ])
   const stored = new Map<number, any>((must(storedRows) as any[] ?? []).map((r) => [Number(r.employee_id), r]))
   const perfectBonus = Math.max(0, num(bonusText))
@@ -101,6 +103,7 @@ export async function monthRows(db: any, month: string, now: Date, only?: number
       adjust,
       employedDays: employedDaysIn(period.from, period.to, e.startDay, e.endDay),
       periodDays,
+      advances: advances.get(e.employeeId),
     })
     return { ...base, status: "draft", draft }
   })
