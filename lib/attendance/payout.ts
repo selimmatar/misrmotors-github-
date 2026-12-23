@@ -18,5 +18,5 @@ export async function loadPayout(db: any, month: string, now: Date) {
   const details = new Map(
     ids.map((id) => [id, { nationalId: nationalIds.get(id) ?? null, bankName: pay.get(id)?.bankName ?? null, account: pay.get(id)?.account ?? null }]),
   )
-  return { board, ...bankSplit(board.rows, details) }
+  return { board, details, ...bankSplit(board.rows, details) }
 }
