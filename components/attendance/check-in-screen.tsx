@@ -1,11 +1,12 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Camera, Loader2, LogIn, LogOut, MapPin, X } from "lucide-react"
+import { Camera, Loader2, LogIn, LogOut, MapPin, SwitchCamera, X } from "lucide-react"
 import type { TodayPunch } from "@/lib/attendance/link"
 import type { WorkerMonth } from "@/lib/attendance/worker-month"
 
 type Direction = "in" | "out"
+type Facing = "user" | "environment"
 type Fix = { lat: number; lng: number; accuracy: number }
 
 const ERRORS: Record<string, string> = {
@@ -19,7 +20,8 @@ const ERRORS: Record<string, string> = {
 }
 const LABEL: Record<Direction, string> = { in: "وصلت", out: "مشيت" }
 
-// Two big buttons. A press takes a live photo with the front camera and sends it with the location of that moment.
+// Two big buttons. A press takes a live photo (front or back camera, the worker can flip) and sends it with the location
+// of that moment. The photo only comes from the live camera: there is no way to upload an old one.
 const AR = "٠١٢٣٤٥٦٧٨٩"
 const ar = (v: string | number) => String(v).replace(/[0-9]/g, (d) => AR[Number(d)])
 /** 2026-11-26 → ٢٦/١١ */
@@ -30,6 +32,7 @@ export function CheckInScreen({ secret, name, today: first, month }: { secret: s
   const [fix, setFix] = useState<Fix | null>(null)
   const [locError, setLocError] = useState(false)
   const [camera, setCamera] = useState<Direction | null>(null)
+  const [facing, setFacing] = useState<Facing>("user")
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState<string | null>(null)
@@ -67,16 +70,33 @@ export function CheckInScreen({ secret, name, today: first, month }: { secret: s
       return
     }
     try {
-      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 720 } }, audio: false })
-      stream.current = s
+      await startStream(facing)
       setCamera(direction)
-      requestAnimationFrame(() => {
-        if (video.current) {
-          video.current.srcObject = s
-          void video.current.play().catch(() => undefined)
-        }
-      })
     } catch {
+      setError(ERRORS.camera)
+    }
+  }
+
+  // phones open one camera at a time, so the old one is stopped before the other side is asked for
+  const startStream = async (side: Facing) => {
+    stream.current?.getTracks().forEach((t) => t.stop())
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: side }, width: { ideal: 720 } }, audio: false })
+    stream.current = s
+    requestAnimationFrame(() => {
+      if (video.current) {
+        video.current.srcObject = s
+        void video.current.play().catch(() => undefined)
+      }
+    })
+  }
+
+  const flip = async () => {
+    const next: Facing = facing === "user" ? "environment" : "user"
+    setFacing(next)
+    try {
+      await startStream(next)
+    } catch {
+      stopCamera()
       setError(ERRORS.camera)
     }
   }
@@ -202,10 +222,13 @@ export function CheckInScreen({ secret, name, today: first, month }: { secret: s
       </main>
       {camera && (
         <div className="fixed inset-0 z-50 flex flex-col bg-black">
-          <video ref={video} playsInline muted autoPlay className="min-h-0 flex-1 object-cover" style={{ transform: "scaleX(-1)" }} />
-          <div className="flex items-center justify-between gap-4 p-4">
-            <button type="button" onClick={stopCamera} className="flex min-h-14 items-center gap-2 rounded-xl bg-white/15 px-5 text-xl font-bold text-white">
+          <video ref={video} playsInline muted autoPlay className="min-h-0 flex-1 object-cover" style={facing === "user" ? { transform: "scaleX(-1)" } : undefined} />
+          <div className="flex items-center justify-between gap-3 p-4">
+            <button type="button" onClick={stopCamera} className="flex min-h-14 items-center gap-2 rounded-xl bg-white/15 px-4 text-xl font-bold text-white">
               <X className="size-6" aria-hidden="true" /> إلغاء
+            </button>
+            <button type="button" onClick={flip} aria-label="قلب الكاميرا" className="flex min-h-14 items-center gap-2 rounded-xl bg-white/15 px-4 text-xl font-bold text-white">
+              <SwitchCamera className="size-6" aria-hidden="true" /> قلب الكاميرا
             </button>
             <button type="button" onClick={capture} className="flex min-h-14 flex-1 items-center justify-center gap-2 rounded-xl bg-white text-xl font-extrabold text-black">
               <Camera className="size-6" aria-hidden="true" /> التقاط وتسجيل «{LABEL[camera]}»

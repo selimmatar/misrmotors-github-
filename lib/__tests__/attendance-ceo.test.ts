@@ -295,3 +295,13 @@ test("setup: the count-from date and the bonus follow the saved values after a r
   assert.match(setup, /useEffect\(\(\) => setCountFrom\(dmyFromDay\(data\.countFrom \?\? ""\)\), \[data\.countFrom\]\)/)
   assert.match(setup, /useEffect\(\(\) => setBonus\(String\(data\.perfectBonus \|\| ""\)\), \[data\.perfectBonus\]\)/)
 })
+
+test("worker page: the camera can be flipped (front or back) and a photo can only come from the live camera, never an upload", () => {
+  const page = fs.readFileSync(path.join(REPO, "components/attendance/check-in-screen.tsx"), "utf8")
+  assert.match(page, /facingMode: \{ ideal: side \}/) // the chosen side, front ("user") or back ("environment")
+  assert.doesNotMatch(page, /facingMode: "user"/) // no longer fixed to the selfie camera
+  assert.match(page, /"user" \? "environment" : "user"/) // the flip button switches sides
+  assert.match(page, /قلب الكاميرا/)
+  assert.match(page, /scaleX\(-1\)" \} : undefined/) // only the front camera preview is mirrored
+  assert.doesNotMatch(page, /type="file"|<input|FileReader|showOpenFilePicker/) // no way to pick an old photo
+})
