@@ -17,7 +17,7 @@ const id = (v: unknown) => {
 }
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const text = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max)
-const NOTE_KINDS = ["annual", "casual", "sick", "permission", "mission", "excused", "extra"]
+export const NOTE_KINDS = ["annual", "casual", "sick", "permission", "mission", "excused", "extra"]
 
 async function employeeExists(db: any, employeeId: number) {
   const { data } = await db.from("hr_employees").select("employee_id").eq("employee_id", employeeId).maybeSingle()

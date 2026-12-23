@@ -1,12 +1,14 @@
 // Field workers' trip time to and from the office (spec 2026-12-23-attendance-trip-time-design.md).
 import test from "node:test"
 import assert from "node:assert/strict"
+import fs from "node:fs"
+import path from "node:path"
 import { computeDay, type DayNote, type DayPunch } from "../attendance/rules"
 import { FakeDb } from "./fake-db"
-import { runAction } from "../attendance/actions"
+import { NOTE_KINDS, runAction } from "../attendance/actions"
 import { employeePeriod, loadTripRule, periodBoard } from "../attendance/board"
 import { monthRows } from "../attendance/months"
-import { resolveMapsLink, runTripAction } from "../attendance/trip-actions"
+import { resolveMapsLink, runTripAction, TRAVEL_KINDS } from "../attendance/trip-actions"
 import { monthLines, tripWords } from "../../components/attendance/view"
 import { distanceKm, OFFICE_DEFAULT, overtimeSteps, parseFormula, parseOffice, tripOf, tripRule, TRIP_DEFAULT, type TripRule } from "../attendance/trip"
 
@@ -308,4 +310,12 @@ test("the day list shows the trip decision in the trip box, not as a note with â
   const line = monthLines({ ...one, leave: { year: 2026, opening: 0, used: 0, left: 0, casualUsed: 0, openingNote: null } as any, canDecide: true }).find((l) => l.day === "2026-12-22")!
   assert.deepEqual(line.notes.map((n) => n.kind), ["extra"])
   assert.equal(line.trip?.decision, "approved")
+})
+
+test("the database change: the notes rule takes every kind the code writes, and touches no row", () => {
+  const s = fs.readFileSync(path.join(process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", ".."), "scripts/sql/2026-12-23-attendance-trip-notes.sql"), "utf8")
+  const list = /check \(kind in \(([^)]*)\)\)/.exec(s)![1].split(",").map((k) => k.trim().replace(/'/g, ""))
+  assert.deepEqual(list.sort(), [...NOTE_KINDS, ...TRAVEL_KINDS].sort())
+  assert.ok(!/delete\s+from|truncate|\bupdate\s|insert\s+into|drop\s+table/i.test(s))
+  for (const m of s.matchAll(/alter table\s+(?:public\.)?(\w+)/gi)) assert.equal(m[1], "attendance_day_notes")
 })
