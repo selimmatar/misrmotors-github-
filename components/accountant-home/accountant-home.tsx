@@ -9,8 +9,8 @@ import { Button } from "@/components/ui/button"
 import type { HomeCards } from "@/lib/accountant-home/cards"
 import { AssistantIcon } from "@/components/ai-assistant/assistant-icon"
 import { AskBar, ChatSheet } from "./chat-sheet"
-import { BillsCard, PermitsCard, SingleCard } from "./cards"
-import { cairoDay, COPY, doneText, fill, fmtMoney, num, progressOf, readDone, readLang, readLater, visibleSingles, writeDone, writeLang, writeLater, type DoneEntry, type Lang } from "./copy"
+import { BillsCard, PermitsCard, RecordsCard } from "./cards"
+import { cairoDay, COPY, doneText, fill, fmtMoney, goneEntries, groupSingles, groupTitle, num, progressOf, readDone, readLang, readLater, writeDone, writeLang, writeLater, type DoneEntry, type Lang } from "./copy"
 import { useAccountantChat } from "./use-accountant-chat"
 
 type Props = { userName?: string; onNavigate: (moduleId: string) => void; onOpenMenu?: () => void }
@@ -30,7 +30,6 @@ export function AccountantHome({ userName, onNavigate, onOpenMenu }: Props) {
   // everything handled today (kept in localStorage too), so the progress bar and "Done today" survive a reload of the cards
   const [done, setDone] = useState<DoneEntry[]>([])
   const [shownPermits, setShownPermits] = useState<number[]>([])
-  const [showAll, setShowAll] = useState(false)
   const [cards, setCards] = useState<HomeCards | null>(null)
   const [failed, setFailed] = useState(false)
   const c = COPY[lang]
@@ -62,10 +61,9 @@ export function AccountantHome({ userName, onNavigate, onOpenMenu }: Props) {
       const res = await fetch("/api/accountant-home/cards", { cache: "no-store" })
       if (!res.ok) throw new Error(String(res.status))
       const next = (await res.json()) as HomeCards
-      // a single card that is gone after a reload was handled (the assistant's card was confirmed): keep it in "Done today"
-      const gone = (prevCards.current?.singles || []).filter((s) => !next.singles.some((x) => x.key === s.key))
-      if (gone.length)
-        record(gone.map((s) => (s.kind === "overdue_customer" ? { id: `single-${s.key}`, unit: s.key, kind: "overdue" as const, name: s.data?.customer } : { id: `single-${s.key}`, unit: s.key, kind: "invoice" as const, name: s.data?.soNumber })))
+      // a late customer or an order that is gone after a reload was handled: keep it in "Done today"
+      const gone = goneEntries(prevCards.current?.singles || [], next.singles)
+      if (gone.length) record(gone)
       prevCards.current = next
       setCards(next)
       setFailed(false)
@@ -112,22 +110,22 @@ export function AccountantHome({ userName, onNavigate, onOpenMenu }: Props) {
     const place = (unit: string) => void (later.includes(unit) ? laterUnits : openUnits).push(unit)
     if (permitsOpen) place("permits")
     if (cards.bills.length) place("bills")
-    for (const s of cards.singles) place(s.key)
+    const groups = groupSingles(cards.singles)
+    for (const g of groups) place(g.id)
     const progress = progressOf(done.map((d) => d.unit), openUnits, laterUnits)
-    const openSingles = cards.singles.filter((s) => !later.includes(s.key))
-    return { permits, permitsOpen: permitsOpen && !later.includes("permits"), billsOpen: cards.bills.length > 0 && !later.includes("bills"), openSingles, progress }
+    const openGroups = groups.filter((g) => !later.includes(g.id))
+    return { permits, permitsOpen: permitsOpen && !later.includes("permits"), billsOpen: cards.bills.length > 0 && !later.includes("bills"), openGroups, progress }
   }, [cards, done, later, shownPermits])
 
   const money = (n: number) => fmtMoney(n, lang, 0)
   const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", hour12: false }).format(new Date()))
   const greet = `${hour < 12 ? c.greetMorning : c.greetEvening}${userName ? (lang === "ar" ? ` يا ${userName}` : `, ${userName}`) : ""}.`
-  const single = view ? visibleSingles(view.openSingles, showAll) : { shown: [], hidden: 0 }
   const progress = view?.progress
   const laterRows: { id: string; title: string }[] = []
   if (cards) {
     if (later.includes("permits") && cards.permits.some((p) => !done.some((d) => d.id === `permit-${p.permitId}`))) laterRows.push({ id: "permits", title: cards.permits.length === 1 ? c.permitsTitleOne : fill(c.permitsTitle, { n: num(cards.permits.length, lang) }) })
     if (later.includes("bills") && cards.bills.length) laterRows.push({ id: "bills", title: fill(c.billsTag, { n: num(cards.bills.length, lang) }) })
-    for (const s of cards.singles.filter((x) => later.includes(x.key))) laterRows.push({ id: s.key, title: s.kind === "overdue_customer" ? fill(c.overdueTitle, { c: s.data.customer }) : fill(c.invoiceTitle, { so: s.data.soNumber }) })
+    for (const g of groupSingles(cards.singles).filter((x) => later.includes(x.id))) laterRows.push({ id: g.id, title: groupTitle(g, lang) })
   }
   const thingsWord = (n: number) => (n === 1 ? c.thingOne : fill(c.thingMany, { n: num(n, lang) }))
 
@@ -206,10 +204,9 @@ export function AccountantHome({ userName, onNavigate, onOpenMenu }: Props) {
             onOpenPage={() => onNavigate("accounts-payable")}
           />
         )}
-        {single.shown.map((s) => (
-          <SingleCard key={s.key} single={s} lang={lang} onAsk={ask} onLater={() => park(s.key)} onOpenPage={() => onNavigate("accounts-receivable")} />
+        {view?.openGroups.map((g) => (
+          <RecordsCard key={g.id} group={g} lang={lang} onAsk={ask} onLater={() => park(g.id)} onOpenPage={() => onNavigate("accounts-receivable")} />
         ))}
-        {single.hidden > 0 && <Button variant="outline" className="w-full" onClick={() => setShowAll(true)}>{fill(c.showMoreCards, { n: num(single.hidden, lang) })}</Button>}
       </section>
 
       {laterRows.length > 0 && (
