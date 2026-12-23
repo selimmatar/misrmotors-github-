@@ -852,8 +852,8 @@ function Setup({
           </div>
           <p className="text-muted-foreground">
             {L(
-              `Example: a site 10 km away = ${Math.round(data.trip.baseMinutes + data.trip.perKm * 10)} min. At the office (within 300 m) the trip is 0.`,
-              `مثال: موقع على بُعد ١٠ كم = ${Math.round(data.trip.baseMinutes + data.trip.perKm * 10)} دقيقة. في المكتب (حتى ٣٠٠ متر) لا يوجد وقت طريق.`,
+              `Example: a site 10 km away = ${Math.round(data.trip.baseMinutes + data.trip.perKm * 10)} min. At the office (within 300 m) the trip is 0. New numbers re-count the trip days of every month not yet approved.`,
+              `مثال: موقع على بُعد ١٠ كم = ${Math.round(data.trip.baseMinutes + data.trip.perKm * 10)} دقيقة. في المكتب (حتى ٣٠٠ متر) لا يوجد وقت طريق. الأرقام الجديدة تُعيد حساب أيام الطريق في كل شهر لم يُعتمد بعد.`,
             )}
             {!data.canEditTrip && L(" Only the CEO can change these.", " التعديل للمدير التنفيذي فقط.")}
           </p>

@@ -319,3 +319,21 @@ test("the database change: the notes rule takes every kind the code writes, and 
   assert.ok(!/delete\s+from|truncate|\bupdate\s|insert\s+into|drop\s+table/i.test(s))
   for (const m of s.matchAll(/alter table\s+(?:public\.)?(\w+)/gi)) assert.equal(m[1], "attendance_day_notes")
 })
+
+test("the database's own shapes: numbers as text, no GPS accuracy — a press by the office is still no trip", async () => {
+  assert.deepEqual(tripOf(rule, { ...north(0.2), accuracy: null }), { km: 0, minutes: 0 })
+  assert.deepEqual(tripOf(rule, { ...north(0.2), accuracy: undefined }), { km: 0, minutes: 0 })
+  assert.deepEqual(tripOf(rule, { ...north(5), accuracy: null }), { km: 5, minutes: 30 })
+  const db = seed()
+  // what Supabase returns for numeric columns: text (today's two test presses, about 70 m from the pin)
+  db.tables.attendance_punches!.splice(0, Infinity,
+    { id: 90, source: "link", employee_id: 1, punched_at: "2026-12-23T07:04:00Z", direction: "in", lat: "30.057890", lng: "31.189436", accuracy_m: "15.0" },
+    { id: 91, source: "link", employee_id: 1, punched_at: "2026-12-23T14:05:00Z", direction: "out", lat: "30.057902", lng: "31.189516", accuracy_m: null },
+  )
+  const one = (await employeePeriod(db, 1, "2026-12", END))!
+  const day = one.summary.days.find((d) => d.day === "2026-12-23")!
+  assert.equal(day.trip?.inKm, 0)
+  assert.equal(day.trip?.outKm, 0)
+  assert.equal(tripWords(day), null)
+  assert.equal((await periodBoard(db, "2026-12", END))!.trips.length, 0)
+})
