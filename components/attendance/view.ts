@@ -1,17 +1,20 @@
 // What the attendance tab shows, worked out from what /api/hr/attendance returns. Kept apart from the screen so the
 // tests can feed it the real payloads (lib/__tests__/attendance-ceo.test.ts): a renamed field fails the type check.
 import type { AdvanceView } from "../../lib/attendance/advances"
-import type { Employee, NoteView, PeriodRow, PunchView, TodayRow } from "../../lib/attendance/board"
-import type { PeriodDay, PeriodSummary } from "../../lib/attendance/rules"
+import type { Employee, NoteView, PeriodRow, PunchView, TodayRow, TripDay } from "../../lib/attendance/board"
+import type { DayResult, PeriodDay, PeriodSummary, TripCount } from "../../lib/attendance/rules"
+import type { TripRule } from "../../lib/attendance/trip"
 import type { MonthRow } from "../../lib/attendance/months"
 import type { LeaveBalance } from "../../lib/attendance/leave"
 import type { LineKey } from "../../lib/attendance/pay"
 
 export type TodayPayload = { day: string; rows: TodayRow[] }
-export type PeriodPayload = { from: string; to: string; rows: PeriodRow[] }
+/** trips: field days whose trip time waits for the CEO; canDecide: the caller is the CEO (approve / refuse) */
+export type PeriodPayload = { from: string; to: string; rows: PeriodRow[]; trips: TripDay[]; canDecide: boolean }
 export type EmployeePayload = {
   from: string
   to: string
+  canDecide: boolean
   employee: Employee
   summary: PeriodSummary
   punches: PunchView[]
@@ -38,6 +41,9 @@ export type SetupPayload = {
   holidays: { day: string; name: string }[]
   countFrom: string | null
   perfectBonus: number
+  /** the office pin and the trip formula; only the CEO can change them */
+  trip: TripRule
+  canEditTrip: boolean
 }
 
 /** One screen's data, tagged with the view it was asked for: a table only ever draws its own kind of rows. */
@@ -58,6 +64,8 @@ export interface TodayLine {
   label: [string, string] | null // the words on a "late" chip
   inPunch: PunchView | null
   outPunch: PunchView | null
+  siteKm: number | null // a field worker pressed at a site this far from the office
+  suspect: boolean // left far from where they arrived
 }
 
 /** "Late 35 min" / "Left 20 min early" / both, in place of one shared "Late / left early" (owner 2026-12-23).
@@ -104,6 +112,8 @@ export function todayLine(r: TodayRow): TodayLine {
     label: r.day.status === "late" ? lateLabel(r.day) : null,
     inPunch: pick(r.day.inAt, r.day.inSource),
     outPunch: pick(r.day.outAt, r.day.outSource),
+    siteKm: Math.max(r.day.trip?.inKm ?? 0, r.day.trip?.outKm ?? 0) || null,
+    suspect: r.day.trip?.suspect ?? false,
   }
 }
 
@@ -131,8 +141,72 @@ export interface MonthLine extends PeriodDay {
   notes: NoteView[]
 }
 
+/** The trip decision is shown in the day's trip box (approve / refuse / undo), not among the notes. */
+const TRIP_NOTES = new Set(["travel", "travel_no"])
+
 export function monthLines(p: EmployeePayload): MonthLine[] {
-  return p.summary.days.map((d) => ({ ...d, scans: p.punches.filter((x) => x.day === d.day), notes: p.notes.filter((n) => n.day === d.day) }))
+  return p.summary.days.map((d) => ({
+    ...d,
+    scans: p.punches.filter((x) => x.day === d.day),
+    notes: p.notes.filter((n) => n.day === d.day && !TRIP_NOTES.has(n.kind)),
+  }))
+}
+
+const pad = (n: number) => String(n).padStart(2, "0")
+const clock = (m: number) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`
+const duration = (m: number) => `${Math.floor(m / 60)}:${pad(m % 60)}`
+const COUNT: Record<string, [string, string]> = {
+  on_time: ["On time", "في الموعد"],
+  absent: ["Absent (after 12:00)", "غياب (بعد ١٢ ظهرًا)"],
+  missing_in: ["No arrival scan", "لم يسجّل حضور"],
+  missing_out: ["No leave scan", "لم يسجّل انصراف"],
+  open: ["At work", "في العمل"],
+}
+
+/** "Late 70 min, extra 1:15" — one way of counting a trip day. */
+export function countWords(c: TripCount): [string, string] {
+  const words: [string, string] = c.status === "late" ? lateLabel(c) ?? ["Late", "تأخير"] : COUNT[c.status] ?? [c.status, c.status]
+  let [en, ar] = words
+  if (c.makeUp) [en, ar] = [`${en} — made up (stayed till 17:00)`, `${ar} — تعويض (بقي حتى 5)`]
+  if (c.extraMinutes > 0) [en, ar] = [`${en}, extra ${duration(c.extraMinutes)}`, `${ar}، إضافي ${duration(c.extraMinutes)}`]
+  return [en, ar]
+}
+
+export interface TripWords {
+  arrive: [string, string] | null
+  leave: [string, string] | null
+  asIs: [string, string]
+  withTrip: [string, string]
+}
+
+/** What a field day's trip box says: where each press was, what it counts as, and both ways of counting the day.
+ *  Null when there is nothing to show (no trip, or both presses at the office). */
+export function tripWords(d: Pick<DayResult, "inAt" | "inSource" | "outAt" | "outSource" | "trip">): TripWords | null {
+  const t = d.trip
+  if (!t || (t.inMinutes === 0 && t.outMinutes === 0 && !t.suspect)) return null
+  const where = (km: number | null, source: string | null): [string, string] | null =>
+    km === 0 || (km === null && source === "device") ? [" at the office", " في المكتب"] : km === null ? ["", ""] : null
+  let arrive: [string, string] | null = null
+  if (d.inAt !== null) {
+    const at = where(t.inKm, d.inSource)
+    arrive = at
+      ? [`Arrived ${clock(d.inAt)}${at[0]}`, `حضر ${clock(d.inAt)}${at[1]}`]
+      : [
+          `Arrived ${clock(d.inAt)}, ${t.inKm} km from the office: counts as ${clock(d.inAt - t.inMinutes)} (trip ${t.inMinutes} min)`,
+          `حضر ${clock(d.inAt)} على بُعد ${t.inKm} كم من المكتب: يُحسب ${clock(d.inAt - t.inMinutes)} (طريق ${t.inMinutes} دقيقة)`,
+        ]
+  }
+  let leave: [string, string] | null = null
+  if (d.outAt !== null) {
+    const at = where(t.outKm, d.outSource)
+    leave = at
+      ? [`Left ${clock(d.outAt)}${at[0]}`, `انصرف ${clock(d.outAt)}${at[1]}`]
+      : [
+          `Left ${clock(d.outAt)}, ${t.outKm} km from the office: counts till ${clock(d.outAt + t.outMinutes)} (trip back ${t.outMinutes} min)`,
+          `انصرف ${clock(d.outAt)} على بُعد ${t.outKm} كم من المكتب: يُحسب حتى ${clock(d.outAt + t.outMinutes)} (طريق العودة ${t.outMinutes} دقيقة)`,
+        ]
+  }
+  return { arrive, leave, asIs: countWords(t.asIs), withTrip: countWords(t.withTrip) }
 }
 
 export interface SalaryLine {

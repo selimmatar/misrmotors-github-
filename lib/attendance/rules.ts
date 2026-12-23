@@ -86,7 +86,20 @@ export interface DayTrip {
   decision: "approved" | "refused" | null
   needsOk: boolean // it changes the day, the day is over and the CEO has not decided
   suspect: boolean // the "left" was pressed far from every place the day's "arrived" was
+  asIs: TripCount // the day counted on the real press times
+  withTrip: TripCount // the day counted with the trip on both ends: what the CEO's OK gives
 }
+
+export type TripCount = Pick<DayResult, "status" | "lateMinutes" | "lateBand" | "earlyMinutes" | "earlyBand" | "makeUp" | "extraMinutes">
+const countOf = (r: DayResult): TripCount => ({
+  status: r.status,
+  lateMinutes: r.lateMinutes,
+  lateBand: r.lateBand,
+  earlyMinutes: r.earlyMinutes,
+  earlyBand: r.earlyBand,
+  makeUp: r.makeUp,
+  extraMinutes: r.extraMinutes,
+})
 
 export interface DayInput {
   day: string
@@ -216,6 +229,8 @@ export function computeDay(input: DayInput): DayResult {
     decision,
     needsOk: changes && !decision && plain.status !== "open",
     suspect: !!left && arrivals.length > 0 && !arrivals.some((a) => near(a, left, SAME_PLACE_KM)),
+    asIs: countOf(plain),
+    withTrip: countOf(moved),
   }
   return { ...(decision === "approved" ? moved : plain), trip }
 }

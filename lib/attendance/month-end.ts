@@ -83,7 +83,7 @@ export function buildMonthEndEmail(f: MonthEndFacts, baseUrl: string, logoCid?: 
     items.push({
       title: `أيام عمل خارجي بانتظار اعتماد وقت الطريق (${arDigits(f.tripsPending.length)})`,
       lines: f.tripsPending,
-      note: "لا تُعتمد رواتبهم ضمن «اعتماد الكل» حتى يُعتمد وقت الطريق أو يُرفض في صفحة «هذا الشهر»، ثم تُعتمد كلٌّ على حدة.",
+      note: "لا تُعتمد رواتبهم ضمن «اعتماد الكل» حتى يُعتمد وقت الطريق أو يُرفض في تبويب «الشهر» بصفحة الحضور، ثم تُعتمد كلٌّ على حدة.",
     })
   if (f.noBank.length)
     items.push({

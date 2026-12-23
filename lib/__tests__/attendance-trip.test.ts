@@ -7,6 +7,7 @@ import { runAction } from "../attendance/actions"
 import { employeePeriod, loadTripRule, periodBoard } from "../attendance/board"
 import { monthRows } from "../attendance/months"
 import { resolveMapsLink, runTripAction } from "../attendance/trip-actions"
+import { monthLines, tripWords } from "../../components/attendance/view"
 import { distanceKm, OFFICE_DEFAULT, overtimeSteps, parseFormula, parseOffice, tripOf, tripRule, TRIP_DEFAULT, type TripRule } from "../attendance/trip"
 
 const OFFICE = { lat: 30.0579224, lng: 31.1902295 }
@@ -81,6 +82,9 @@ test("trip days: undecided = counted as today with \"needs your OK\"; approved =
   assert.equal(plain.extraMinutes, 0)
   assert.deepEqual(plain.trip, {
     inKm: 20, inMinutes: 75, outKm: 20, outMinutes: 75, extraMinutes: 75, changes: true, decision: null, needsOk: true, suspect: false,
+    // both ways of counting, so the CEO sees what the OK changes
+    asIs: { status: "late", lateMinutes: 70, lateBand: 0.5, earlyMinutes: 0, earlyBand: 0, makeUp: false, extraMinutes: 0 },
+    withTrip: { status: "on_time", lateMinutes: 0, lateBand: 0, earlyMinutes: 0, earlyBand: 0, makeUp: false, extraMinutes: 75 },
   })
   const ok = fieldDay(punches, [travel])
   assert.equal(ok.status, "on_time") // 10:10 − 75 min = 8:55
@@ -273,4 +277,35 @@ test("a Maps short link is followed only to Google Maps addresses", async () => 
   const elsewhere = (async () => ({ headers: new Headers({ location: "https://evil.example/?q=30.1,31.2" }) })) as unknown as typeof fetch
   assert.equal(await resolveMapsLink("https://maps.app.goo.gl/x", elsewhere), null)
   assert.equal(calls.length, 1)
+})
+
+// ── the screens' words (components/attendance/view.ts) ──
+test("the screens' words for a trip day: where each press was, what it counts as, and what the OK changes", () => {
+  assert.equal(tripWords(fieldDay([press("09:00", "in", 0), press("16:00", "out", 0)])), null) // at the office: no trip
+  assert.deepEqual(tripWords(fieldDay([press("10:10", "in", 20), press("16:00", "out", 20)])), {
+    arrive: ["Arrived 10:10, 20 km from the office: counts as 08:55 (trip 75 min)", "حضر 10:10 على بُعد 20 كم من المكتب: يُحسب 08:55 (طريق 75 دقيقة)"],
+    leave: ["Left 16:00, 20 km from the office: counts till 17:15 (trip back 75 min)", "انصرف 16:00 على بُعد 20 كم من المكتب: يُحسب حتى 17:15 (طريق العودة 75 دقيقة)"],
+    asIs: ["Late 70 min", "تأخير 70 دقيقة"],
+    withTrip: ["On time, extra 1:15", "في الموعد، إضافي 1:15"],
+  })
+  // scanned in on the office device, left a site 10 km out at 15:00
+  assert.deepEqual(tripWords(fieldDay([device("09:00"), press("15:00", "out", 10)])), {
+    arrive: ["Arrived 09:00 at the office", "حضر 09:00 في المكتب"],
+    leave: ["Left 15:00, 10 km from the office: counts till 15:45 (trip back 45 min)", "انصرف 15:00 على بُعد 10 كم من المكتب: يُحسب حتى 15:45 (طريق العودة 45 دقيقة)"],
+    asIs: ["Left 60 min early", "انصراف قبل 60 دقيقة"],
+    withTrip: ["On time", "في الموعد"],
+  })
+  const noon = tripWords(fieldDay([press("12:30", "in", 25), press("16:00", "out", 25)]))!
+  assert.deepEqual(noon.asIs, ["Absent (after 12:00)", "غياب (بعد ١٢ ظهرًا)"])
+  assert.deepEqual(noon.withTrip, ["Late 120 min, extra 1:30", "تأخير 120 دقيقة، إضافي 1:30"])
+})
+
+test("the day list shows the trip decision in the trip box, not as a note with ✕", async () => {
+  const db = seed()
+  await act(db, { action: "trip_decide", employee_id: 1, day: "2026-12-22", decision: "approved" })
+  await act(db, { action: "add_note", employee_id: 1, day: "2026-12-22", kind: "extra", minutes: 30 })
+  const one = (await employeePeriod(db, 1, "2026-12", END))!
+  const line = monthLines({ ...one, leave: { year: 2026, opening: 0, used: 0, left: 0, casualUsed: 0, openingNote: null } as any, canDecide: true }).find((l) => l.day === "2026-12-22")!
+  assert.deepEqual(line.notes.map((n) => n.kind), ["extra"])
+  assert.equal(line.trip?.decision, "approved")
 })

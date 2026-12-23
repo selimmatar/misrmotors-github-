@@ -33,6 +33,7 @@ const FLAG: Record<string, [string, string]> = {
   part_period: ["Part of the month", "جزء من الشهر"],
   not_ended: ["Month not over", "الشهر لم ينتهِ"],
   missing_scans: ["Missing scans — fix first", "بصمات ناقصة — صحّحها أولاً"],
+  trips_pending: ["Trip time waiting for your OK (This month tab)", "وقت طريق بانتظار موافقتك (تبويب الشهر)"],
   sick_days: ["Sick days (full pay)", "أيام مرضية (بأجر كامل)"],
   advance_capped: ["Advance: salary too short, less taken", "السلفة: الراتب لا يكفي، خُصم أقل"],
   advance_over_law: ["Advance above 10% of the wage (labour-law limit)", "قسط السلفة أكثر من ١٠٪ من الأجر (حد قانون العمل)"],
@@ -66,7 +67,7 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
   const badges = (s: SalaryLine) => (
     <div className="flex flex-wrap gap-1">
       {s.flags.map((f) => (
-        <span key={f} className={`rounded px-1 text-xs ${f === "missing_scans" && s.status === "draft" ? "bg-orange-100 font-bold text-orange-900 dark:bg-orange-950 dark:text-orange-200" : "bg-muted"}`}>
+        <span key={f} className={`rounded px-1 text-xs ${(f === "missing_scans" || f === "trips_pending") && s.status === "draft" ? "bg-orange-100 font-bold text-orange-900 dark:bg-orange-950 dark:text-orange-200" : "bg-muted"}`}>
           {L(FLAG[f]?.[0] ?? f, FLAG[f]?.[1] ?? f)}
         </span>
       ))}
@@ -79,10 +80,12 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
     if (!r) return
     const skipped: { reason: string }[] = r.skipped ?? []
     const missing = skipped.filter((s) => s.reason === "missing_scans").length
-    const other = skipped.length - missing
+    const trips = skipped.filter((s) => s.reason === "trips_pending").length
+    const other = skipped.length - missing - trips
     setSkipped(
       L(`${r.approved} approved.`, `تم اعتماد ${r.approved}.`) +
         (missing ? L(` ${missing} left out: missing scans to fix first, then approve them one by one.`, ` ${missing} لم يُعتمد لوجود بصمات ناقصة: صحّحها ثم اعتمد كل واحد على حدة.`) : "") +
+        (trips ? L(` ${trips} left out: trip time waiting for your OK in the This month tab, then approve them one by one.`, ` ${trips} لم يُعتمد لوجود وقت طريق بانتظار موافقتك في تبويب الشهر: قرّر ثم اعتمد كل واحد على حدة.`) : "") +
         (other ? L(` ${other} not approved (see the list).`, ` ${other} لم يُعتمد (راجع القائمة).`) : ""),
     )
   }
