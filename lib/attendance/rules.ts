@@ -119,13 +119,14 @@ export function computeDay(input: DayInput): DayResult {
   base.extraMinutes = approvedExtra + jobExtra
 
   // in = the earliest scan that is not a "left"; out = the latest that is not an "arrived". Two scans minutes apart
-  // (or one scan) are only one side of the day: the pressed button decides, else the time (from 13:00 it is a leave).
+  // (or one scan) are only one side of the day: the pressed link button decides, else it is the arrival (owner
+  // 2026-12-23: the day's first device scan is always "in", whatever the time; the later ones are "out").
   const ins = punches.filter((p) => p.direction !== "out")
   const outs = punches.filter((p) => p.direction !== "in")
   let inP: DayPunch | null = ins[0] ?? null
   let outP: DayPunch | null = outs[outs.length - 1] ?? null
   if (inP && outP && outP.minutes - inP.minutes < RULES.sameScanMinutes) {
-    const isOut = inP.direction !== "in" && (outP.direction === "out" || inP.minutes >= 13 * 60)
+    const isOut = inP.direction !== "in" && outP.direction === "out"
     if (isOut) inP = null
     else outP = null
   }

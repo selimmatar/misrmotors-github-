@@ -64,7 +64,14 @@ test("in from the device and out from the link make one day; scans minutes apart
   assert.equal(d.inSource, "device")
   assert.equal(d.outSource, "link")
   assert.equal(day([dev("09:00"), dev("09:04")]).status, "missing_out")
-  assert.equal(day([dev("16:05")]).status, "missing_in")
+  // device scans (owner 2026-12-23): the day's first scan is the arrival, whatever the time; later scans are the leave
+  assert.equal(day([dev("08:55")]).status, "missing_out")
+  assert.equal(day([dev("16:05")]).inAt, t("16:05"))
+  assert.equal(day([dev("16:05")]).outAt, null)
+  assert.equal(day([dev("16:05")]).status, "absent") // a first scan after 12:00 is an arrival after 12:00
+  assert.equal(day([dev("14:36"), dev("14:40")]).inAt, t("14:36")) // two scans minutes apart: still the arrival
+  assert.equal(day([dev("14:36"), dev("14:40")]).outAt, null)
+  assert.deepEqual([day([dev("09:05"), dev("12:00"), dev("16:10")]).inAt, day([dev("09:05"), dev("12:00"), dev("16:10")]).outAt], [t("09:05"), t("16:10")])
   // two "arrived" presses do not make a leave
   assert.equal(day([link("09:00", "in"), link("09:40", "in")]).status, "missing_out")
   assert.equal(day([link("16:00", "out")]).status, "missing_in")
