@@ -123,7 +123,7 @@ export async function loadHomeCards(db: Db, today: string): Promise<HomeCards> {
     data: { customerId: id, customer: customerName.get(id) || "", left: c.left, invoices: c.invoices, oldestDue: c.oldest },
   }))
 
-  // ---- approved permits no invoice covers yet, one card per sales order
+  // ---- approved permits no invoice covers yet, one entry per sales order (the screen lists them on one card)
   const waiting = permitsAwaitingInvoice(permits, links, receivable)
   const readyCards = [...waiting.entries()].map(([soId, list]) => ({
     kind: "invoice_ready" as const,
@@ -136,7 +136,8 @@ export async function loadHomeCards(db: Db, today: string): Promise<HomeCards> {
       permits: list.map((p) => ({ permitId: Number(p.permit_id), number: String(p.permit_no ?? ""), status: p.status })),
     },
   }))
-  const singles = [...overdueCards, ...readyCards].sort((a, b) => b.urgency - a.urgency)
+  // most late first; equally late customers: the larger amount first
+  const singles = [...overdueCards, ...readyCards].sort((a: any, b: any) => b.urgency - a.urgency || (b.data.left || 0) - (a.data.left || 0))
 
   return {
     money: { customersOverdue, supplierBillsThisWeek, collectedToday: money(payments.reduce((s, p) => s + num(p.amount), 0)) },

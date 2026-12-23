@@ -86,10 +86,19 @@ const text = {
   paidSome: ["سُدِّد بعضها فقط. راجع القائمة أدناه.", "Only some were saved. Check the list below."],
   saved: ["تم الحفظ", "Saved"],
   failed: ["لم يُحفظ", "Not saved"],
-  // singles
-  tagOverdue: ["دفعة متأخرة", "LATE PAYMENT"],
-  tagInvoice: ["جاهز للفوترة", "READY TO INVOICE"],
-  overdueTitle: ["{c} متأخر في السداد", "{c} is late paying"],
+  // late customer payments and orders to invoice: one card each, a row per customer / order
+  tagOverdue: ["دفعات العملاء المتأخرة · {n}", "LATE CUSTOMER PAYMENTS · {n}"],
+  tagInvoice: ["جاهز للفوترة · {n}", "READY TO INVOICE · {n}"],
+  lateGroupTitle: ["عدد العملاء المتأخرين في السداد: {n}", "{n} customers are late paying"],
+  lateGroupTitleOne: ["عميل واحد متأخر في السداد", "1 customer is late paying"],
+  lateGroupWhy: ["اختر عميلاً لعرض التفاصيل. الأكثر تأخراً أولاً.", "Choose a customer to see the details. Most overdue first."],
+  invoiceGroupTitle: ["أوامر بيع سُلِّمت وجاهزة للفوترة: {n}", "{n} sales orders are delivered and ready to invoice"],
+  invoiceGroupTitleOne: ["أمر بيع واحد سُلِّم وجاهز للفوترة", "1 sales order is delivered and ready to invoice"],
+  invoiceGroupWhy: ["اختر أمر بيع لعرض التفاصيل وتجهيز فاتورته.", "Choose a sales order to see the details and prepare its invoice."],
+  daysLate: ["أيام التأخير: {n}", "{n} days late"],
+  daysLateOne: ["أيام التأخير: {n}", "{n} day late"],
+  showAllRows: ["عرض الكل ({n})", "Show all ({n})"],
+  showFewerRows: ["عرض أقل", "Show fewer"],
   overdueWhy: ["عليهم {amount} عن {n} من الفواتير المتأخرة، أقدمها منذ {days} يوماً. أستطيع أن أعرض لك الفواتير المتأخرة.", "They owe {amount} on {n} late invoices, the oldest {days} days old. I can show you the late invoices."],
   owed: ["المستحق", "Owed"],
   oldestDue: ["أقدم استحقاق", "Oldest due"],
@@ -98,13 +107,11 @@ const text = {
   overdueButton: ["عرض فواتيره المتأخرة", "Show their late invoices"],
   overdueRemind: ["إرسال تذكير", "Send a reminder"],
   overdueRemindAsk: ["جهِّز رسالة تذكير بالسداد إلى {c}", "Prepare a payment reminder for {c}"],
-  invoiceTitle: ["أمر البيع {so} سُلِّم وجاهز للفوترة", "{so} is delivered and ready to invoice"],
   invoiceWhy: ["أذون التسليم التالية بلا فاتورة بعد. أجهِّز الفاتورة بنفس أسعار الأمر.", "These delivery permits have no invoice yet. I prepare the invoice with the same prices as the order."],
   customer: ["العميل", "Customer"],
   permits: ["الأذون", "Permits"],
   invoiceAsk: ["اعمل فاتورة لأمر البيع {so}", "Make the invoice for {so}"],
   invoiceButton: ["تجهيز الفاتورة", "Prepare the invoice"],
-  showMoreCards: ["عرض {n} مهام أخرى أقل استعجالاً", "Show {n} more, less urgent"],
   // the AI Assistant chat (full screen)
   assistantName: ["المساعد الذكي", "AI Assistant"],
   askBar: ["اسأل المساعد الذكي…", "Ask the AI Assistant…"],
@@ -163,12 +170,43 @@ export function billsWord(n: number, lang: Lang): string {
   return n >= 3 && n <= 10 ? `${num(n, "ar")} فواتير` : `${num(n, "ar")} فاتورة`
 }
 
-export const SINGLES_CAP = 3
+// ---- one card per action (owner request): the records of one kind share a card, never a card each
+export type GroupId = "overdue" | "invoices"
+export type HomeGroup = { id: GroupId; kind: HomeSingle["kind"]; items: HomeSingle[] }
+const GROUP_OF: Record<HomeSingle["kind"], GroupId> = { overdue_customer: "overdue", invoice_ready: "invoices" }
 
-/** Never more than 3 single cards at once; the rest wait behind one button. */
-export function visibleSingles<T>(singles: T[], showAll: boolean): { shown: T[]; hidden: number } {
-  if (showAll || singles.length <= SINGLES_CAP) return { shown: singles, hidden: 0 }
-  return { shown: singles.slice(0, SINGLES_CAP), hidden: singles.length - SINGLES_CAP }
+/** The late customers and the orders to invoice, each as one group in the order given; an empty group is left out. */
+export function groupSingles(singles: HomeSingle[]): HomeGroup[] {
+  return (["overdue_customer", "invoice_ready"] as const)
+    .map((kind) => ({ id: GROUP_OF[kind], kind, items: singles.filter((s) => s.kind === kind) }))
+    .filter((g) => g.items.length > 0)
+}
+
+export function groupTitle(g: Pick<HomeGroup, "kind" | "items">, lang: Lang): string {
+  const c = COPY[lang]
+  const overdue = g.kind === "overdue_customer"
+  if (g.items.length === 1) return overdue ? c.lateGroupTitleOne : c.invoiceGroupTitleOne
+  return fill(overdue ? c.lateGroupTitle : c.invoiceGroupTitle, { n: num(g.items.length, lang) })
+}
+
+export const ROWS_CAP = 5
+
+/** A grouped card lists 5 rows; the rest wait behind "Show all". */
+export function foldRecords<T>(items: T[], showAll: boolean): { shown: T[]; hidden: number } {
+  if (showAll || items.length <= ROWS_CAP) return { shown: items, hidden: 0 }
+  return { shown: items.slice(0, ROWS_CAP), hidden: items.length - ROWS_CAP }
+}
+
+/** Records gone after a reload were handled (the assistant's card was confirmed): the "Done today" lines for them. */
+export function goneEntries(prev: HomeSingle[], next: HomeSingle[]): DoneEntry[] {
+  return prev
+    .filter((s) => !next.some((x) => x.key === s.key))
+    .map((s) => ({
+      id: `single-${s.key}`,
+      unit: GROUP_OF[s.kind],
+      kind: s.kind === "overdue_customer" ? ("overdue" as const) : ("invoice" as const),
+      name: s.kind === "overdue_customer" ? s.data?.customer : s.data?.soNumber,
+    }))
 }
 
 /** The urgent bills (late or due today) start ticked. */

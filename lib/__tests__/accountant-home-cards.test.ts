@@ -55,6 +55,12 @@ test("cards: one overdue card per customer, most late first", async () => {
   assert.equal(c.money.collectedToday, 40)
 })
 
+test("cards: customers equally late are listed larger amount first", async () => {
+  const db = seed({ accounts_receivable: [inv(1, 5, "2026-12-01", 100), inv(2, 6, "2026-12-01", 700)] })
+  const c = await loadHomeCards(db, TODAY)
+  assert.deepEqual(c.singles.map((s) => s.key), ["overdue-6", "overdue-5"])
+})
+
 test("cards: permits already on an invoice are not invoice_ready", async () => {
   const db = seed({
     delivery_permits: [permit(1, "APPROVED", 4, 5), permit(2, "APPROVED", 4, 5), permit(3, "APPROVED", 8, 6), permit(4, "OUT_FOR_DELIVERY", 9, 6)],

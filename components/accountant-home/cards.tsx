@@ -1,12 +1,12 @@
 "use client"
-// The cards of "Ready for you" (mockup Option B): signed permits, supplier bills and the single cards.
+// The cards of "Ready for you" (mockup Option B): one each for signed permits, supplier bills, late customers and orders to invoice.
 // Their buttons build the proposal here and send it to /api/ai/accountant-chat/confirm (nothing is saved before).
 import { ReceiptPicker } from "@/components/ai-assistant/receipt-picker"
 import { useRef, useState } from "react"
 import { Check, ChevronDown, ChevronUp, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { sentSignedFiles } from "@/lib/dp-signed-choice"
-import { AP_METHODS, billsProposal, billsWord, COPY, defaultMethod, fill, fmtMoney, methodLabel, num, newBillKey, permitApproveProposal, pretick, type ApMethod, type HomeBill, type HomePermit, type HomeSingle, type Lang } from "./copy"
+import { AP_METHODS, billsProposal, billsWord, COPY, defaultMethod, fill, fmtMoney, foldRecords, groupTitle, methodLabel, num, newBillKey, permitApproveProposal, pretick, type ApMethod, type HomeBill, type HomeGroup, type HomePermit, type HomeSingle, type Lang } from "./copy"
 import { BillResults, confirmProposal, uploadReceipt, type BillResult } from "./proposals"
 
 const TAG = "text-[11px] font-semibold tracking-wide"
@@ -229,23 +229,18 @@ export function BillsCard({ bills, lang, onPaid, onLater, onOpenPage }: { bills:
   )
 }
 
-// ---------------------------------------------------------------- single cards
-export function SingleCard({ single, lang, onAsk, onLater, onOpenPage }: { single: HomeSingle; lang: Lang; onAsk: (text: string) => void; onLater: () => void; onOpenPage: () => void }) {
+// ---------------------------------------------------------------- late customers / orders to invoice (one card each)
+function RecordDetails({ single, lang, onAsk }: { single: HomeSingle; lang: Lang; onAsk: (text: string) => void }) {
   const c = COPY[lang]
   const d = single.data || {}
   const overdue = single.kind === "overdue_customer"
-  const days = overdue ? Math.max(0, Math.round((Date.now() - Date.parse(`${d.oldestDue}T00:00:00Z`)) / 86400000)) : 0
   const money = (n: number) => fmtMoney(n, lang)
-  // the invoice card's data has permit ids, but the invoice is made from a card the assistant builds and the person confirms
+  // the invoice data has permit ids, but the invoice is made from a card the assistant builds and the person confirms
   const ask = overdue ? fill(c.overdueAsk, { c: d.customer }) : fill(c.invoiceAsk, { so: d.soNumber })
   return (
-    <Card label={overdue ? c.tagOverdue : c.tagInvoice}>
-      <div>
-        <span className={`${TAG} ${overdue ? "text-destructive" : "text-primary"}`}>{overdue ? c.tagOverdue : c.tagInvoice}</span>
-        <h3 className="text-lg font-semibold">{overdue ? fill(c.overdueTitle, { c: d.customer }) : fill(c.invoiceTitle, { so: d.soNumber })}</h3>
-        <p className="text-sm text-muted-foreground">{overdue ? fill(c.overdueWhy, { amount: money(d.left), n: num(Number(d.invoices), lang), days: num(days, lang) }) : c.invoiceWhy}</p>
-      </div>
-      <dl className="space-y-1 rounded-xl bg-muted/40 p-3 text-sm">
+    <div className="space-y-3 bg-muted/40 p-3 text-sm">
+      <p className="text-muted-foreground">{overdue ? fill(c.overdueWhy, { amount: money(d.left), n: num(Number(d.invoices), lang), days: num(single.urgency, lang) }) : c.invoiceWhy}</p>
+      <dl className="space-y-1">
         {overdue ? (
           <>
             <div className="flex justify-between gap-3"><dt>{c.owed}</dt><dd className="font-semibold">{money(d.left)}</dd></div>
@@ -262,6 +257,59 @@ export function SingleCard({ single, lang, onAsk, onLater, onOpenPage }: { singl
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => onAsk(ask)}>{overdue ? c.overdueButton : c.invoiceButton}</Button>
         {overdue && <Button variant="outline" onClick={() => onAsk(fill(c.overdueRemindAsk, { c: d.customer }))}>{c.overdueRemind}</Button>}
+      </div>
+    </div>
+  )
+}
+
+export function RecordsCard({ group, lang, onAsk, onLater, onOpenPage }: { group: HomeGroup; lang: Lang; onAsk: (text: string) => void; onLater: () => void; onOpenPage: () => void }) {
+  const c = COPY[lang]
+  const [open, setOpen] = useState<string | null>(null)
+  const [all, setAll] = useState(false)
+  const overdue = group.kind === "overdue_customer"
+  const tag = fill(overdue ? c.tagOverdue : c.tagInvoice, { n: num(group.items.length, lang) })
+  const { shown, hidden } = foldRecords(group.items, all)
+  return (
+    <Card label={tag}>
+      <div>
+        <span className={`${TAG} ${overdue ? "text-destructive" : "text-primary"}`}>{tag}</span>
+        <h3 className="text-lg font-semibold">{groupTitle(group, lang)}</h3>
+        <p className="text-sm text-muted-foreground">{overdue ? c.lateGroupWhy : c.invoiceGroupWhy}</p>
+      </div>
+      <ul className="divide-y overflow-hidden rounded-xl border">
+        {shown.map((s) => {
+          const d = s.data || {}
+          const selected = open === s.key
+          return (
+            <li key={s.key}>
+              <button type="button" onClick={() => setOpen(selected ? null : s.key)} aria-expanded={selected} className={`flex min-h-11 w-full items-center gap-3 px-3 py-2 text-start hover:bg-muted/60 ${selected ? "bg-muted/60" : ""}`}>
+                {selected ? <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" /> : <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{overdue ? d.customer : <><span dir="ltr">{d.soNumber}</span> · {d.customer}</>}</span>
+                  {overdue ? (
+                    <span className="block text-xs text-destructive">{fill(s.urgency === 1 ? c.daysLateOne : c.daysLate, { n: num(s.urgency, lang) })}</span>
+                  ) : (
+                    <span className="block truncate text-xs text-muted-foreground"><span dir="ltr">{(d.permits || []).map((p: any) => p.number).join(", ")}</span></span>
+                  )}
+                </span>
+                {overdue && <span dir="ltr" className="whitespace-nowrap font-semibold tabular-nums">{fmtMoney(d.left, lang)}</span>}
+              </button>
+              {selected && <RecordDetails single={s} lang={lang} onAsk={onAsk} />}
+            </li>
+          )
+        })}
+      </ul>
+      {(hidden > 0 || all) && (
+        <Button variant="ghost" size="sm" onClick={() => {
+          // folding closes the open row, so no details stay open out of sight
+          if (all) setOpen(null)
+          setAll((v) => !v)
+        }}>
+          {all ? <ChevronUp className="me-1 h-4 w-4" /> : <ChevronDown className="me-1 h-4 w-4" />}
+          {all ? c.showFewerRows : fill(c.showAllRows, { n: num(group.items.length, lang) })}
+        </Button>
+      )}
+      <div className="flex flex-wrap gap-2">
         <Button variant="ghost" size="sm" onClick={onLater}>{c.later}</Button>
         <Button variant="ghost" size="sm" onClick={onOpenPage}>{c.openPage}</Button>
       </div>

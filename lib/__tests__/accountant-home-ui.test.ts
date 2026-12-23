@@ -3,7 +3,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
-import { doneText, readDone, writeDone, progressOf, fmtMoney, methodLabel, num, billsWord, visibleSingles, pretick, billsProposal, defaultMethod, permitApproveProposal, laterKey, readLater, writeLater, newBillKey, cardTitle, COPY } from "../../components/accountant-home/copy"
+import { doneText, readDone, writeDone, progressOf, fmtMoney, methodLabel, num, billsWord, groupSingles, foldRecords, goneEntries, pretick, billsProposal, defaultMethod, permitApproveProposal, laterKey, readLater, writeLater, newBillKey, cardTitle, COPY } from "../../components/accountant-home/copy"
 
 const ROOT = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
 const CARD_KEY = /^chat-[a-z0-9-]{6,60}$/
@@ -19,15 +19,49 @@ test("billsWord: Arabic 1, 2, 3-10 and 11+ forms", () => {
   assert.equal(billsWord(5, "en"), "5 bills")
 })
 
-test("visibleSingles caps at 3 until the person asks for all", () => {
-  const singles = Array.from({ length: 5 }, (_, i) => ({ kind: "invoice_ready" as const, key: `k${i}`, urgency: 1, data: {} }))
-  const capped = visibleSingles(singles, false)
-  assert.equal(capped.shown.length, 3)
-  assert.equal(capped.hidden, 2)
-  const all = visibleSingles(singles, true)
-  assert.equal(all.shown.length, 5)
-  assert.equal(all.hidden, 0)
-  assert.deepEqual(visibleSingles(singles.slice(0, 3), false), { shown: singles.slice(0, 3), hidden: 0 })
+const late = (id: number, urgency: number, left = 100) => ({ kind: "overdue_customer" as const, key: `overdue-${id}`, urgency, data: { customerId: id, customer: `Customer ${id}`, left } })
+const toBill = (so: number) => ({ kind: "invoice_ready" as const, key: `invoice-${so}`, urgency: 1, data: { soId: so, soNumber: `SO-${so}` } })
+
+test("one card per action: all late customers in one group, all orders to invoice in another", () => {
+  const groups = groupSingles([late(2, 40), late(3, 10), toBill(7), late(1, 1), toBill(8)])
+  assert.deepEqual(groups.map((g) => [g.id, g.kind, g.items.map((s) => s.key)]), [
+    ["overdue", "overdue_customer", ["overdue-2", "overdue-3", "overdue-1"]],
+    ["invoices", "invoice_ready", ["invoice-7", "invoice-8"]],
+  ])
+  // an empty list means no card
+  assert.deepEqual(groupSingles([toBill(7)]).map((g) => g.id), ["invoices"])
+  assert.deepEqual(groupSingles([]), [])
+})
+
+test("a grouped card shows 5 rows until the person asks for all", () => {
+  const items = Array.from({ length: 8 }, (_, i) => late(i, 20 - i))
+  assert.equal(foldRecords(items, false).shown.length, 5)
+  assert.equal(foldRecords(items, false).hidden, 3)
+  assert.equal(foldRecords(items, true).shown.length, 8)
+  assert.equal(foldRecords(items, true).hidden, 0)
+  assert.deepEqual(foldRecords(items.slice(0, 5), false), { shown: items.slice(0, 5), hidden: 0 })
+})
+
+test("a record gone after a reload is noted under Done today and counts with its card, not on its own", () => {
+  const prev = [late(1, 9), late(2, 5), toBill(7)]
+  const gone = goneEntries(prev, [late(2, 5)])
+  assert.deepEqual(gone, [
+    { id: "single-overdue-1", unit: "overdue", kind: "overdue", name: "Customer 1" },
+    { id: "single-invoice-7", unit: "invoices", kind: "invoice", name: "SO-7" },
+  ])
+  // the late card still has a record (not done); the invoice card is empty (done)
+  assert.deepEqual(progressOf(gone.map((g) => g.unit), ["overdue"], []), { done: 1, left: 1, later: 0, total: 2 })
+  assert.deepEqual(goneEntries(prev, prev), [])
+})
+
+test("home screen: one card per group, Later parks the whole card, no per-record cards or card cap left", () => {
+  const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8")
+  const home = read("components/accountant-home/accountant-home.tsx")
+  assert.match(home, /groupSingles\(cards\.singles\)/)
+  assert.match(home, /<RecordsCard\s+key=\{g\.id\}/)
+  assert.match(home, /park\(g\.id\)/)
+  assert.doesNotMatch(home, /SingleCard|visibleSingles|showMoreCards|park\(s\.key\)/)
+  assert.doesNotMatch(read("components/accountant-home/cards.tsx"), /function SingleCard/)
 })
 
 test("pretick ticks one bill only: the first urgent one (owner 2026-12-12: one bill per payment)", () => {
