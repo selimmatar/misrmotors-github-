@@ -227,7 +227,7 @@ export function CheckInScreen({ secret, name, today: first, month }: { secret: s
             <button type="button" onClick={stopCamera} className="flex min-h-14 items-center gap-2 rounded-xl bg-white/15 px-4 text-xl font-bold text-white">
               <X className="size-6" aria-hidden="true" /> إلغاء
             </button>
-            <button type="button" onClick={flip} aria-label="قلب الكاميرا" className="flex min-h-14 items-center gap-2 rounded-xl bg-white/15 px-4 text-xl font-bold text-white">
+            <button type="button" onClick={flip} className="flex min-h-14 items-center gap-2 rounded-xl bg-white/15 px-4 text-xl font-bold text-white">
               <SwitchCamera className="size-6" aria-hidden="true" /> قلب الكاميرا
             </button>
             <button type="button" onClick={capture} className="flex min-h-14 flex-1 items-center justify-center gap-2 rounded-xl bg-white text-xl font-extrabold text-black">
