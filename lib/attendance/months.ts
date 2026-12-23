@@ -177,9 +177,10 @@ export async function runMonthAction(db: any, body: any, actor: number | null, n
     const skipped: { employeeId: number; reason: string }[] = []
     for (const row of board!.rows) {
       if (row.status === "approved") continue
-      // missing scans still to fix: approved one by one once they are fixed (owner 2026-12-23)
-      if (row.draft?.flags.includes("missing_scans")) {
-        skipped.push({ employeeId: row.employeeId, reason: "missing_scans" })
+      // missing scans still to fix, trips still to decide: approved one by one once they are done (owner 2026-12-23)
+      const wait = (["missing_scans", "trips_pending"] as const).find((f) => row.draft?.flags.includes(f))
+      if (wait) {
+        skipped.push({ employeeId: row.employeeId, reason: wait })
         continue
       }
       const r = await approveRow(db, row, month, actor, now)

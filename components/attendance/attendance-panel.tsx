@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Camera, Check, Copy, Fingerprint, Link2, Loader2, MapPin, Printer, RefreshCw, X } from "lucide-react"
+import { AlertTriangle, Camera, Check, Copy, Fingerprint, Link2, Loader2, MapPin, Printer, RefreshCw, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -9,8 +9,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useI18n } from "@/lib/i18n-context"
 import { api, useInFlight } from "@/components/job-orders/shared"
 import type { PunchView } from "@/lib/attendance/board"
-import type { PeriodSummary } from "@/lib/attendance/rules"
-import { clock24, dayChoices, dayFromDmy, dmyFromDay, lateLabel, monthLines, periodLine, problemsFirst, todayCounts, todayLine, type EmployeePayload, type MonthLine, type TodayLine, type Loaded, type PeriodPayload, type SetupPayload, type TodayPayload } from "./view"
+import type { DayResult, PeriodSummary } from "@/lib/attendance/rules"
+import { clock24, dayChoices, dayFromDmy, dmyFromDay, lateLabel, monthLines, periodLine, problemsFirst, todayCounts, todayLine, tripWords, type EmployeePayload, type MonthLine, type TodayLine, type Loaded, type PeriodPayload, type SetupPayload, type TodayPayload } from "./view"
 import { Salaries } from "./salaries"
 
 // The CEO's attendance (spec 2026-12-22 §5.4): today, the salary period, one employee's month, and the setup.
@@ -62,7 +62,10 @@ const ERR: Record<string, [string, string]> = {
   future: ["That time has not come yet.", "هذا الوقت لم يأتِ بعد."],
   minutes: ["Write the minutes.", "اكتب عدد الدقائق."],
   forbidden: ["For the CEO only.", "للمدير التنفيذي فقط."],
-  ceo_only: ["For the CEO only (approving, reopening, salary advances).", "للمدير التنفيذي فقط (الاعتماد وإعادة الفتح والسلف)."],
+  ceo_only: ["For the CEO only (approving, reopening, salary advances, trip time).", "للمدير التنفيذي فقط (الاعتماد وإعادة الفتح والسلف ووقت الطريق)."],
+  office: ["Paste the office pin from Google Maps, or write it as lat,lng.", "الصق موقع المكتب من خرائط جوجل، أو اكتبه بالأرقام هكذا: lat,lng."],
+  formula: ["Trip minutes: 0 to 120, and 0 to 30 per km. Outside Cairo: 10 to 1000 km.", "دقائق الطريق: من ٠ إلى ١٢٠، ومن ٠ إلى ٣٠ لكل كم. خارج القاهرة: من ١٠ إلى ١٠٠٠ كم."],
+  decision: ["Choose approve or refuse.", "اختر اعتماد أو رفض."],
   no_salary: ["No salary for this worker in HR › Compensation.", "لا يوجد راتب لهذا الموظف في الموارد البشرية › الأجور."],
   not_ended: ["The period is not over yet (ends on the 25th).", "الفترة لم تنتهِ بعد (تنتهي يوم ٢٥)."],
   approved: ["This month is approved. Reopen it first.", "هذا الشهر معتمد. أعد فتحه أولاً."],
@@ -124,6 +127,88 @@ function PunchBits({ p, lang, onCancel }: { p: PunchView; lang: Lang; onCancel?:
 
 type Say = (en: string, ar: string) => string
 type Send = (b: Record<string, unknown>) => Promise<any>
+
+/** A field day's trip (spec 2026-12-23 trip time): where each press was, the day as pressed and with the trip,
+ *  and the CEO's approve / refuse (undo once decided). Nothing when the day has no trip to show. */
+function TripBox({ employeeId, day, canDecide, send, L }: { employeeId: number; day: DayResult & { day: string }; canDecide: boolean; send: Send; L: Say }) {
+  const w = tripWords(day)
+  const t = day.trip
+  if (!w || !t) return null
+  const decide = (decision: "approved" | "refused" | "undo") => send({ action: "trip_decide", employee_id: employeeId, day: day.day, decision })
+  const say = (x: [string, string]) => L(x[0], x[1])
+  return (
+    <div className="mt-1 space-y-1 rounded-md border border-dashed p-2 text-sm">
+      {w.arrive && <div>{say(w.arrive)}</div>}
+      {w.leave && <div>{say(w.leave)}</div>}
+      {w.away && <div className="font-bold">{say(w.away)}</div>}
+      {t.suspect && (
+        <div className="flex items-center gap-1 font-bold text-red-700 dark:text-red-300">
+          <AlertTriangle className="size-4" aria-hidden="true" />
+          {L("Left far from every place they pressed “arrived” — check the maps.", "سجّل الانصراف بعيدًا عن كل أماكن الحضور — راجع الخرائط.")}
+        </div>
+      )}
+      {t.changes ? (
+        <div className="grid gap-0.5">
+          <div>{L("As pressed", "كما سُجّل")}: <b>{say(w.asIs)}</b></div>
+          <div>{L("With the trip", "مع وقت الطريق")}: <b>{say(w.withTrip)}</b></div>
+        </div>
+      ) : (
+        <div className="text-muted-foreground">{L("The trip changes nothing this day.", "وقت الطريق لا يغيّر شيئًا في هذا اليوم.")}</div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {t.decision === "approved" && <span className="font-bold text-emerald-700 dark:text-emerald-300">{L("Trip time approved", "وقت الطريق معتمد")}</span>}
+        {t.decision === "refused" && <span className="font-bold text-muted-foreground">{L("Trip time refused (counted as pressed)", "وقت الطريق مرفوض (يُحسب كما سُجّل)")}</span>}
+        {t.needsOk && <span className="font-bold text-amber-700 dark:text-amber-300">{L("Waiting for your OK", "بانتظار موافقتك")}</span>}
+        {canDecide && t.needsOk && (
+          <>
+            <Button size="sm" onClick={() => void decide("approved")}>{L("Approve", "اعتماد")}</Button>
+            <Button size="sm" variant="outline" onClick={() => void decide("refused")}>{L("Refuse", "رفض")}</Button>
+          </>
+        )}
+        {canDecide && t.decision && (
+          <Button size="sm" variant="ghost" onClick={() => void decide("undo")}>{L("Undo", "تراجع")}</Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** The "This month" card: every field day whose trip time waits for the CEO, oldest first. */
+function TripsWaiting({ data, open, send, L, lang }: { data: PeriodPayload; open: (id: number) => void; send: Send; L: Say; lang: Lang }) {
+  if (data.trips.length === 0) return null
+  const dayName = (day: string) =>
+    new Date(`${day}T12:00:00Z`).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
+  return (
+    <Card className="border-amber-300 dark:border-amber-800">
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">{L(`Trips waiting for your OK (${data.trips.length})`, `وقت طريق بانتظار موافقتك (${data.trips.length})`)}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <p className="text-muted-foreground">
+          {L(
+            "Trial month: a field worker's trip time counts only once you approve the day. Until then the day counts as pressed, and the worker's salary waits outside «Approve all».",
+            "شهر تجربة: وقت طريق العامل الميداني لا يُحتسب إلا بعد اعتمادك لليوم. حتى ذلك يُحسب اليوم كما سُجّل، ويبقى راتبه خارج «اعتماد الكل».",
+          )}
+        </p>
+        {!data.canDecide && <p className="font-bold">{L("Only the CEO can approve or refuse.", "الاعتماد أو الرفض للمدير التنفيذي فقط.")}</p>}
+        {data.trips.map((x) => (
+          <div key={`${x.employeeId}-${x.day.day}`} className="rounded-lg border p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="font-bold text-primary underline" onClick={() => open(x.employeeId)}>{x.name}</button>
+              <span className="text-muted-foreground">{dayName(x.day.day)}</span>
+            </div>
+            <div className="mt-1 flex flex-col gap-1">
+              {x.punches.map((p) => (
+                <PunchBits key={`${p.id}-${p.direction}-${p.time}`} p={p} lang={lang} />
+              ))}
+            </div>
+            <TripBox employeeId={x.employeeId} day={x.day} canDecide={data.canDecide} send={send} L={L} />
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  )
+}
 
 export function AttendancePanel() {
   const { language } = useI18n()
@@ -249,7 +334,14 @@ export function AttendancePanel() {
           </TabsContent>
           <TabsContent value="period" className="space-y-3">
             {monthBar(loaded?.view === "period" ? loaded.data : null)}
-            {loaded?.view === "period" ? <PeriodTable data={loaded.data} open={open} L={L} /> : waiting}
+            {loaded?.view === "period" ? (
+              <>
+                <TripsWaiting data={loaded.data} open={open} send={send} L={L} lang={lang} />
+                <PeriodTable data={loaded.data} open={open} L={L} />
+              </>
+            ) : (
+              waiting
+            )}
           </TabsContent>
           <TabsContent value="salaries" className="space-y-3">
             {loaded?.view === "salaries" ? <Salaries data={loaded.data} bar={monthBar("from" in loaded.data ? loaded.data : null)} send={send} L={L} /> : (
@@ -277,7 +369,13 @@ function TodayTable({ data, open, L, lang }: { data: TodayPayload; open: (id: nu
       {r.lateNow !== null && <div className="text-xs font-bold text-amber-700 dark:text-amber-300">{L(`${r.lateNow} min late`, `متأخر ${r.lateNow} دقيقة`)}</div>}
     </>
   )
-  const group = (r: TodayLine) => (r.workGroup === "field" ? L("field", "ميداني") : L("office", "مكتب"))
+  const group = (r: TodayLine) => (
+    <>
+      {r.workGroup === "field" ? L("field", "ميداني") : L("office", "مكتب")}
+      {r.siteKm !== null && <span>{L(` · at a site ${r.siteKm} km away`, ` · في موقع على بُعد ${r.siteKm} كم`)}</span>}
+      {r.suspect && <span className="font-bold text-red-700 dark:text-red-300">{L(" · left far from where they arrived", " · انصرف بعيدًا عن مكان الحضور")}</span>}
+    </>
+  )
   return (
     <div className="space-y-3">
       <p className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg border bg-muted/30 p-3 text-sm">
@@ -449,11 +547,13 @@ function EmployeeMonth({ data, bar, send, L, lang }: { data: EmployeePayload; ba
   const countsOf = (d: MonthLine) => {
     const o = OUTCOME[d.outcome]
     const text = d.outcome === "deduct" ? L(`Deduct ${money(d.deductDays)} day`, `خصم ${money(d.deductDays)} يوم`) : o ? L(o[0], o[1]) : ""
-    if (!text && d.extraMinutes <= 0) return null
+    const trip = <TripBox employeeId={data.employee.employeeId} day={d} canDecide={data.canDecide} send={send} L={L} />
+    if (!text && d.extraMinutes <= 0 && !tripWords(d)) return null
     return (
       <div className="text-sm">
         {text}
         {d.extraMinutes > 0 && <div className="text-emerald-700 dark:text-emerald-300">{L(`Extra ${hours(d.extraMinutes)}`, `إضافي ${hours(d.extraMinutes)}`)}</div>}
+        {trip}
       </div>
     )
   }
@@ -651,6 +751,17 @@ function Setup({
   // the boxes show what is saved, also after a reload (approving the device sets the count-from day)
   useEffect(() => setCountFrom(dmyFromDay(data.countFrom ?? "")), [data.countFrom])
   useEffect(() => setBonus(String(data.perfectBonus || "")), [data.perfectBonus])
+  const pin = data.trip.office ? `${data.trip.office.lat},${data.trip.office.lng}` : ""
+  const [office, setOffice] = useState(pin)
+  const [base, setBase] = useState(String(data.trip.baseMinutes))
+  const [perKm, setPerKm] = useState(String(data.trip.perKm))
+  const [outsideKm, setOutsideKm] = useState(String(data.trip.outsideKm))
+  useEffect(() => setOffice(pin), [pin])
+  useEffect(() => setBase(String(data.trip.baseMinutes)), [data.trip.baseMinutes])
+  useEffect(() => setPerKm(String(data.trip.perKm)), [data.trip.perKm])
+  useEffect(() => setOutsideKm(String(data.trip.outsideKm)), [data.trip.outsideKm])
+  const tripSame =
+    office.trim() === pin && Number(base) === data.trip.baseMinutes && Number(perKm) === data.trip.perKm && Number(outsideKm) === data.trip.outsideKm
   const year = new Date().getFullYear()
   const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(lang === "ar" ? "ar-EG" : "en-GB", { timeZone: "Africa/Cairo" }) : L("never", "لم يتصل"))
   return (
@@ -708,6 +819,58 @@ function Setup({
             </Button>
             <span className="text-muted-foreground">{L("0 = no bonus.", "٠ = بدون مكافأة.")}</span>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <MapPin className="size-5" aria-hidden="true" /> {L("Field workers' trip time", "وقت طريق العاملين بالخارج")}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          <p className="text-muted-foreground">
+            {L(
+              "Trip time = minutes + minutes per km, in a straight line from the office pin. In the morning it moves the arrival earlier; in the evening the trip back after 16:00 is overtime (15-minute steps, from 30 minutes). Outside Cairo the day is a full day instead (no lateness, no trip overtime). It counts only on days you approve.",
+              "وقت الطريق = دقائق ثابتة + دقائق لكل كم، بخط مستقيم من موقع المكتب. صباحًا يُقدّم وقت الحضور، ومساءً يُحتسب طريق العودة بعد ٤ عصرًا وقتًا إضافيًا (بخطوات ١٥ دقيقة، ابتداءً من ٣٠ دقيقة). أما خارج القاهرة فيُحسب اليوم يوم حضور كامل (بلا تأخير وبلا وقت طريق إضافي). لا يُحتسب إلا في الأيام التي تعتمدها.",
+            )}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>{L("Office pin", "موقع المكتب")}</span>
+            <Input dir="ltr" value={office} onChange={(e) => setOffice(e.target.value)} className="w-72" disabled={!data.canEditTrip} placeholder="https://maps.app.goo.gl/… / 30.05,31.19" aria-label={L("Office pin: a Google Maps link or lat,lng", "موقع المكتب: رابط خرائط جوجل أو lat,lng")} />
+            {data.trip.office && (
+              <a className="inline-flex items-center text-primary underline" href={`https://maps.google.com/?q=${pin}`} target="_blank" rel="noreferrer">
+                <MapPin className="size-3.5" aria-hidden="true" />
+                {L("see on the map", "عرض على الخريطة")}
+              </a>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input inputMode="numeric" value={base} onChange={(e) => setBase(e.target.value)} className="w-20" disabled={!data.canEditTrip} aria-label={L("Fixed minutes", "الدقائق الثابتة")} />
+            <span>{L("min +", "دقيقة +")}</span>
+            <Input inputMode="decimal" value={perKm} onChange={(e) => setPerKm(e.target.value)} className="w-20" disabled={!data.canEditTrip} aria-label={L("Minutes per km", "دقائق لكل كم")} />
+            <span>{L("min per km", "دقيقة لكل كم")}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>{L("Outside Cairo: more than", "خارج القاهرة: أكثر من")}</span>
+            <Input inputMode="numeric" value={outsideKm} onChange={(e) => setOutsideKm(e.target.value)} className="w-20" disabled={!data.canEditTrip} aria-label={L("Outside Cairo from (km from the office)", "خارج القاهرة ابتداءً من (كم من المكتب)")} />
+            <span>{L("km from the office = a full day, no lateness", "كم من المكتب = يوم حضور كامل بلا تأخير")}</span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!data.canEditTrip || tripSame || !office.trim()}
+              onClick={() => send({ action: "set_trip", office: office.trim(), base_minutes: Number(base), per_km: Number(perKm), outside_km: Number(outsideKm) })}
+            >
+              {L("Save", "حفظ")}
+            </Button>
+          </div>
+          <p className="text-muted-foreground">
+            {L(
+              `Example: a site 10 km away = ${Math.round(data.trip.baseMinutes + data.trip.perKm * 10)} min. At the office (within 300 m) the trip is 0. New numbers re-count the trip days of every month not yet approved.`,
+              `مثال: موقع على بُعد ١٠ كم = ${Math.round(data.trip.baseMinutes + data.trip.perKm * 10)} دقيقة. في المكتب (حتى ٣٠٠ متر) لا يوجد وقت طريق. الأرقام الجديدة تُعيد حساب أيام الطريق في كل شهر لم يُعتمد بعد.`,
+            )}
+            {!data.canEditTrip && L(" Only the CEO can change these.", " التعديل للمدير التنفيذي فقط.")}
+          </p>
         </CardContent>
       </Card>
 

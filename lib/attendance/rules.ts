@@ -1,6 +1,7 @@
 // The attendance rules (owner, 2026-12-22; spec §4). Pure functions: a day from its punches and notes, and a salary
 // period from its days. Nothing here reads the database; times are minutes after Cairo midnight.
 import { weekday } from "./time"
+import { near, overtimeSteps, SAME_PLACE_KM, type Place, type Point, type Trip } from "./trip"
 
 export const RULES = {
   start: 9 * 60, // 09:00
@@ -27,8 +28,12 @@ export interface DayPunch {
   minutes: number
   direction: "in" | "out" | null
   source: PunchSource
+  /** field workers' link presses: where it was pressed, and the trip between there and the office */
+  place?: Place | null
+  trip?: Trip | null
 }
-export type NoteKind = "annual" | "casual" | "sick" | "permission" | "mission" | "excused" | "extra"
+/** travel / travel_no: the CEO approved / refused the day's trip time (trial month, spec 2026-12-23) */
+export type NoteKind = "annual" | "casual" | "sick" | "permission" | "mission" | "excused" | "extra" | "travel" | "travel_no"
 export interface DayNote {
   kind: NoteKind
   minutes?: number | null
@@ -65,9 +70,37 @@ export interface DayResult {
   earlyBand: number // 0, 0.25, 0.5, 1
   makeUp: boolean // qualifies for the "stay till 17:00" exception
   permission: boolean
-  extraMinutes: number // approved extra time + job-card work outside hours
+  extraMinutes: number // approved extra time + job-card work outside hours (+ approved trip overtime)
   workedMinutes: number
+  /** a field worker's trip time this day; null when none of the day's in/out presses has one */
+  trip: DayTrip | null
 }
+
+export interface DayTrip {
+  inKm: number | null // the arrival press's distance from the office (null: not a link press with a location)
+  inMinutes: number
+  outKm: number | null
+  outMinutes: number
+  extraMinutes: number // the overtime the trip adds
+  changes: boolean // counting the trip changes the day (status, late / early steps, make-up, extra time)
+  decision: "approved" | "refused" | null
+  needsOk: boolean // it changes the day, the day is over and the CEO has not decided
+  suspect: boolean // the "left" was pressed far from every place the day's "arrived" was
+  outside: boolean // a press of the day was outside Cairo: with the OK the day is a full day, no lateness, no trip overtime
+  asIs: TripCount // the day counted on the real press times
+  withTrip: TripCount // the day counted with the trip on both ends: what the CEO's OK gives
+}
+
+export type TripCount = Pick<DayResult, "status" | "lateMinutes" | "lateBand" | "earlyMinutes" | "earlyBand" | "makeUp" | "extraMinutes">
+const countOf = (r: DayResult): TripCount => ({
+  status: r.status,
+  lateMinutes: r.lateMinutes,
+  lateBand: r.lateBand,
+  earlyMinutes: r.earlyMinutes,
+  earlyBand: r.earlyBand,
+  makeUp: r.makeUp,
+  extraMinutes: r.extraMinutes,
+})
 
 export interface DayInput {
   day: string
@@ -79,34 +112,20 @@ export interface DayInput {
   nowMinutes: number
   /** false before the count-from / hire date or after the leaving date: shown, never an absence */
   counted?: boolean
+  /** the office pin, for the trip check (an arrival scanned on the device was at the office) */
+  office?: Point | null
+  /** a press farther than this (km from the office) is outside Cairo (Setup); not given = never outside */
+  outsideKm?: number | null
 }
 
 const lateBandOf = (inAt: number) => (inAt <= RULES.start + RULES.grace ? 0 : inAt <= RULES.quarterUntil ? 0.25 : 0.5)
 const earlyBandOf = (outAt: number) =>
   outAt >= RULES.earlyGraceFrom ? 0 : outAt >= RULES.earlyQuarterFrom ? 0.25 : outAt >= RULES.earlyHalfFrom ? 0.5 : 1
 
-/** One day of one employee. */
+/** One day of one employee. A field worker's trip time counts only once the CEO approves it (trial month). */
 export function computeDay(input: DayInput): DayResult {
   const { day, notes, holiday, today, nowMinutes } = input
   const workday = !RULES.offDays.includes(weekday(day) as 5) && !holiday
-  const base: DayResult = {
-    day,
-    workday,
-    holiday,
-    status: "off",
-    inAt: null,
-    outAt: null,
-    inSource: null,
-    outSource: null,
-    lateMinutes: 0,
-    earlyMinutes: 0,
-    lateBand: 0,
-    earlyBand: 0,
-    makeUp: false,
-    permission: false,
-    extraMinutes: 0,
-    workedMinutes: 0,
-  }
   const kinds = new Set(notes.map((n) => n.kind))
   const approvedExtra = notes.filter((n) => n.kind === "extra").reduce((s, n) => s + Math.max(0, Number(n.minutes) || 0), 0)
   const punches = [...input.punches].sort((a, b) => a.minutes - b.minutes)
@@ -116,7 +135,6 @@ export function computeDay(input: DayInput): DayResult {
       ? Math.max(0, jobs[jobs.length - 1].minutes - RULES.end)
       : Math.max(0, jobs[jobs.length - 1].minutes - jobs[0].minutes)
     : 0
-  base.extraMinutes = approvedExtra + jobExtra
 
   // in = the earliest scan that is not a "left"; out = the latest that is not an "arrived". Two scans minutes apart
   // (or one scan) are only one side of the day: the pressed link button decides, else it is the arrival (owner
@@ -130,11 +148,25 @@ export function computeDay(input: DayInput): DayResult {
     if (isOut) inP = null
     else outP = null
   }
-  base.inAt = inP?.minutes ?? null
-  base.outAt = outP?.minutes ?? null
-  base.inSource = inP?.source ?? null
-  base.outSource = outP?.source ?? null
-  if (inP && outP) base.workedMinutes = outP.minutes - inP.minutes
+  const base: DayResult = {
+    day,
+    workday,
+    holiday,
+    status: "off",
+    inAt: inP?.minutes ?? null,
+    outAt: outP?.minutes ?? null,
+    inSource: inP?.source ?? null,
+    outSource: outP?.source ?? null,
+    lateMinutes: 0,
+    earlyMinutes: 0,
+    lateBand: 0,
+    earlyBand: 0,
+    makeUp: false,
+    permission: false,
+    extraMinutes: approvedExtra + jobExtra,
+    workedMinutes: inP && outP ? outP.minutes - inP.minutes : 0,
+    trip: null,
+  }
 
   if (input.counted === false) return { ...base, status: "not_counted" }
   if (day > today) return { ...base, status: "future" }
@@ -149,25 +181,68 @@ export function computeDay(input: DayInput): DayResult {
     if (isToday && nowMinutes <= RULES.halfUntil) return { ...base, status: "waiting" }
     return { ...base, status: "absent" }
   }
-  base.permission = kinds.has("permission") || kinds.has("mission") || kinds.has("excused")
+  const permission = kinds.has("permission") || kinds.has("mission") || kinds.has("excused")
 
-  if (inP) {
-    base.lateMinutes = Math.max(0, inP.minutes - RULES.start)
-    // after 12:00 counts as absence (owner) unless the day is excused
-    if (inP.minutes > RULES.halfUntil && !base.permission) return { ...base, status: "absent" }
-    base.lateBand = base.permission ? 0 : lateBandOf(inP.minutes)
+  // the day's rules with the arrival moved earlier by `inTrip` and the leaving later by `outTrip` minutes
+  const judge = (inTrip: number, outTrip: number): DayResult => {
+    const r: DayResult = { ...base, permission }
+    const inM = inP ? inP.minutes - inTrip : null
+    const outM = outP ? outP.minutes + outTrip : null
+    if (inM !== null && outM !== null) r.workedMinutes = outM - inM
+    if (inM !== null) {
+      r.lateMinutes = Math.max(0, inM - RULES.start)
+      // after 12:00 counts as absence (owner) unless the day is excused
+      if (inM > RULES.halfUntil && !permission) return { ...r, status: "absent" }
+      r.lateBand = permission ? 0 : lateBandOf(inM)
+    }
+    if (outM !== null) {
+      r.earlyMinutes = Math.max(0, RULES.end - outM)
+      r.earlyBand = permission ? 0 : earlyBandOf(outM)
+    }
+    if (outM === null) return { ...r, status: isToday ? "open" : "missing_out" }
+    if (inM === null) return { ...r, status: "missing_in" }
+    r.makeUp = r.lateBand > 0 && inM <= RULES.makeUpLatestIn && outM >= RULES.makeUpOutAt
+    // the trip back after the end of the day is overtime (from 17:00 on a make-up day); a job card that already
+    // gives extra time that day is not paid twice: the larger counts
+    if (outTrip > 0) r.extraMinutes = approvedExtra + Math.max(jobExtra, overtimeSteps(outM - (r.makeUp ? RULES.makeUpOutAt : RULES.end)))
+    return { ...r, status: r.lateBand > 0 || r.earlyBand > 0 ? "late" : "on_time" }
   }
-  if (outP) {
-    base.earlyMinutes = Math.max(0, RULES.end - outP.minutes)
-    base.earlyBand = base.permission ? 0 : earlyBandOf(outP.minutes)
+
+  const plain = judge(0, 0)
+  // outside Cairo (owner 2026-12-23): any press of the day that far out makes it a full attended day — no lateness,
+  // no early leaving, no missing "left", and no trip overtime (approved extra time and job cards still count)
+  const limit = input.outsideKm
+  const outside = typeof limit === "number" && punches.some((p) => (p.trip?.km ?? 0) > limit)
+  if (!inP?.trip && !outP?.trip && !outside) return plain
+  const moved: DayResult = outside
+    ? { ...base, permission, status: "on_time", extraMinutes: approvedExtra + jobExtra }
+    : judge(inP?.trip?.minutes ?? 0, outP?.trip?.minutes ?? 0)
+  const changes =
+    moved.status !== plain.status ||
+    moved.lateBand !== plain.lateBand ||
+    moved.earlyBand !== plain.earlyBand ||
+    moved.makeUp !== plain.makeUp ||
+    moved.extraMinutes !== plain.extraMinutes
+  const decision = kinds.has("travel") ? "approved" : kinds.has("travel_no") ? "refused" : null
+  // the places the day's "arrived" was: link presses, and the office when the arrival was scanned on the device
+  const arrivals: Place[] = punches.filter((p) => p.source === "link" && p.direction === "in" && p.place).map((p) => p.place!)
+  if (inP?.source === "device" && input.office) arrivals.push(input.office)
+  const left = outP?.source === "link" ? outP.place : null
+  const trip: DayTrip = {
+    inKm: inP?.trip?.km ?? null,
+    inMinutes: inP?.trip?.minutes ?? 0,
+    outKm: outP?.trip?.km ?? null,
+    outMinutes: outP?.trip?.minutes ?? 0,
+    extraMinutes: moved.extraMinutes - plain.extraMinutes,
+    changes,
+    decision,
+    needsOk: changes && !decision && plain.status !== "open",
+    suspect: !!left && arrivals.length > 0 && !arrivals.some((a) => near(a, left, SAME_PLACE_KM)),
+    outside,
+    asIs: countOf(plain),
+    withTrip: countOf(moved),
   }
-  if (!outP) {
-    if (isToday) return { ...base, status: "open" }
-    return { ...base, status: "missing_out" }
-  }
-  if (!inP) return { ...base, status: "missing_in" }
-  base.makeUp = base.lateBand > 0 && inP.minutes <= RULES.makeUpLatestIn && outP.minutes >= RULES.makeUpOutAt
-  return { ...base, status: base.lateBand > 0 || base.earlyBand > 0 ? "late" : "on_time" }
+  return { ...(decision === "approved" ? moved : plain), trip }
 }
 
 export type DayOutcome = "none" | "make_up" | "warning" | "deduct" | "absence" | "missing_free"

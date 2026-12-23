@@ -47,6 +47,7 @@ export type PayFlag =
   | "part_period" // hired or left during the period: basic and allowances for the days employed
   | "not_ended" // the period still has days to come
   | "missing_scans" // missing scans not fixed yet (the first 2 cost nothing, later ones count as late): fix them first
+  | "trips_pending" // field days whose trip time the CEO has not approved or refused yet (trial month): decide first
   | "sick_days" // sick days with a report, paid in full on this draft
   | "advance_capped" // the salary is too short for the whole advance installment: less is taken, the rest stays owed
   | "advance_over_law" // installments above 10% of the wage (basic + allowances): the labour-law limit; a warning only
@@ -130,6 +131,7 @@ export function draftPay(input: DraftInput): Draft {
   if (part) flags.push("part_period")
   if (summary.days.some((d) => ["future", "open", "waiting"].includes(d.status))) flags.push("not_ended")
   if (summary.days.some((d) => d.status === "missing_in" || d.status === "missing_out")) flags.push("missing_scans")
+  if (summary.days.some((d) => d.trip?.needsOk)) flags.push("trips_pending")
   if (sickDays > 0) flags.push("sick_days")
   if (capped) flags.push("advance_capped")
   if (overLaw) flags.push("advance_over_law")

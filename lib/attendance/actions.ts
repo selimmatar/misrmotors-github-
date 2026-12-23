@@ -6,6 +6,7 @@ import { runMonthAction } from "./months"
 import { runAdvanceAction } from "./advances"
 import { casualRefusal } from "./leave"
 import { suggestedHolidays } from "./holidays"
+import { runTripAction, TRAVEL_KINDS } from "./trip-actions"
 
 export type ActionResult = { ok: true; [k: string]: unknown } | { ok: false; status: number; error: string }
 
@@ -16,7 +17,7 @@ const id = (v: unknown) => {
 }
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const text = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max)
-const NOTE_KINDS = ["annual", "casual", "sick", "permission", "mission", "excused", "extra"]
+export const NOTE_KINDS = ["annual", "casual", "sick", "permission", "mission", "excused", "extra"]
 
 async function employeeExists(db: any, employeeId: number) {
   const { data } = await db.from("hr_employees").select("employee_id").eq("employee_id", employeeId).maybeSingle()
@@ -37,7 +38,8 @@ async function startCounting(db: any, now: Date, actor: number | null) {
 export async function runAction(db: any, body: any, actor: number | null, origin: string, now: Date, ceo = false): Promise<ActionResult> {
   const action = String(body?.action ?? "")
   const stamp = now.toISOString()
-  const monthResult = (await runMonthAction(db, body, actor, now, ceo)) ?? (await runAdvanceAction(db, body, actor, now, ceo))
+  const monthResult =
+    (await runMonthAction(db, body, actor, now, ceo)) ?? (await runAdvanceAction(db, body, actor, now, ceo)) ?? (await runTripAction(db, body, actor, now, ceo))
   if (monthResult) return monthResult
 
   if (action === "approve_device" || action === "device_status") {
@@ -168,6 +170,11 @@ export async function runAction(db: any, body: any, actor: number | null, origin
   if (action === "cancel_note") {
     const noteId = id(body.note_id)
     if (!noteId) return fail(400, "note")
+    // a trip decision changes pay: only the CEO undoes it
+    if (!ceo) {
+      const { data: note } = await db.from("attendance_day_notes").select("kind").eq("id", noteId).maybeSingle()
+      if (note && TRAVEL_KINDS.includes(String(note.kind))) return fail(403, "ceo_only")
+    }
     const { data, error } = await db
       .from("attendance_day_notes")
       .update({ cancelled_at: stamp, cancelled_by: actor })

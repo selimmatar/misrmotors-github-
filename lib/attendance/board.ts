@@ -1,6 +1,7 @@
 // What the CEO's attendance pages read (spec 2026-12-22 §5.3–5.4): the days of every employee, built on read from the
 // device scans, the link presses, CEO fixes and confirmed job cards. Nothing is stored per day.
 import { computeDay, summarisePeriod, type DayNote, type DayPunch, type DayResult, type PeriodSummary } from "./rules"
+import { tripOf, tripRule, type TripRule } from "./trip"
 import { cairoParts, daysBetween, minutesOf, salaryPeriod } from "./time"
 import { cairoDayRange } from "./link"
 import { isMissingTable } from "./adms"
@@ -90,6 +91,16 @@ export interface RangeData {
   holidays: Map<string, string>
   /** the day attendance started (set when the first device is approved or the first link made); null = not yet */
   countFrom: string | null
+  /** the office pin and the trip formula (Setup), for field workers' trip time */
+  trip: TripRule
+}
+
+/** The office pin and trip formula saved in Setup (attendance_settings office_location / trip_formula), else the
+ *  owner's pin, 15 min + 3 min per km, and outside Cairo from 40 km. */
+export async function loadTripRule(db: any): Promise<TripRule> {
+  const { data, error } = await db.from("attendance_settings").select("key, value").in("key", ["office_location", "trip_formula"])
+  const saved = new Map<string, string>((error ? [] : (data ?? [])).map((r: any) => [String(r.key), String(r.value ?? "")]))
+  return tripRule(saved.get("office_location"), saved.get("trip_formula"))
 }
 
 /** The count-from day (attendance_settings key count_from), or null when it is not set. */
@@ -193,14 +204,14 @@ export async function loadRange(db: any, from: string, to: string, employeeIds?:
     // job orders not applied: the attendance stands on its own
   }
   for (const list of punches.values()) list.sort((a, b) => (a.day === b.day ? a.minutes - b.minutes : a.day.localeCompare(b.day)))
-  return { punches, notes, holidays, countFrom: await loadCountFrom(db) }
+  return { punches, notes, holidays, countFrom: await loadCountFrom(db), trip: await loadTripRule(db) }
 }
 
 /** One employee's days of [from, to]. A day counts only from the count-from day and the hire date, and up to the
  *  leaving date; before that nothing is an absence (the device did not exist, or they did not work here yet). */
 export function employeeDays(
   data: RangeData,
-  employee: Pick<Employee, "employeeId" | "startDay" | "endDay">,
+  employee: Pick<Employee, "employeeId" | "startDay" | "endDay" | "workGroup">,
   from: string,
   to: string,
   now: Date,
@@ -211,15 +222,23 @@ export function employeeDays(
   const nowParts = cairoParts(now)
   const punches = data.punches.get(employeeId) ?? []
   const notes = data.notes.get(employeeId) ?? []
+  // a field worker's link press carries where it was pressed and the trip from there to the office
+  const field = employee.workGroup === "field"
+  const toPunch = (p: PunchView): DayPunch => {
+    const place = field && p.source === "link" && p.lat !== null && p.lng !== null ? { lat: p.lat, lng: p.lng, accuracy: p.accuracy } : null
+    return { minutes: p.minutes, direction: p.direction, source: p.source, ...(place ? { place, trip: tripOf(data.trip, place) } : {}) }
+  }
   return daysBetween(from, to).map((day) =>
     computeDay({
       day,
-      punches: punches.filter((p) => p.day === day).map((p): DayPunch => ({ minutes: p.minutes, direction: p.direction, source: p.source })),
+      punches: punches.filter((p) => p.day === day).map(toPunch),
       notes: notes.filter((n) => n.day === day).map((n) => ({ kind: n.kind, minutes: n.minutes })),
       holiday: data.holidays.get(day) ?? null,
       today: nowParts.day,
       nowMinutes: nowParts.minutes,
       counted: counted(day),
+      office: data.trip.office,
+      outsideKm: data.trip.outsideKm,
     }),
   )
 }
@@ -247,19 +266,34 @@ export interface PeriodRow extends Employee {
   summary: Omit<PeriodSummary, "days">
 }
 
-/** The salary period (26th → 25th) up to today, every employee's totals. */
-export async function periodBoard(db: any, month: string, now: Date): Promise<{ from: string; to: string; rows: PeriodRow[] } | null> {
+/** A field worker's day whose trip time waits for the CEO's OK, with that day's presses (map links, photos). */
+export interface TripDay {
+  employeeId: number
+  name: string
+  day: DayResult
+  punches: PunchView[]
+}
+
+/** The salary period (26th → 25th) up to today, every employee's totals, and the trips waiting for the CEO. */
+export async function periodBoard(
+  db: any,
+  month: string,
+  now: Date,
+): Promise<{ from: string; to: string; rows: PeriodRow[]; trips: TripDay[] } | null> {
   const period = salaryPeriod(month)
   if (!period) return null
   const employees = await loadEmployees(db, period.from)
   const data = await loadRange(db, period.from, period.to)
-  return {
-    ...period,
-    rows: employees.map((e) => {
-      const { days: _days, ...summary } = summarisePeriod(employeeDays(data, e, period.from, period.to, now))
-      return { ...e, summary }
-    }),
-  }
+  const trips: TripDay[] = []
+  const rows = employees.map((e) => {
+    const days = employeeDays(data, e, period.from, period.to, now)
+    const presses = data.punches.get(e.employeeId) ?? []
+    for (const d of days) if (d.trip?.needsOk) trips.push({ employeeId: e.employeeId, name: e.name, day: d, punches: presses.filter((p) => p.day === d.day) })
+    const { days: _days, ...summary } = summarisePeriod(days)
+    return { ...e, summary }
+  })
+  trips.sort((a, b) => a.day.day.localeCompare(b.day.day) || a.name.localeCompare(b.name))
+  return { ...period, rows, trips }
 }
 
 /** One employee's salary period: every day with its outcome, the scans and the notes. */
