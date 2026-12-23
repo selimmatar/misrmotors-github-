@@ -18,6 +18,11 @@ uncertain, so the first month is a trial: nothing changes a day by itself, the C
   17:00 (my call: the hour to 17:00 pays back the lateness; asked the owner).
 - **Not paid twice:** a job card that already gives extra time that day: the larger of the two counts, not both.
 - **Check:** a leave press more than 500 m from every arrival press of that day is marked for the CEO.
+- **Outside Cairo (owner, 2026-12-23, chat):** if any link press of the day is farther than 40 km from the office
+  (changeable in Setup; kept as the third number of `trip_formula`, "15,3,40"), the day counts as a full attended
+  day: no lateness, no early leaving, no missing "left", and no trip overtime (a 200 km trip back would otherwise
+  be hours of overtime). Approved extra time and job cards still count. In the trial month it waits for the OK
+  like any trip day. 40 km is my starting number (Greater Cairo fits inside it); asked the owner to confirm.
 
 ## Trial month: nothing automatic
 

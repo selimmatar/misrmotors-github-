@@ -64,7 +64,7 @@ const ERR: Record<string, [string, string]> = {
   forbidden: ["For the CEO only.", "للمدير التنفيذي فقط."],
   ceo_only: ["For the CEO only (approving, reopening, salary advances, trip time).", "للمدير التنفيذي فقط (الاعتماد وإعادة الفتح والسلف ووقت الطريق)."],
   office: ["Paste the office pin from Google Maps, or write it as lat,lng.", "الصق موقع المكتب من خرائط جوجل، أو اكتبه بالأرقام هكذا: lat,lng."],
-  formula: ["Trip minutes: 0 to 120, and 0 to 30 per km.", "دقائق الطريق: من ٠ إلى ١٢٠، ومن ٠ إلى ٣٠ لكل كم."],
+  formula: ["Trip minutes: 0 to 120, and 0 to 30 per km. Outside Cairo: 10 to 1000 km.", "دقائق الطريق: من ٠ إلى ١٢٠، ومن ٠ إلى ٣٠ لكل كم. خارج القاهرة: من ١٠ إلى ١٠٠٠ كم."],
   decision: ["Choose approve or refuse.", "اختر اعتماد أو رفض."],
   no_salary: ["No salary for this worker in HR › Compensation.", "لا يوجد راتب لهذا الموظف في الموارد البشرية › الأجور."],
   not_ended: ["The period is not over yet (ends on the 25th).", "الفترة لم تنتهِ بعد (تنتهي يوم ٢٥)."],
@@ -140,6 +140,7 @@ function TripBox({ employeeId, day, canDecide, send, L }: { employeeId: number; 
     <div className="mt-1 space-y-1 rounded-md border border-dashed p-2 text-sm">
       {w.arrive && <div>{say(w.arrive)}</div>}
       {w.leave && <div>{say(w.leave)}</div>}
+      {w.away && <div className="font-bold">{say(w.away)}</div>}
       {t.suspect && (
         <div className="flex items-center gap-1 font-bold text-red-700 dark:text-red-300">
           <AlertTriangle className="size-4" aria-hidden="true" />
@@ -754,10 +755,13 @@ function Setup({
   const [office, setOffice] = useState(pin)
   const [base, setBase] = useState(String(data.trip.baseMinutes))
   const [perKm, setPerKm] = useState(String(data.trip.perKm))
+  const [outsideKm, setOutsideKm] = useState(String(data.trip.outsideKm))
   useEffect(() => setOffice(pin), [pin])
   useEffect(() => setBase(String(data.trip.baseMinutes)), [data.trip.baseMinutes])
   useEffect(() => setPerKm(String(data.trip.perKm)), [data.trip.perKm])
-  const tripSame = office.trim() === pin && Number(base) === data.trip.baseMinutes && Number(perKm) === data.trip.perKm
+  useEffect(() => setOutsideKm(String(data.trip.outsideKm)), [data.trip.outsideKm])
+  const tripSame =
+    office.trim() === pin && Number(base) === data.trip.baseMinutes && Number(perKm) === data.trip.perKm && Number(outsideKm) === data.trip.outsideKm
   const year = new Date().getFullYear()
   const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(lang === "ar" ? "ar-EG" : "en-GB", { timeZone: "Africa/Cairo" }) : L("never", "لم يتصل"))
   return (
@@ -827,8 +831,8 @@ function Setup({
         <CardContent className="space-y-3 text-sm">
           <p className="text-muted-foreground">
             {L(
-              "Trip time = minutes + minutes per km, in a straight line from the office pin. In the morning it moves the arrival earlier; in the evening the trip back after 16:00 is overtime (15-minute steps, from 30 minutes). It counts only on days you approve.",
-              "وقت الطريق = دقائق ثابتة + دقائق لكل كم، بخط مستقيم من موقع المكتب. صباحًا يُقدّم وقت الحضور، ومساءً يُحتسب طريق العودة بعد ٤ عصرًا وقتًا إضافيًا (بخطوات ١٥ دقيقة، ابتداءً من ٣٠ دقيقة). لا يُحتسب إلا في الأيام التي تعتمدها.",
+              "Trip time = minutes + minutes per km, in a straight line from the office pin. In the morning it moves the arrival earlier; in the evening the trip back after 16:00 is overtime (15-minute steps, from 30 minutes). Outside Cairo the day is a full day instead (no lateness, no trip overtime). It counts only on days you approve.",
+              "وقت الطريق = دقائق ثابتة + دقائق لكل كم، بخط مستقيم من موقع المكتب. صباحًا يُقدّم وقت الحضور، ومساءً يُحتسب طريق العودة بعد ٤ عصرًا وقتًا إضافيًا (بخطوات ١٥ دقيقة، ابتداءً من ٣٠ دقيقة). أما خارج القاهرة فيُحسب اليوم يوم حضور كامل (بلا تأخير وبلا وقت طريق إضافي). لا يُحتسب إلا في الأيام التي تعتمدها.",
             )}
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -846,7 +850,17 @@ function Setup({
             <span>{L("min +", "دقيقة +")}</span>
             <Input inputMode="decimal" value={perKm} onChange={(e) => setPerKm(e.target.value)} className="w-20" disabled={!data.canEditTrip} aria-label={L("Minutes per km", "دقائق لكل كم")} />
             <span>{L("min per km", "دقيقة لكل كم")}</span>
-            <Button size="sm" variant="outline" disabled={!data.canEditTrip || tripSame || !office.trim()} onClick={() => send({ action: "set_trip", office: office.trim(), base_minutes: Number(base), per_km: Number(perKm) })}>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>{L("Outside Cairo: more than", "خارج القاهرة: أكثر من")}</span>
+            <Input inputMode="numeric" value={outsideKm} onChange={(e) => setOutsideKm(e.target.value)} className="w-20" disabled={!data.canEditTrip} aria-label={L("Outside Cairo from (km from the office)", "خارج القاهرة ابتداءً من (كم من المكتب)")} />
+            <span>{L("km from the office = a full day, no lateness", "كم من المكتب = يوم حضور كامل بلا تأخير")}</span>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!data.canEditTrip || tripSame || !office.trim()}
+              onClick={() => send({ action: "set_trip", office: office.trim(), base_minutes: Number(base), per_km: Number(perKm), outside_km: Number(outsideKm) })}
+            >
               {L("Save", "حفظ")}
             </Button>
           </div>

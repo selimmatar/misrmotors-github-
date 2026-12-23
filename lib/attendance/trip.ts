@@ -14,6 +14,8 @@ export interface TripRule {
   office: Point | null
   baseMinutes: number
   perKm: number
+  /** a press farther than this from the office is outside Cairo: the day is a full attended day (owner 2026-12-23) */
+  outsideKm: number
 }
 export interface Trip {
   km: number
@@ -23,6 +25,7 @@ export interface Trip {
 /** The owner's pin (Midan Lebnan, Mohandessin), used until another is saved in Setup. */
 export const OFFICE_DEFAULT: Point = { lat: 30.0579224, lng: 31.1902295 }
 export const TRIP_DEFAULT = { baseMinutes: 15, perKm: 3 } as const
+export const OUTSIDE_KM_DEFAULT = 40
 /** a press this close to the office is at the office: no trip */
 export const AT_OFFICE_KM = 0.3
 /** a "left" this far from every "arrived" of the day is marked for the CEO */
@@ -73,10 +76,13 @@ export function parseOffice(text: string): Point | null {
   return null
 }
 
-/** The trip formula as kept in Setup: "base,perKm" (e.g. "15,3"); anything else → the default. */
-export function parseFormula(text: string | null | undefined): { baseMinutes: number; perKm: number } {
-  const m = String(text ?? "").match(/^\s*(\d{1,3}(?:\.\d+)?)\s*,\s*(\d{1,2}(?:\.\d+)?)\s*$/)
-  return m ? { baseMinutes: Number(m[1]), perKm: Number(m[2]) } : { ...TRIP_DEFAULT }
+/** The trip formula as kept in Setup: "base,perKm,outsideKm" (e.g. "15,3,40"; saved before the outside-Cairo rule:
+ *  "15,3" → outside from 40 km); anything else → the default. */
+export function parseFormula(text: string | null | undefined): Omit<TripRule, "office"> {
+  const m = String(text ?? "").match(/^\s*(\d{1,3}(?:\.\d+)?)\s*,\s*(\d{1,2}(?:\.\d+)?)\s*(?:,\s*(\d{1,4}(?:\.\d+)?)\s*)?$/)
+  return m
+    ? { baseMinutes: Number(m[1]), perKm: Number(m[2]), outsideKm: m[3] ? Number(m[3]) : OUTSIDE_KM_DEFAULT }
+    : { ...TRIP_DEFAULT, outsideKm: OUTSIDE_KM_DEFAULT }
 }
 
 /** The rule from the two Setup values (missing office → the owner's pin). */

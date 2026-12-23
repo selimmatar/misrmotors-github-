@@ -1,7 +1,7 @@
 // The CEO's trip-time actions (spec 2026-12-23-attendance-trip-time-design.md): approve or refuse a field day's trip
 // time, and set the office pin and the formula in Setup. Both change pay, so both are the CEO's alone.
 import { cairoParts } from "./time"
-import { parseOffice, type Point } from "./trip"
+import { OUTSIDE_KM_DEFAULT, parseOffice, type Point } from "./trip"
 
 type Result = { ok: true; [k: string]: unknown } | { ok: false; status: number; error: string }
 const fail = (status: number, error: string): Result => ({ ok: false, status, error })
@@ -74,17 +74,20 @@ export async function runTripAction(
     return error ? fail(500, error.message) : { ok: true }
   }
 
-  // set_trip: the office pin ("lat,lng" or a Google Maps link) and the formula (minutes + minutes per km)
+  // set_trip: the office pin ("lat,lng" or a Google Maps link), the formula (minutes + minutes per km) and where
+  // outside Cairo starts (km from the office; not sent = the default)
   const base = Number(body.base_minutes)
   const perKm = Number(body.per_km)
+  const outsideKm = body.outside_km === undefined || body.outside_km === null || body.outside_km === "" ? OUTSIDE_KM_DEFAULT : Number(body.outside_km)
   if (!Number.isFinite(base) || base < 0 || base > 120 || !Number.isFinite(perKm) || perKm < 0 || perKm > 30) return fail(400, "formula")
+  if (!Number.isFinite(outsideKm) || outsideKm < 10 || outsideKm > 1000) return fail(400, "formula")
   const typed = String(body.office ?? "").trim().slice(0, 500)
   const office = parseOffice(typed) ?? (typed ? await resolve(typed) : null)
   if (!office) return fail(400, "office")
   const rows = [
     { key: "office_location", value: `${office.lat},${office.lng}` },
-    { key: "trip_formula", value: `${base},${perKm}` },
+    { key: "trip_formula", value: `${base},${perKm},${outsideKm}` },
   ].map((r) => ({ ...r, updated_by: actor, updated_at: stamp }))
   const { error } = await db.from("attendance_settings").upsert(rows, { onConflict: "key" })
-  return error ? fail(500, error.message) : { ok: true, office, baseMinutes: base, perKm }
+  return error ? fail(500, error.message) : { ok: true, office, baseMinutes: base, perKm, outsideKm }
 }

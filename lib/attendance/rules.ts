@@ -86,6 +86,7 @@ export interface DayTrip {
   decision: "approved" | "refused" | null
   needsOk: boolean // it changes the day, the day is over and the CEO has not decided
   suspect: boolean // the "left" was pressed far from every place the day's "arrived" was
+  outside: boolean // a press of the day was outside Cairo: with the OK the day is a full day, no lateness, no trip overtime
   asIs: TripCount // the day counted on the real press times
   withTrip: TripCount // the day counted with the trip on both ends: what the CEO's OK gives
 }
@@ -113,6 +114,8 @@ export interface DayInput {
   counted?: boolean
   /** the office pin, for the trip check (an arrival scanned on the device was at the office) */
   office?: Point | null
+  /** a press farther than this (km from the office) is outside Cairo (Setup); not given = never outside */
+  outsideKm?: number | null
 }
 
 const lateBandOf = (inAt: number) => (inAt <= RULES.start + RULES.grace ? 0 : inAt <= RULES.quarterUntil ? 0.25 : 0.5)
@@ -206,8 +209,14 @@ export function computeDay(input: DayInput): DayResult {
   }
 
   const plain = judge(0, 0)
-  if (!inP?.trip && !outP?.trip) return plain
-  const moved = judge(inP?.trip?.minutes ?? 0, outP?.trip?.minutes ?? 0)
+  // outside Cairo (owner 2026-12-23): any press of the day that far out makes it a full attended day — no lateness,
+  // no early leaving, no missing "left", and no trip overtime (approved extra time and job cards still count)
+  const limit = input.outsideKm
+  const outside = typeof limit === "number" && punches.some((p) => (p.trip?.km ?? 0) > limit)
+  if (!inP?.trip && !outP?.trip && !outside) return plain
+  const moved: DayResult = outside
+    ? { ...base, permission, status: "on_time", extraMinutes: approvedExtra + jobExtra }
+    : judge(inP?.trip?.minutes ?? 0, outP?.trip?.minutes ?? 0)
   const changes =
     moved.status !== plain.status ||
     moved.lateBand !== plain.lateBand ||
@@ -229,6 +238,7 @@ export function computeDay(input: DayInput): DayResult {
     decision,
     needsOk: changes && !decision && plain.status !== "open",
     suspect: !!left && arrivals.length > 0 && !arrivals.some((a) => near(a, left, SAME_PLACE_KM)),
+    outside,
     asIs: countOf(plain),
     withTrip: countOf(moved),
   }

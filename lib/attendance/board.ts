@@ -96,7 +96,7 @@ export interface RangeData {
 }
 
 /** The office pin and trip formula saved in Setup (attendance_settings office_location / trip_formula), else the
- *  owner's pin and 15 min + 3 min per km. */
+ *  owner's pin, 15 min + 3 min per km, and outside Cairo from 40 km. */
 export async function loadTripRule(db: any): Promise<TripRule> {
   const { data, error } = await db.from("attendance_settings").select("key, value").in("key", ["office_location", "trip_formula"])
   const saved = new Map<string, string>((error ? [] : (data ?? [])).map((r: any) => [String(r.key), String(r.value ?? "")]))
@@ -238,6 +238,7 @@ export function employeeDays(
       nowMinutes: nowParts.minutes,
       counted: counted(day),
       office: data.trip.office,
+      outsideKm: data.trip.outsideKm,
     }),
   )
 }

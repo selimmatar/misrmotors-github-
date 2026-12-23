@@ -177,13 +177,15 @@ export interface TripWords {
   leave: [string, string] | null
   asIs: [string, string]
   withTrip: [string, string]
+  /** outside Cairo: why the day counts as a full day */
+  away: [string, string] | null
 }
 
 /** What a field day's trip box says: where each press was, what it counts as, and both ways of counting the day.
  *  Null when there is nothing to show (no trip, or both presses at the office). */
 export function tripWords(d: Pick<DayResult, "inAt" | "inSource" | "outAt" | "outSource" | "trip">): TripWords | null {
   const t = d.trip
-  if (!t || (t.inMinutes === 0 && t.outMinutes === 0 && !t.suspect)) return null
+  if (!t || (t.inMinutes === 0 && t.outMinutes === 0 && !t.suspect && !t.outside)) return null
   const where = (km: number | null, source: string | null): [string, string] | null =>
     km === 0 || (km === null && source === "device") ? [" at the office", " في المكتب"] : km === null ? ["", ""] : null
   let arrive: [string, string] | null = null
@@ -191,6 +193,8 @@ export function tripWords(d: Pick<DayResult, "inAt" | "inSource" | "outAt" | "ou
     const at = where(t.inKm, d.inSource)
     arrive = at
       ? [`Arrived ${clock(d.inAt)}${at[0]}`, `حضر ${clock(d.inAt)}${at[1]}`]
+      : t.outside
+      ? [`Arrived ${clock(d.inAt)}, ${t.inKm} km from the office`, `حضر ${clock(d.inAt)} على بُعد ${t.inKm} كم من المكتب`]
       : [
           `Arrived ${clock(d.inAt)}, ${t.inKm} km from the office: counts as ${clock(d.inAt - t.inMinutes)} (trip ${t.inMinutes} min)`,
           `حضر ${clock(d.inAt)} على بُعد ${t.inKm} كم من المكتب: يُحسب ${clock(d.inAt - t.inMinutes)} (طريق ${t.inMinutes} دقيقة)`,
@@ -201,12 +205,17 @@ export function tripWords(d: Pick<DayResult, "inAt" | "inSource" | "outAt" | "ou
     const at = where(t.outKm, d.outSource)
     leave = at
       ? [`Left ${clock(d.outAt)}${at[0]}`, `انصرف ${clock(d.outAt)}${at[1]}`]
+      : t.outside
+      ? [`Left ${clock(d.outAt)}, ${t.outKm} km from the office`, `انصرف ${clock(d.outAt)} على بُعد ${t.outKm} كم من المكتب`]
       : [
           `Left ${clock(d.outAt)}, ${t.outKm} km from the office: counts till ${clock(d.outAt + t.outMinutes)} (trip back ${t.outMinutes} min)`,
           `انصرف ${clock(d.outAt)} على بُعد ${t.outKm} كم من المكتب: يُحسب حتى ${clock(d.outAt + t.outMinutes)} (طريق العودة ${t.outMinutes} دقيقة)`,
         ]
   }
-  return { arrive, leave, asIs: countWords(t.asIs), withTrip: countWords(t.withTrip) }
+  const away: [string, string] | null = t.outside
+    ? ["Outside Cairo: counts as a full day, with no lateness and no trip overtime", "خارج القاهرة: يُحسب يوم حضور كامل، بلا تأخير وبلا وقت طريق إضافي"]
+    : null
+  return { arrive, leave, asIs: countWords(t.asIs), withTrip: countWords(t.withTrip), away }
 }
 
 export interface SalaryLine {

@@ -10,10 +10,10 @@ import { employeePeriod, loadTripRule, periodBoard } from "../attendance/board"
 import { monthRows } from "../attendance/months"
 import { resolveMapsLink, runTripAction, TRAVEL_KINDS } from "../attendance/trip-actions"
 import { monthLines, tripWords } from "../../components/attendance/view"
-import { distanceKm, OFFICE_DEFAULT, overtimeSteps, parseFormula, parseOffice, tripOf, tripRule, TRIP_DEFAULT, type TripRule } from "../attendance/trip"
+import { distanceKm, OFFICE_DEFAULT, OUTSIDE_KM_DEFAULT, overtimeSteps, parseFormula, parseOffice, tripOf, tripRule, TRIP_DEFAULT, type TripRule } from "../attendance/trip"
 
 const OFFICE = { lat: 30.0579224, lng: 31.1902295 }
-const rule: TripRule = { office: OFFICE, ...TRIP_DEFAULT }
+const rule: TripRule = { office: OFFICE, ...TRIP_DEFAULT, outsideKm: 40 }
 // a point `km` straight north of the office (1° of latitude ≈ 111.2 km)
 const north = (km: number) => ({ lat: OFFICE.lat + km / 111.195, lng: OFFICE.lng, accuracy: 10 })
 
@@ -33,7 +33,7 @@ test("trip time = 15 min + 3 min per km; at the office (300 m or the GPS accurac
   assert.deepEqual(tripOf(rule, { ...north(0.6), accuracy: 800 }), { km: 0, minutes: 0 }) // a poor fix next to the office
   assert.equal(tripOf(rule, null), null) // device / hand-added / job card: no location
   assert.equal(tripOf({ ...rule, office: null }, north(5)), null) // no office pin saved yet
-  assert.deepEqual(tripOf({ office: OFFICE, baseMinutes: 10, perKm: 2.5 }, north(4)), { km: 4, minutes: 20 })
+  assert.deepEqual(tripOf({ office: OFFICE, baseMinutes: 10, perKm: 2.5, outsideKm: 40 }, north(4)), { km: 4, minutes: 20 })
 })
 
 test("overtime counts in 15-minute steps, only from 30 minutes", () => {
@@ -51,13 +51,15 @@ test("the office pin from what the CEO pastes: \"lat,lng\" or a Google Maps link
   assert.equal(parseOffice(""), null)
 })
 
-test("the Setup values: formula \"15,3\", the office pin; nothing saved → the owner's pin and 15 + 3/km", () => {
-  assert.deepEqual(parseFormula("20, 2.5"), { baseMinutes: 20, perKm: 2.5 })
-  assert.deepEqual(parseFormula("abc"), { baseMinutes: 15, perKm: 3 })
-  assert.deepEqual(parseFormula(null), { baseMinutes: 15, perKm: 3 })
+test("the Setup values: formula \"15,3,40\", the office pin; nothing saved → the owner's pin, 15 + 3/km, outside Cairo from 40 km", () => {
+  assert.equal(OUTSIDE_KM_DEFAULT, 40)
+  assert.deepEqual(parseFormula("20, 2.5"), { baseMinutes: 20, perKm: 2.5, outsideKm: 40 }) // saved before the outside-Cairo rule
+  assert.deepEqual(parseFormula("20,2.5,60"), { baseMinutes: 20, perKm: 2.5, outsideKm: 60 })
+  assert.deepEqual(parseFormula("abc"), { baseMinutes: 15, perKm: 3, outsideKm: 40 })
+  assert.deepEqual(parseFormula(null), { baseMinutes: 15, perKm: 3, outsideKm: 40 })
   assert.deepEqual(OFFICE_DEFAULT, OFFICE)
-  assert.deepEqual(tripRule(null, null), { office: OFFICE, baseMinutes: 15, perKm: 3 })
-  assert.deepEqual(tripRule("30.1,31.2", "10,2"), { office: { lat: 30.1, lng: 31.2 }, baseMinutes: 10, perKm: 2 })
+  assert.deepEqual(tripRule(null, null), { office: OFFICE, baseMinutes: 15, perKm: 3, outsideKm: 40 })
+  assert.deepEqual(tripRule("30.1,31.2", "10,2"), { office: { lat: 30.1, lng: 31.2 }, baseMinutes: 10, perKm: 2, outsideKm: 40 })
 })
 
 // ── the day with its trips (rules.ts) ──
@@ -71,7 +73,7 @@ const device = (hhmm: string): DayPunch => ({ minutes: t(hhmm), direction: null,
 const job = (hhmm: string, direction: "in" | "out"): DayPunch => ({ minutes: t(hhmm), direction, source: "job" })
 // 2026-12-22 is a Tuesday, 2026-12-25 a Friday
 const fieldDay = (punches: DayPunch[], notes: DayNote[] = [], day = "2026-12-22", today = "2026-12-30", now = "10:00") =>
-  computeDay({ day, punches, notes, holiday: null, today, nowMinutes: t(now), office: OFFICE })
+  computeDay({ day, punches, notes, holiday: null, today, nowMinutes: t(now), office: OFFICE, outsideKm: 40 })
 const travel: DayNote = { kind: "travel" }
 const travelNo: DayNote = { kind: "travel_no" }
 
@@ -83,7 +85,7 @@ test("trip days: undecided = counted as today with \"needs your OK\"; approved =
   assert.equal(plain.lateBand, 0.5)
   assert.equal(plain.extraMinutes, 0)
   assert.deepEqual(plain.trip, {
-    inKm: 20, inMinutes: 75, outKm: 20, outMinutes: 75, extraMinutes: 75, changes: true, decision: null, needsOk: true, suspect: false,
+    inKm: 20, inMinutes: 75, outKm: 20, outMinutes: 75, extraMinutes: 75, changes: true, decision: null, needsOk: true, suspect: false, outside: false,
     // both ways of counting, so the CEO sees what the OK changes
     asIs: { status: "late", lateMinutes: 70, lateBand: 0.5, earlyMinutes: 0, earlyBand: 0, makeUp: false, extraMinutes: 0 },
     withTrip: { status: "on_time", lateMinutes: 0, lateBand: 0, earlyMinutes: 0, earlyBand: 0, makeUp: false, extraMinutes: 75 },
@@ -252,17 +254,20 @@ test("the CEO approves or refuses a day's trip in one tap; a new decision replac
 
 test("Setup: the CEO saves the office pin (numbers or a Maps link) and the formula", async () => {
   const db = seed()
-  assert.deepEqual(await loadTripRule(db), { office: OFFICE, baseMinutes: 15, perKm: 3 })
+  assert.deepEqual(await loadTripRule(db), { office: OFFICE, baseMinutes: 15, perKm: 3, outsideKm: 40 })
   const set = (body: any, ceo = true, resolve?: (l: string) => Promise<any>) =>
     runTripAction(db, { action: "set_trip", ...body }, 7, END, ceo, resolve)
   assert.deepEqual(await set({ office: "30.1,31.2", base_minutes: 20, per_km: 2 }, false), { ok: false, status: 403, error: "ceo_only" })
   assert.deepEqual(await set({ office: "Midan Lebnan", base_minutes: 20, per_km: 2 }, true, async () => null), { ok: false, status: 400, error: "office" })
   assert.deepEqual(await set({ office: "30.1,31.2", base_minutes: -1, per_km: 2 }), { ok: false, status: 400, error: "formula" })
   assert.equal((await set({ office: "https://www.google.com/maps/@30.1,31.2,17z", base_minutes: 20, per_km: 2.5 }))!.ok, true)
-  assert.deepEqual(await loadTripRule(db), { office: { lat: 30.1, lng: 31.2 }, baseMinutes: 20, perKm: 2.5 })
+  assert.deepEqual(await loadTripRule(db), { office: { lat: 30.1, lng: 31.2 }, baseMinutes: 20, perKm: 2.5, outsideKm: 40 })
+  assert.deepEqual(await set({ office: "30.1,31.2", base_minutes: 20, per_km: 2, outside_km: 2 }), { ok: false, status: 400, error: "formula" })
+  assert.equal((await set({ office: "30.1,31.2", base_minutes: 20, per_km: 2.5, outside_km: 60 }))!.ok, true)
+  assert.deepEqual(await loadTripRule(db), { office: { lat: 30.1, lng: 31.2 }, baseMinutes: 20, perKm: 2.5, outsideKm: 60 })
   const short = await set({ office: "https://maps.app.goo.gl/abc", base_minutes: 15, per_km: 3 }, true, async () => ({ lat: 30.0579224, lng: 31.1902295 }))
   assert.equal(short!.ok, true)
-  assert.deepEqual(await loadTripRule(db), { office: OFFICE, baseMinutes: 15, perKm: 3 })
+  assert.deepEqual(await loadTripRule(db), { office: OFFICE, baseMinutes: 15, perKm: 3, outsideKm: 40 })
   assert.equal((db.tables.attendance_settings ?? []).filter((r: any) => r.key === "office_location").length, 1)
 })
 
@@ -281,6 +286,50 @@ test("a Maps short link is followed only to Google Maps addresses", async () => 
   assert.equal(calls.length, 1)
 })
 
+// ── outside Cairo (owner 2026-12-23): a full attended day, no lateness, no trip overtime ──
+test("outside Cairo: a press more than 40 km out makes the day a full day — no lateness, no trip overtime — once approved", () => {
+  // arrived 11:00 and left 16:00 at a site 210 km out (a trip of 645 min would be absurd overtime)
+  const punches = [press("11:00", "in", 210), press("16:00", "out", 210)]
+  const plain = fieldDay(punches)
+  assert.equal(plain.status, "late")
+  assert.equal(plain.trip?.outside, true)
+  assert.equal(plain.trip?.needsOk, true) // trial month: still waits for the CEO
+  assert.deepEqual(plain.trip?.withTrip, { status: "on_time", lateMinutes: 0, lateBand: 0, earlyMinutes: 0, earlyBand: 0, makeUp: false, extraMinutes: 0 })
+  assert.equal(plain.trip?.extraMinutes, 0)
+  const ok = fieldDay(punches, [travel])
+  assert.equal(ok.status, "on_time")
+  assert.equal(ok.lateMinutes, 0)
+  assert.equal(ok.extraMinutes, 0)
+  const extra = fieldDay(punches, [travel, { kind: "extra", minutes: 60 }]) // approved extra time still counts
+  assert.equal(extra.extraMinutes, 60)
+  assert.equal(fieldDay(punches, [travelNo]).status, "late")
+})
+
+test("outside Cairo: a forgotten \"left\" or a far press in the middle of the day still makes it a full day", () => {
+  const noLeft = fieldDay([press("11:30", "in", 120)])
+  assert.equal(noLeft.status, "missing_out")
+  assert.equal(noLeft.trip?.withTrip.status, "on_time")
+  assert.equal(fieldDay([press("11:30", "in", 120)], [travel]).status, "on_time")
+  // scanned in at the office 9:00, pressed "arrived" at a site 150 km out, left from there at 15:00
+  const middle = fieldDay([device("09:00"), press("12:00", "in", 150), press("15:00", "out", 150)], [travel])
+  assert.equal(middle.status, "on_time")
+  assert.equal(middle.earlyBand, 0)
+  assert.equal(middle.extraMinutes, 0)
+  // the office scan 9:00 and the "left" at the office 16:00, the far press only in between
+  const between = fieldDay([device("09:00"), press("12:00", "in", 150), device("16:00")])
+  assert.equal(between.trip?.outside, true)
+  assert.equal(between.trip?.changes, false) // already a full day: nothing to approve
+  assert.equal(between.trip?.needsOk, false)
+})
+
+test("outside Cairo starts after the Setup distance: 40 km is inside, 41 km is outside", () => {
+  assert.equal(fieldDay([press("10:30", "in", 40), press("16:00", "out", 40)]).trip?.outside, false)
+  assert.equal(fieldDay([press("10:30", "in", 41), press("16:00", "out", 41)]).trip?.outside, true)
+  // no distance given (older callers): never outside
+  const plain = computeDay({ day: "2026-12-22", punches: [press("11:00", "in", 210)], notes: [], holiday: null, today: "2026-12-30", nowMinutes: t("10:00"), office: OFFICE })
+  assert.equal(plain.trip?.outside, false)
+})
+
 // ── the screens' words (components/attendance/view.ts) ──
 test("the screens' words for a trip day: where each press was, what it counts as, and what the OK changes", () => {
   assert.equal(tripWords(fieldDay([press("09:00", "in", 0), press("16:00", "out", 0)])), null) // at the office: no trip
@@ -289,6 +338,7 @@ test("the screens' words for a trip day: where each press was, what it counts as
     leave: ["Left 16:00, 20 km from the office: counts till 17:15 (trip back 75 min)", "انصرف 16:00 على بُعد 20 كم من المكتب: يُحسب حتى 17:15 (طريق العودة 75 دقيقة)"],
     asIs: ["Late 70 min", "تأخير 70 دقيقة"],
     withTrip: ["On time, extra 1:15", "في الموعد، إضافي 1:15"],
+    away: null,
   })
   // scanned in on the office device, left a site 10 km out at 15:00
   assert.deepEqual(tripWords(fieldDay([device("09:00"), press("15:00", "out", 10)])), {
@@ -296,10 +346,21 @@ test("the screens' words for a trip day: where each press was, what it counts as
     leave: ["Left 15:00, 10 km from the office: counts till 15:45 (trip back 45 min)", "انصرف 15:00 على بُعد 10 كم من المكتب: يُحسب حتى 15:45 (طريق العودة 45 دقيقة)"],
     asIs: ["Left 60 min early", "انصراف قبل 60 دقيقة"],
     withTrip: ["On time", "في الموعد"],
+    away: null,
   })
   const noon = tripWords(fieldDay([press("12:30", "in", 25), press("16:00", "out", 25)]))!
   assert.deepEqual(noon.asIs, ["Absent (after 12:00)", "غياب (بعد ١٢ ظهرًا)"])
   assert.deepEqual(noon.withTrip, ["Late 120 min, extra 1:30", "تأخير 120 دقيقة، إضافي 1:30"])
+  // outside Cairo: no "counts as", one line that says why the day is full
+  assert.deepEqual(tripWords(fieldDay([press("11:00", "in", 210), press("16:00", "out", 210)])), {
+    arrive: ["Arrived 11:00, 210 km from the office", "حضر 11:00 على بُعد 210 كم من المكتب"],
+    leave: ["Left 16:00, 210 km from the office", "انصرف 16:00 على بُعد 210 كم من المكتب"],
+    asIs: ["Late 120 min", "تأخير 120 دقيقة"],
+    withTrip: ["On time", "في الموعد"],
+    away: ["Outside Cairo: counts as a full day, with no lateness and no trip overtime", "خارج القاهرة: يُحسب يوم حضور كامل، بلا تأخير وبلا وقت طريق إضافي"],
+  })
+  const between = tripWords(fieldDay([device("09:00"), press("12:00", "in", 150), device("16:00")]))!
+  assert.deepEqual(between.away, ["Outside Cairo: counts as a full day, with no lateness and no trip overtime", "خارج القاهرة: يُحسب يوم حضور كامل، بلا تأخير وبلا وقت طريق إضافي"])
 })
 
 test("the day list shows the trip decision in the trip box, not as a note with ✕", async () => {
