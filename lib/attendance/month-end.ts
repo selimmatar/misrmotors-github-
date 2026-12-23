@@ -22,6 +22,7 @@ export interface MonthEndFacts {
   from: string
   to: string
   missingScans: string[] // names
+  tripsPending: string[] // names: field days whose trip time waits for the CEO (trial month)
   waiting: number // drafts not approved yet
   noBank: { name: string; account: boolean; nationalId: boolean }[]
   noSalary: string[]
@@ -60,6 +61,7 @@ export async function monthEndFacts(db: any, month: string, now: Date): Promise<
     from: board.from,
     to: board.to,
     missingScans: paid.filter((r) => r.status === "draft" && r.draft?.flags.includes("missing_scans")).map((r) => r.name),
+    tripsPending: paid.filter((r) => r.status === "draft" && r.draft?.flags.includes("trips_pending")).map((r) => r.name),
     waiting: paid.filter((r) => r.status === "draft").length,
     noBank: paid
       .map((r) => ({ name: r.name, account: !!details.get(r.employeeId)?.account, nationalId: !!details.get(r.employeeId)?.nationalId }))
@@ -77,6 +79,12 @@ export function buildMonthEndEmail(f: MonthEndFacts, baseUrl: string, logoCid?: 
   const items: { title: string; lines: string[]; note?: string }[] = []
   if (f.missingScans.length)
     items.push({ title: `بصمات ناقصة تحتاج إلى تصحيح (${arDigits(f.missingScans.length)})`, lines: f.missingScans, note: "لا تُعتمد رواتبهم ضمن «اعتماد الكل» حتى تُصحَّح، ثم تُعتمد كلٌّ على حدة." })
+  if (f.tripsPending.length)
+    items.push({
+      title: `أيام عمل خارجي بانتظار اعتماد وقت الطريق (${arDigits(f.tripsPending.length)})`,
+      lines: f.tripsPending,
+      note: "لا تُعتمد رواتبهم ضمن «اعتماد الكل» حتى يُعتمد وقت الطريق أو يُرفض في صفحة «هذا الشهر»، ثم تُعتمد كلٌّ على حدة.",
+    })
   if (f.noBank.length)
     items.push({
       title: `بيانات بنكية ناقصة (${arDigits(f.noBank.length)})`,

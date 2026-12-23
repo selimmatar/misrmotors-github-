@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { actorUserId } from "@/lib/auth/actor"
 import { attendanceAllowed, attendanceCeo } from "@/lib/attendance/access"
-import { attendanceReady, employeePeriod, loadCountFrom, loadEmployees, periodBoard, todayBoard, unmatchedPins } from "@/lib/attendance/board"
+import { attendanceReady, employeePeriod, loadCountFrom, loadEmployees, loadTripRule, periodBoard, todayBoard, unmatchedPins } from "@/lib/attendance/board"
 import { runAction } from "@/lib/attendance/actions"
 import { employeeLeave, loadSetting, monthCloseReady, monthRows } from "@/lib/attendance/months"
 import { periodOfDay, cairoParts } from "@/lib/attendance/time"
@@ -26,14 +26,15 @@ export async function GET(request: Request) {
     if (view === "today") return NextResponse.json({ ready: true, ...(await todayBoard(db, now)) })
     if (view === "period") {
       const board = await periodBoard(db, month, now)
-      return board ? NextResponse.json({ ready: true, month, ...board }) : NextResponse.json({ error: "month" }, { status: 400 })
+      // canDecide: approving or refusing a field day's trip time is the CEO's
+      return board ? NextResponse.json({ ready: true, month, ...board, canDecide: attendanceCeo(request) }) : NextResponse.json({ error: "month" }, { status: 400 })
     }
     if (view === "employee") {
       const employeeId = Number(url.searchParams.get("employee_id"))
       const result = Number.isInteger(employeeId) && employeeId > 0 ? await employeePeriod(db, employeeId, month, now) : null
       if (!result) return NextResponse.json({ error: "employee" }, { status: 404 })
       const leave = await employeeLeave(db, result.employee, Number(result.to.slice(0, 4)))
-      return NextResponse.json({ ready: true, month, ...result, leave })
+      return NextResponse.json({ ready: true, month, ...result, leave, canDecide: attendanceCeo(request) })
     }
     if (view === "salaries") {
       if (!(await monthCloseReady(db))) return NextResponse.json({ ready: true, monthClose: false })
@@ -47,16 +48,17 @@ export async function GET(request: Request) {
       return NextResponse.json({ ready: true, canApprove: attendanceCeo(request), ...board, advances, firstMonths: firstMonthChoices(now) })
     }
     if (view === "setup") {
-      const [devices, employees, unmatched, holidays, countFrom, perfectBonus] = await Promise.all([
+      const [devices, employees, unmatched, holidays, countFrom, perfectBonus, trip] = await Promise.all([
         db.from("attendance_devices").select("id, serial_no, name, status, last_seen_at, approved_at").order("id", { ascending: true }),
         loadEmployees(db),
         unmatchedPins(db),
         db.from("attendance_holidays").select("day, name").gte("day", `${cairoParts(now).day.slice(0, 4)}-01-01`).order("day", { ascending: true }),
         loadCountFrom(db),
         loadSetting(db, "perfect_bonus"),
+        loadTripRule(db),
       ])
       if (devices.error) throw new Error(devices.error.message)
-      return NextResponse.json({ ready: true, devices: devices.data ?? [], employees, unmatched, holidays: holidays.data ?? [], countFrom, perfectBonus: Number(perfectBonus) || 0 })
+      return NextResponse.json({ ready: true, devices: devices.data ?? [], employees, unmatched, holidays: holidays.data ?? [], countFrom, perfectBonus: Number(perfectBonus) || 0, trip, canEditTrip: attendanceCeo(request) })
     }
     return NextResponse.json({ error: "view" }, { status: 400 })
   } catch (error: any) {

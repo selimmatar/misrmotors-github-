@@ -2,6 +2,11 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { computeDay, type DayNote, type DayPunch } from "../attendance/rules"
+import { FakeDb } from "./fake-db"
+import { runAction } from "../attendance/actions"
+import { employeePeriod, loadTripRule, periodBoard } from "../attendance/board"
+import { monthRows } from "../attendance/months"
+import { resolveMapsLink, runTripAction } from "../attendance/trip-actions"
 import { distanceKm, OFFICE_DEFAULT, overtimeSteps, parseFormula, parseOffice, tripOf, tripRule, TRIP_DEFAULT, type TripRule } from "../attendance/trip"
 
 const OFFICE = { lat: 30.0579224, lng: 31.1902295 }
@@ -167,4 +172,105 @@ test("trip check: a \"left\" far from every \"arrived\" of the day (the office w
   assert.equal(fieldDay([press("09:00", "in", 5, a), press("16:00", "out", 5, { ...b, accuracy: 2500 })]).trip?.suspect, false)
   // scanned in at the office device, left from a site 10 km out without pressing "arrived" there
   assert.equal(fieldDay([device("09:00"), press("15:00", "out", 10)]).trip?.suspect, true)
+})
+
+// ── the month: waiting trips, the salary flag, the CEO's decision, Setup ──
+const END = new Date("2026-12-26T10:00:00Z") // the period 26 Nov → 25 Dec is over
+const far = north(20)
+const seed = () =>
+  new FakeDb({
+    hr_employees: [
+      { employee_id: 1, full_name: "Field Worker", employee_number: "T-1", employment_status: "active", hire_date: "2025-01-01" },
+      { employee_id: 2, full_name: "Office Worker", employee_number: "T-2", employment_status: "active", hire_date: "2025-01-01" },
+    ],
+    attendance_profiles: [
+      { employee_id: 1, work_group: "field", link_active: true },
+      { employee_id: 2, work_group: "office", link_active: true },
+    ],
+    attendance_devices: [],
+    attendance_punches: [1, 2].flatMap((emp) => [
+      // Tue 22 Dec: arrived 10:10 and left 16:00 at a site 20 km out (Cairo is UTC+2)
+      { id: emp * 10, source: "link", employee_id: emp, punched_at: "2026-12-22T08:10:00Z", direction: "in", lat: far.lat, lng: far.lng, accuracy_m: 12 },
+      { id: emp * 10 + 1, source: "link", employee_id: emp, punched_at: "2026-12-22T14:00:00Z", direction: "out", lat: far.lat, lng: far.lng, accuracy_m: 12 },
+    ]),
+    attendance_day_notes: [],
+    attendance_holidays: [],
+    attendance_settings: [{ key: "count_from", value: "2026-12-22" }],
+    attendance_months: [],
+    attendance_leave_opening: [],
+    employee_compensation: [
+      { compensation_id: 1, employee_id: 1, is_active: true, effective_date: "2025-01-01", base_salary: 6000 },
+      { compensation_id: 2, employee_id: 2, is_active: true, effective_date: "2025-01-01", base_salary: 6000 },
+    ],
+  })
+const act = (db: FakeDb, body: any, ceo = true) => runAction(db, body, 7, "https://misrmotors.app", END, ceo)
+const activeTravel = (db: FakeDb) => (db.tables.attendance_day_notes ?? []).filter((n: any) => !n.cancelled_at).map((n: any) => n.kind)
+
+test("the month: a field worker's trip day waits for the CEO, flags the salary, and approve-all leaves it", async () => {
+  const db = seed()
+  const board = (await periodBoard(db, "2026-12", END))!
+  assert.deepEqual(board.trips.map((t) => [t.employeeId, t.day.day, t.punches.length]), [[1, "2026-12-22", 2]]) // the office worker: no trip
+  assert.equal(board.trips[0].day.trip?.inKm, 20)
+  const rows = (await monthRows(db, "2026-12", END))!.rows
+  assert.ok(rows.find((r) => r.employeeId === 1)!.draft!.flags.includes("trips_pending"))
+  assert.ok(!rows.find((r) => r.employeeId === 2)!.draft!.flags.includes("trips_pending"))
+  const all = (await act(db, { action: "month_approve_all", month: "2026-12" })) as any
+  assert.deepEqual(all.skipped, [{ employeeId: 1, reason: "trips_pending" }])
+  assert.equal(all.approved, 1)
+})
+
+test("the CEO approves or refuses a day's trip in one tap; a new decision replaces the old; only the CEO", async () => {
+  const db = seed()
+  const decide = (decision: string, ceo = true) => act(db, { action: "trip_decide", employee_id: 1, day: "2026-12-22", decision }, ceo)
+  assert.deepEqual(await decide("approved", false), { ok: false, status: 403, error: "ceo_only" })
+  assert.deepEqual(await decide("maybe"), { ok: false, status: 400, error: "decision" })
+  assert.deepEqual(await act(db, { action: "trip_decide", employee_id: 1, day: "2027-01-02", decision: "approved" }), { ok: false, status: 400, error: "future" })
+  assert.deepEqual(await decide("approved"), { ok: true })
+  assert.deepEqual(activeTravel(db), ["travel"])
+  const one = (await employeePeriod(db, 1, "2026-12", END))!
+  const day = one.summary.days.find((d) => d.day === "2026-12-22")!
+  assert.equal(day.status, "on_time")
+  assert.equal(day.extraMinutes, 75)
+  assert.equal((await periodBoard(db, "2026-12", END))!.trips.length, 0)
+  assert.ok(!(await monthRows(db, "2026-12", END))!.rows.find((r) => r.employeeId === 1)!.draft!.flags.includes("trips_pending"))
+  assert.deepEqual(await decide("refused"), { ok: true })
+  assert.deepEqual(activeTravel(db), ["travel_no"]) // the approval is kept, cancelled
+  assert.equal(db.tables.attendance_day_notes.length, 2)
+  // the generic ✕ on a decision is the CEO's too
+  const noteId = (db.tables.attendance_day_notes ?? []).find((n: any) => !n.cancelled_at)!.id
+  assert.deepEqual(await act(db, { action: "cancel_note", note_id: noteId }, false), { ok: false, status: 403, error: "ceo_only" })
+  assert.deepEqual(await decide("undo"), { ok: true })
+  assert.deepEqual(activeTravel(db), [])
+  assert.equal((await periodBoard(db, "2026-12", END))!.trips.length, 1) // waiting again
+})
+
+test("Setup: the CEO saves the office pin (numbers or a Maps link) and the formula", async () => {
+  const db = seed()
+  assert.deepEqual(await loadTripRule(db), { office: OFFICE, baseMinutes: 15, perKm: 3 })
+  const set = (body: any, ceo = true, resolve?: (l: string) => Promise<any>) =>
+    runTripAction(db, { action: "set_trip", ...body }, 7, END, ceo, resolve)
+  assert.deepEqual(await set({ office: "30.1,31.2", base_minutes: 20, per_km: 2 }, false), { ok: false, status: 403, error: "ceo_only" })
+  assert.deepEqual(await set({ office: "Midan Lebnan", base_minutes: 20, per_km: 2 }, true, async () => null), { ok: false, status: 400, error: "office" })
+  assert.deepEqual(await set({ office: "30.1,31.2", base_minutes: -1, per_km: 2 }), { ok: false, status: 400, error: "formula" })
+  assert.equal((await set({ office: "https://www.google.com/maps/@30.1,31.2,17z", base_minutes: 20, per_km: 2.5 }))!.ok, true)
+  assert.deepEqual(await loadTripRule(db), { office: { lat: 30.1, lng: 31.2 }, baseMinutes: 20, perKm: 2.5 })
+  const short = await set({ office: "https://maps.app.goo.gl/abc", base_minutes: 15, per_km: 3 }, true, async () => ({ lat: 30.0579224, lng: 31.1902295 }))
+  assert.equal(short!.ok, true)
+  assert.deepEqual(await loadTripRule(db), { office: OFFICE, baseMinutes: 15, perKm: 3 })
+  assert.equal((db.tables.attendance_settings ?? []).filter((r: any) => r.key === "office_location").length, 1)
+})
+
+test("a Maps short link is followed only to Google Maps addresses", async () => {
+  const calls: string[] = []
+  const fetcher = (async (url: string) => {
+    calls.push(String(url))
+    return { headers: new Headers({ location: "https://maps.google.com/?q=30.0579224,31.1902295&entry=gps" }) }
+  }) as unknown as typeof fetch
+  assert.deepEqual(await resolveMapsLink("https://maps.app.goo.gl/BnA28xz4", fetcher), OFFICE)
+  assert.deepEqual(calls, ["https://maps.app.goo.gl/BnA28xz4"])
+  assert.equal(await resolveMapsLink("https://evil.example/maps?q=30.1,31.2", fetcher), null)
+  assert.equal(await resolveMapsLink("http://maps.app.goo.gl/x", fetcher), null)
+  const elsewhere = (async () => ({ headers: new Headers({ location: "https://evil.example/?q=30.1,31.2" }) })) as unknown as typeof fetch
+  assert.equal(await resolveMapsLink("https://maps.app.goo.gl/x", elsewhere), null)
+  assert.equal(calls.length, 1)
 })

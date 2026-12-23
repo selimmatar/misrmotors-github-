@@ -63,6 +63,7 @@ test("facts: missing scans, drafts waiting, missing bank details, no salary", as
     from: "2026-11-26",
     to: "2026-12-25",
     missingScans: ["Worker One"],
+    tripsPending: [],
     waiting: 2,
     noBank: [{ name: "Worker Four", account: false, nationalId: false }],
     noSalary: ["Worker Nine"],
@@ -70,7 +71,7 @@ test("facts: missing scans, drafts waiting, missing bank details, no salary", as
 })
 
 test("the e-mail: formal Arabic, right to left, no amounts", () => {
-  const facts = { month: "2026-12", from: "2026-11-26", to: "2026-12-25", missingScans: ["Worker <One>"], waiting: 2, noBank: [{ name: "Worker Four", account: false, nationalId: true }], noSalary: [] }
+  const facts = { month: "2026-12", from: "2026-11-26", to: "2026-12-25", missingScans: ["Worker <One>"], tripsPending: [], waiting: 2, noBank: [{ name: "Worker Four", account: false, nationalId: true }], noSalary: [] }
   const m = buildMonthEndEmail(facts, "https://misrmotors.app")
   assert.match(m.subject, /٢٦\/١١\/٢٠٢٦/)
   assert.match(m.html, /dir="rtl"/)
