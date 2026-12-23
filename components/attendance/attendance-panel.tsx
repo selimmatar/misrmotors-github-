@@ -648,6 +648,9 @@ function Setup({
   const countDay = dayFromDmy(countFrom)
   const holidayDay = dayFromDmy(holiday.day)
   const [bonus, setBonus] = useState(String(data.perfectBonus || ""))
+  // the boxes show what is saved, also after a reload (approving the device sets the count-from day)
+  useEffect(() => setCountFrom(dmyFromDay(data.countFrom ?? "")), [data.countFrom])
+  useEffect(() => setBonus(String(data.perfectBonus || "")), [data.perfectBonus])
   const year = new Date().getFullYear()
   const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(lang === "ar" ? "ar-EG" : "en-GB", { timeZone: "Africa/Cairo" }) : L("never", "لم يتصل"))
   return (

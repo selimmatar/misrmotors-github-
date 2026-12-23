@@ -288,3 +288,10 @@ test("worker page: the month so far from finished days, no money", async () => {
   assert.match(page, /الإنذارات المتبقية/)
   assert.doesNotMatch(page, /جنيه|راتب/) // no money on the worker's page
 })
+
+test("setup: the count-from date and the bonus follow the saved values after a reload (e.g. set by approving the device)", () => {
+  const src = fs.readFileSync(path.join(REPO, "components/attendance/attendance-panel.tsx"), "utf8")
+  const setup = src.slice(src.indexOf("function Setup("), src.indexOf("return (", src.indexOf("function Setup(")))
+  assert.match(setup, /useEffect\(\(\) => setCountFrom\(dmyFromDay\(data\.countFrom \?\? ""\)\), \[data\.countFrom\]\)/)
+  assert.match(setup, /useEffect\(\(\) => setBonus\(String\(data\.perfectBonus \|\| ""\)\), \[data\.perfectBonus\]\)/)
+})
