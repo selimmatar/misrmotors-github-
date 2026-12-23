@@ -1,4 +1,4 @@
--- NOT APPLIED YET: waits for the owner's OK (trip time, spec 2026-12-23-attendance-trip-time-design.md).
+-- APPLIED 2026-12-23 (owner approved): trip time, spec 2026-12-23-attendance-trip-time-design.md.
 -- Two new kinds of day note: 'travel' (the CEO approved a field day's trip time) and 'travel_no' (refused).
 -- The rule on attendance_day_notes.kind is widened; no row is added, changed or removed.
 begin;
