@@ -49,6 +49,7 @@ export type PayFlag =
   | "missing_scans" // missing scans not fixed yet (the first 2 cost nothing, later ones count as late): fix them first
   | "sick_days" // sick days with a report, paid in full on this draft
   | "advance_capped" // the salary is too short for the whole advance installment: less is taken, the rest stays owed
+  | "advance_over_law" // installments above 10% of the wage (basic + allowances): the labour-law limit; a warning only
 
 export interface Draft {
   dayRate: number
@@ -106,6 +107,7 @@ export function draftPay(input: DraftInput): Draft {
   // advance installments come last and never take the net below 0; what is not taken stays owed
   const dues = (input.advances ?? []).filter((a) => a.due > 0)
   let capped = false
+  let overLaw = false
   if (dues.length) {
     let room = Math.max(0, lines.reduce((s, l) => s + Math.round(l.amount * 100), 0))
     const parts = dues.map((a) => {
@@ -117,6 +119,8 @@ export function draftPay(input: DraftInput): Draft {
     })
     const total = parts.reduce((s, p) => s + Math.round(p.amount * 100), 0) / 100
     lines.push({ key: "advance", amount: total ? -total : 0, parts })
+    const wage = lines.filter((l) => l.key === "basic" || l.key === "allowances").reduce((s, l) => s + Math.round(l.amount * 100), 0)
+    overLaw = Math.round(total * 100) * 10 > wage // owner's choice: warn only, never cut
   }
 
   const net = r2(lines.reduce((s, l) => s + Math.round(l.amount * 100), 0) / 100)
@@ -128,6 +132,7 @@ export function draftPay(input: DraftInput): Draft {
   if (summary.days.some((d) => d.status === "missing_in" || d.status === "missing_out")) flags.push("missing_scans")
   if (sickDays > 0) flags.push("sick_days")
   if (capped) flags.push("advance_capped")
+  if (overLaw) flags.push("advance_over_law")
   return { dayRate: r2(dayRate), hourRate: r2(hourRate), lines, net, flags, sickDays, employedDays: input.employedDays, periodDays: input.periodDays }
 }
 

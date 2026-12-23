@@ -35,6 +35,7 @@ const FLAG: Record<string, [string, string]> = {
   missing_scans: ["Missing scans — fix first", "بصمات ناقصة — صحّحها أولاً"],
   sick_days: ["Sick days (full pay)", "أيام مرضية (بأجر كامل)"],
   advance_capped: ["Advance: salary too short, less taken", "السلفة: الراتب لا يكفي، خُصم أقل"],
+  advance_over_law: ["Advance above 10% of the wage (labour-law limit)", "قسط السلفة أكثر من ١٠٪ من الأجر (حد قانون العمل)"],
 }
 const STATUS: Record<MonthRow["status"], [string, string, string]> = {
   approved: ["Approved", "معتمد", "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"],
@@ -408,6 +409,11 @@ function AdvanceForm({ data, send, L }: { data: SalariesPayload; send: Send; L: 
   const day = dayFromDmy(given)
   const valid = !!employeeId && a > 0 && i > 0 && i <= a && !!day && !!firstMonth
   const months = a > 0 && i > 0 && i <= a ? Math.ceil(Math.round(a * 100) / Math.round(i * 100)) : null
+  // labour law: at most 10% of the wage a month for a loan; the owner chose a warning, not a cut
+  const person = people.find((r) => String(r.employeeId) === employeeId)
+  const wage = (person?.draft?.lines ?? []).filter((l) => l.key === "basic" || l.key === "allowances").reduce((s, l) => s + l.amount, 0)
+  const lawCap = Math.round(wage * 10) / 100
+  const overLaw = wage > 0 && i > lawCap
   const save = async () => {
     if (!valid) return
     const r = await send({ action: "advance_add", employee_id: Number(employeeId), amount: a, installment: i, first_month: firstMonth, given_on: day, note })
@@ -464,6 +470,14 @@ function AdvanceForm({ data, send, L }: { data: SalariesPayload; send: Send; L: 
         </Button>
       </div>
       {months && <p className="text-sm text-muted-foreground">{L(`Paid back in ${months} month(s).`, `تُسدَّد على ${months} شهر.`)}</p>}
+      {overLaw && (
+        <p className="rounded-md bg-amber-100 p-2 text-sm font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+          {L(
+            `Above 10% of this wage (${egp(lawCap)} EGP a month), the labour-law limit for repaying a loan. You can still save it.`,
+            `أكثر من ١٠٪ من الأجر (${egp(lawCap)} جنيه شهرياً)، وهو حد قانون العمل لسداد القروض. يمكنك الحفظ رغم ذلك.`,
+          )}
+        </p>
+      )}
     </div>
   )
 }

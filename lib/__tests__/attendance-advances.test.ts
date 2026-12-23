@@ -66,6 +66,13 @@ test("the draft takes the installments last, never below a net of 0", () => {
   assert.equal(short.net, 0)
   assert.ok(short.flags.includes("advance_capped"))
   assert.ok(!two.flags.includes("advance_capped"))
+  // owner's choice (b): above 10% of the wage (basic + allowances) is a warning only, never a cut
+  assert.ok(two.flags.includes("advance_over_law"))
+  assert.equal(two.net, 1500, "the warning changes nothing")
+  const wage = { ...base, pay: { ...base.pay, basic: 2500, allowances: 500 } }
+  assert.ok(!draftPay({ ...wage, advances: [{ id: 1, due: 300 }] }).flags.includes("advance_over_law"), "exactly 10% is fine")
+  assert.ok(draftPay({ ...wage, advances: [{ id: 1, due: 300.01 }] }).flags.includes("advance_over_law"))
+  assert.ok(!draftPay(base).flags.includes("advance_over_law"))
 })
 
 test("CEO gives an advance; each month takes the installment; approved months count as paid; stopping keeps what was taken", async () => {
@@ -151,6 +158,8 @@ test("wired in: CEO-only actions, the salaries page and the label", () => {
   assert.match(route, /advancesView\(/)
   const ui = fs.readFileSync(path.join(REPO, "components/attendance/salaries.tsx"), "utf8")
   assert.match(ui, /advance: \["Salary advance installment", "قسط سلفة"\]/)
+  assert.match(ui, /advance_over_law: \[/)
+  assert.match(ui, /i > lawCap/, "the form warns when the installment is above 10% of the wage")
   assert.match(ui, /a\.firstMonth > month \? "later"/, "an advance that starts next month does not say it is being paid back")
   assert.match(ui, /"advance_add"/)
   assert.match(ui, /"advance_cancel"/)
