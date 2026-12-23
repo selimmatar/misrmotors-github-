@@ -43,7 +43,7 @@ export type PayFlag =
   | "over_cap" // deductions above the legal 5 days: the CEO decides
   | "part_period" // hired or left during the period: basic and allowances for the days employed
   | "not_ended" // the period still has days to come
-  | "missing_scans" // missing scans not fixed yet (they cost nothing, but should be fixed)
+  | "missing_scans" // missing scans not fixed yet (the first 2 cost nothing, later ones count as late): fix them first
   | "sick_days" // sick days with a report, paid in full on this draft
 
 export interface Draft {
@@ -103,7 +103,7 @@ export function draftPay(input: DraftInput): Draft {
   if (summary.overCap) flags.push("over_cap")
   if (part) flags.push("part_period")
   if (summary.days.some((d) => ["future", "open", "waiting"].includes(d.status))) flags.push("not_ended")
-  if (summary.days.some((d) => d.outcome === "missing_free")) flags.push("missing_scans")
+  if (summary.days.some((d) => d.status === "missing_in" || d.status === "missing_out")) flags.push("missing_scans")
   if (sickDays > 0) flags.push("sick_days")
   return { dayRate: r2(dayRate), hourRate: r2(hourRate), lines, net, flags, sickDays, employedDays: input.employedDays, periodDays: input.periodDays }
 }

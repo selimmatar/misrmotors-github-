@@ -10,7 +10,7 @@ import { useI18n } from "@/lib/i18n-context"
 import { api, useInFlight } from "@/components/job-orders/shared"
 import type { PunchView } from "@/lib/attendance/board"
 import type { PeriodSummary } from "@/lib/attendance/rules"
-import { monthLines, periodLine, todayLine, type EmployeePayload, type Loaded, type PeriodPayload, type SetupPayload, type TodayPayload } from "./view"
+import { clock24, dayChoices, dayFromDmy, dmyFromDay, lateLabel, monthLines, periodLine, problemsFirst, todayCounts, todayLine, type EmployeePayload, type MonthLine, type TodayLine, type Loaded, type PeriodPayload, type SetupPayload, type TodayPayload } from "./view"
 import { Salaries } from "./salaries"
 
 // The CEO's attendance (spec 2026-12-22 §5.4): today, the salary period, one employee's month, and the setup.
@@ -82,9 +82,13 @@ const thisMonth = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
 }
 
-function Chip({ status, lang }: { status: string; lang: Lang }) {
+/** Today's date in Cairo, YYYY-MM-DD. */
+const cairoDay = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" })
+
+function Chip({ status, lang, label }: { status: string; lang: Lang; label?: [string, string] | null }) {
   const s = STATUS[status] ?? [status, status, ""]
-  return <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${s[2]}`}>{lang === "ar" ? s[1] : s[0]}</span>
+  const words = label ?? [s[0], s[1]]
+  return <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${s[2]}`}>{lang === "ar" ? words[1] : words[0]}</span>
 }
 
 function PunchBits({ p, lang, onCancel }: { p: PunchView; lang: Lang; onCancel?: (p: PunchView) => void }) {
@@ -262,34 +266,66 @@ export function AttendancePanel() {
 }
 
 function TodayTable({ data, open, L, lang }: { data: TodayPayload; open: (id: number) => void; L: Say; lang: Lang }) {
+  const lines = problemsFirst(data.rows.map(todayLine))
+  const c = todayCounts(lines)
+  const status = (r: TodayLine) => (
+    <>
+      <Chip status={r.status} lang={lang} label={r.label} />
+      {r.lateNow !== null && <div className="text-xs font-bold text-amber-700 dark:text-amber-300">{L(`${r.lateNow} min late`, `متأخر ${r.lateNow} دقيقة`)}</div>}
+    </>
+  )
+  const group = (r: TodayLine) => (r.workGroup === "field" ? L("field", "ميداني") : L("office", "مكتب"))
   return (
-    <div className="overflow-x-auto rounded-lg border">
-      <table className="w-full text-sm">
-        <thead className="bg-muted/50">
-          <tr>
-            <th className="p-2 text-start">{L("Employee", "الموظف")}</th>
-            <th className="p-2 text-start">{L("Status", "الحالة")}</th>
-            <th className="p-2 text-start">{L("Arrived", "الحضور")}</th>
-            <th className="p-2 text-start">{L("Left", "الانصراف")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.rows.map(todayLine).map((r) => (
-            <tr key={r.employeeId} className="cursor-pointer border-t hover:bg-muted/40" onClick={() => open(r.employeeId)}>
-              <td className="p-2">
+    <div className="space-y-3">
+      <p className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg border bg-muted/30 p-3 text-sm">
+        <span>{L("At work", "حضر")}: <b>{c.cameIn}</b></span>
+        <span className={c.late ? "text-amber-700 dark:text-amber-300" : ""}>{L("Late", "متأخر")}: <b>{c.late}</b></span>
+        <span>{L("Not in yet", "لم يحضر بعد")}: <b>{c.notIn}</b></span>
+        {c.absent > 0 && <span className="text-red-700 dark:text-red-300">{L("Absent", "غائب")}: <b>{c.absent}</b></span>}
+        <span>{L("On leave", "إجازة")}: <b>{c.onLeave}</b></span>
+      </p>
+      <div className="space-y-2 md:hidden">
+        {lines.map((r) => (
+          <div key={r.employeeId} role="button" tabIndex={0} className="rounded-lg border p-3" onClick={() => open(r.employeeId)} onKeyDown={(e) => e.key === "Enter" && open(r.employeeId)}>
+            <div className="flex items-start justify-between gap-2">
+              <div>
                 <div className="font-bold">{r.name}</div>
-                <div className="text-xs text-muted-foreground">{r.workGroup === "field" ? L("field", "ميداني") : L("office", "مكتب")}</div>
-              </td>
-              <td className="p-2">
-                <Chip status={r.status} lang={lang} />
-                {r.lateNow !== null && <div className="text-xs font-bold text-amber-700 dark:text-amber-300">{L(`${r.lateNow} min late`, `متأخر ${r.lateNow} دقيقة`)}</div>}
-              </td>
-              <td className="p-2" onClick={(e) => e.stopPropagation()}>{r.inPunch ? <PunchBits p={r.inPunch} lang={lang} /> : "—"}</td>
-              <td className="p-2" onClick={(e) => e.stopPropagation()}>{r.outPunch ? <PunchBits p={r.outPunch} lang={lang} /> : "—"}</td>
+                <div className="text-xs text-muted-foreground">{group(r)}</div>
+              </div>
+              <div className="text-end">{status(r)}</div>
+            </div>
+            <div className="mt-2 grid gap-1 text-sm" onClick={(e) => e.stopPropagation()}>
+              <div>{L("Arrived", "الحضور")}: {r.inPunch ? <PunchBits p={r.inPunch} lang={lang} /> : "—"}</div>
+              <div>{L("Left", "الانصراف")}: {r.outPunch ? <PunchBits p={r.outPunch} lang={lang} /> : "—"}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="hidden overflow-x-auto rounded-lg border md:block">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/50">
+            <tr>
+              <th className="p-2 text-start">{L("Employee", "الموظف")}</th>
+              <th className="p-2 text-start">{L("Status", "الحالة")}</th>
+              <th className="p-2 text-start">{L("Arrived", "الحضور")}</th>
+              <th className="p-2 text-start">{L("Left", "الانصراف")}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {lines.map((r) => (
+              <tr key={r.employeeId} className="cursor-pointer border-t hover:bg-muted/40" onClick={() => open(r.employeeId)}>
+                <td className="p-2">
+                  <div className="font-bold">{r.name}</div>
+                  <div className="text-xs text-muted-foreground">{group(r)}</div>
+                </td>
+                <td className="p-2">{status(r)}</td>
+                <td className="p-2" onClick={(e) => e.stopPropagation()}>{r.inPunch ? <PunchBits p={r.inPunch} lang={lang} /> : "—"}</td>
+                <td className="p-2" onClick={(e) => e.stopPropagation()}>{r.outPunch ? <PunchBits p={r.outPunch} lang={lang} /> : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }
@@ -308,9 +344,39 @@ function PeriodTable({ data, open, L }: { data: PeriodPayload; open: (id: number
     L("Extra", "إضافي"),
     L("Perfect", "انضباط كامل"),
   ]
+  const lines = data.rows.map(periodLine)
   return (
     <>
-      <div className="overflow-x-auto rounded-lg border">
+      <div className="space-y-2 md:hidden">
+        {lines.map((s) => (
+          <div key={s.employeeId} role="button" tabIndex={0} className="rounded-lg border p-3" onClick={() => open(s.employeeId)} onKeyDown={(e) => e.key === "Enter" && open(s.employeeId)}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold">{s.name}</span>
+              {s.perfect && <Check className="size-4 text-emerald-700 dark:text-emerald-300" aria-label={L("Perfect", "انضباط كامل")} />}
+            </div>
+            <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-1 text-sm">
+              {[
+                [heads[1], s.present],
+                [heads[2], s.late],
+                [heads[3], s.absent],
+                [heads[4], s.leaveSick],
+                [heads[5], s.missing],
+                [heads[6], `${s.makeUps}/5`],
+                [heads[7], `${s.warnings}/3`],
+                [heads[8], money(s.deductDays)],
+                [heads[9], hours(s.extraMinutes)],
+              ].map(([k, v]) => (
+                <div key={String(k)}>
+                  <dt className="text-xs text-muted-foreground">{k}</dt>
+                  <dd className="tabular-nums">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            {s.overCap && <p className="mt-1 text-xs font-bold text-red-700 dark:text-red-300">{L("over the 5-day cap", "فوق حد الـ٥ أيام")}</p>}
+          </div>
+        ))}
+      </div>
+      <div className="hidden overflow-x-auto rounded-lg border md:block">
         <table className="w-full text-sm">
           <thead className="bg-muted/50">
             <tr>
@@ -320,7 +386,7 @@ function PeriodTable({ data, open, L }: { data: PeriodPayload; open: (id: number
             </tr>
           </thead>
           <tbody>
-            {data.rows.map(periodLine).map((s) => (
+            {lines.map((s) => (
               <tr key={s.employeeId} className="cursor-pointer border-t hover:bg-muted/40" onClick={() => open(s.employeeId)}>
                 <td className="p-2 font-bold">{s.name}</td>
                 <td className="p-2 tabular-nums">{s.present}</td>
@@ -356,6 +422,38 @@ function EmployeeMonth({ data, bar, send, L, lang }: { data: EmployeePayload; ba
     const reason = window.prompt(L("Why cancel this scan?", "سبب إلغاء هذه البصمة؟"))
     if (reason?.trim()) await send({ action: "cancel_punch", punch_id: p.id, reason })
   }
+  const days = monthLines(data)
+  const dayName = (day: string) =>
+    new Date(`${day}T12:00:00Z`).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
+  const statusOf = (d: MonthLine) => <Chip status={d.status} lang={lang} label={d.status === "late" ? lateLabel(d) : null} />
+  const scansOf = (d: MonthLine) => (
+    <div className="flex flex-col gap-1">
+      {d.scans.map((p) => (
+        <PunchBits key={`${p.id}-${p.direction}`} p={p} lang={lang} onCancel={cancelPunch} />
+      ))}
+      {d.notes.map((n) => (
+        <span key={n.id} className="inline-flex items-center gap-1 text-sm text-sky-700 dark:text-sky-300">
+          {L(NOTE[n.kind]?.[0] ?? n.kind, NOTE[n.kind]?.[1] ?? n.kind)}
+          {n.minutes ? ` (${n.minutes})` : ""}
+          {n.note ? ` — ${n.note}` : ""}
+          <button type="button" className="text-destructive" onClick={() => send({ action: "cancel_note", note_id: n.id })} aria-label={L("Cancel note", "إلغاء")}>
+            <X className="size-3.5" aria-hidden="true" />
+          </button>
+        </span>
+      ))}
+    </div>
+  )
+  const countsOf = (d: MonthLine) => {
+    const o = OUTCOME[d.outcome]
+    const text = d.outcome === "deduct" ? L(`Deduct ${money(d.deductDays)} day`, `خصم ${money(d.deductDays)} يوم`) : o ? L(o[0], o[1]) : ""
+    if (!text && d.extraMinutes <= 0) return null
+    return (
+      <div className="text-sm">
+        {text}
+        {d.extraMinutes > 0 && <div className="text-emerald-700 dark:text-emerald-300">{L(`Extra ${hours(d.extraMinutes)}`, `إضافي ${hours(d.extraMinutes)}`)}</div>}
+      </div>
+    )
+  }
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -370,8 +468,20 @@ function EmployeeMonth({ data, bar, send, L, lang }: { data: EmployeePayload; ba
       {bar}
       <SummaryCards s={data.summary} L={L} />
       <LeaveBox key={`${data.employee.employeeId}-${data.leave.year}`} data={data} send={send} L={L} />
-      <FixForm employeeId={data.employee.employeeId} send={send} L={L} lang={lang} />
-      <div className="overflow-x-auto rounded-lg border">
+      <FixForm key={`${data.employee.employeeId}-${data.from}`} employeeId={data.employee.employeeId} from={data.from} to={data.to} send={send} L={L} lang={lang} />
+      <div className="space-y-2 md:hidden">
+        {days.map((d) => (
+          <div key={d.day} className="rounded-lg border p-3">
+            <div className="flex items-start justify-between gap-2">
+              <span className="font-bold">{dayName(d.day)}</span>
+              <div className="text-end">{statusOf(d)}</div>
+            </div>
+            {(d.scans.length > 0 || d.notes.length > 0) && <div className="mt-2">{scansOf(d)}</div>}
+            {countsOf(d)}
+          </div>
+        ))}
+      </div>
+      <div className="hidden overflow-x-auto rounded-lg border md:block">
         <table className="w-full text-sm">
           <thead className="bg-muted/50">
             <tr>
@@ -382,42 +492,14 @@ function EmployeeMonth({ data, bar, send, L, lang }: { data: EmployeePayload; ba
             </tr>
           </thead>
           <tbody>
-            {monthLines(data).map((d) => {
-              const o = OUTCOME[d.outcome]
-              return (
-                <tr key={d.day} className="border-t align-top">
-                  <td className="p-2 whitespace-nowrap">
-                    {new Date(`${d.day}T12:00:00Z`).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })}
-                  </td>
-                  <td className="p-2">
-                    <Chip status={d.status} lang={lang} />
-                    {d.lateBand > 0 && <div className="text-xs text-muted-foreground">{L(`${d.lateMinutes} min late`, `تأخير ${d.lateMinutes} دقيقة`)}</div>}
-                    {d.earlyBand > 0 && <div className="text-xs text-muted-foreground">{L(`left ${d.earlyMinutes} min early`, `انصراف قبل ${d.earlyMinutes} دقيقة`)}</div>}
-                  </td>
-                  <td className="p-2">
-                    <div className="flex flex-col gap-1">
-                      {d.scans.map((p) => (
-                        <PunchBits key={`${p.id}-${p.direction}`} p={p} lang={lang} onCancel={cancelPunch} />
-                      ))}
-                      {d.notes.map((n) => (
-                        <span key={n.id} className="inline-flex items-center gap-1 text-sm text-sky-700 dark:text-sky-300">
-                          {L(NOTE[n.kind]?.[0] ?? n.kind, NOTE[n.kind]?.[1] ?? n.kind)}
-                          {n.minutes ? ` (${n.minutes})` : ""}
-                          {n.note ? ` — ${n.note}` : ""}
-                          <button type="button" className="text-destructive" onClick={() => send({ action: "cancel_note", note_id: n.id })} aria-label={L("Cancel note", "إلغاء")}>
-                            <X className="size-3.5" aria-hidden="true" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  </td>
-                  <td className="p-2 text-sm">
-                    {d.outcome === "deduct" ? L(`Deduct ${money(d.deductDays)} day`, `خصم ${money(d.deductDays)} يوم`) : o ? L(o[0], o[1]) : ""}
-                    {d.extraMinutes > 0 && <div className="text-emerald-700 dark:text-emerald-300">{L(`Extra ${hours(d.extraMinutes)}`, `إضافي ${hours(d.extraMinutes)}`)}</div>}
-                  </td>
-                </tr>
-              )
-            })}
+            {days.map((d) => (
+              <tr key={d.day} className="border-t align-top">
+                <td className="p-2 whitespace-nowrap">{dayName(d.day)}</td>
+                <td className="p-2">{statusOf(d)}</td>
+                <td className="p-2">{scansOf(d)}</td>
+                <td className="p-2 text-sm">{countsOf(d)}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
@@ -479,16 +561,18 @@ function SummaryCards({ s, L }: { s: PeriodSummary; L: Say }) {
   )
 }
 
-function FixForm({ employeeId, send, L, lang }: { employeeId: number; send: Send; L: Say; lang: Lang }) {
+function FixForm({ employeeId, from, to, send, L, lang }: { employeeId: number; from: string; to: string; send: Send; L: Say; lang: Lang }) {
   const [kind, setKind] = useState("in")
   const [day, setDay] = useState("")
   const [time, setTime] = useState("09:00")
+  const days = dayChoices(from, to, cairoDay())
+  const clock = clock24(time)
   const [minutes, setMinutes] = useState("")
   const [text, setText] = useState("")
   const isScan = kind === "in" || kind === "out"
   const submit = async () => {
     const body = isScan
-      ? { action: "add_punch", employee_id: employeeId, day, time, direction: kind, reason: text }
+      ? { action: "add_punch", employee_id: employeeId, day, time: clock, direction: kind, reason: text }
       : { action: "add_note", employee_id: employeeId, day, kind, minutes: minutes || null, note: text }
     if (await send(body)) {
       setText("")
@@ -510,11 +594,29 @@ function FixForm({ employeeId, send, L, lang }: { employeeId: number; send: Send
             </option>
           ))}
         </select>
-        <Input type="date" value={day} onChange={(e) => setDay(e.target.value)} className="w-40" aria-label={L("Day", "اليوم")} />
-        {isScan && <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="w-28" aria-label={L("Time", "الوقت")} />}
+        <select value={day} onChange={(e) => setDay(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm" aria-label={L("Day", "اليوم")}>
+          <option value="">{L("Choose the day", "اختر اليوم")}</option>
+          {days.map((d) => (
+            <option key={d.day} value={d.day}>
+              {lang === "ar" ? d.ar : d.en}
+            </option>
+          ))}
+        </select>
+        {isScan && (
+          <Input
+            dir="ltr"
+            inputMode="decimal"
+            value={time}
+            onChange={(e) => setTime(e.target.value)}
+            className={`w-24 tabular-nums ${clock ? "" : "border-destructive"}`}
+            placeholder="16:30"
+            aria-label={L("Time, 24-hour (e.g. 16:30)", "الوقت بنظام ٢٤ ساعة (مثلاً 16:30)")}
+            title={L("24-hour time, e.g. 09:05 or 16:30", "بنظام ٢٤ ساعة، مثلاً 09:05 أو 16:30")}
+          />
+        )}
         {kind === "extra" && <Input inputMode="numeric" value={minutes} onChange={(e) => setMinutes(e.target.value)} className="w-28" placeholder={L("minutes", "دقائق")} />}
         <Input value={text} onChange={(e) => setText(e.target.value)} className="min-w-48 flex-1" placeholder={isScan ? L("Reason (required)", "السبب (إجباري)") : L("Note", "ملاحظة")} />
-        <Button size="sm" onClick={() => void submit()} disabled={!day}>
+        <Button size="sm" onClick={() => void submit()} disabled={!day || (isScan && !clock)}>
           {L("Save", "حفظ")}
         </Button>
       </CardContent>
@@ -539,7 +641,9 @@ function Setup({
 }) {
   const [pins, setPins] = useState<Record<number, string>>({})
   const [holiday, setHoliday] = useState({ day: "", name: "" })
-  const [countFrom, setCountFrom] = useState(data.countFrom ?? "")
+  const [countFrom, setCountFrom] = useState(dmyFromDay(data.countFrom ?? ""))
+  const countDay = dayFromDmy(countFrom)
+  const holidayDay = dayFromDmy(holiday.day)
   const [bonus, setBonus] = useState(String(data.perfectBonus || ""))
   const year = new Date().getFullYear()
   const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(lang === "ar" ? "ar-EG" : "en-GB", { timeZone: "Africa/Cairo" }) : L("never", "لم يتصل"))
@@ -580,8 +684,8 @@ function Setup({
           ))}
           <div className="flex flex-wrap items-center gap-2 border-t pt-3">
             <span>{L("Attendance counts from", "يُحتسب الحضور ابتداءً من")}</span>
-            <Input type="date" value={countFrom} onChange={(e) => setCountFrom(e.target.value)} className="w-40" aria-label={L("Counts from", "يُحتسب من")} />
-            <Button size="sm" variant="outline" disabled={!countFrom || countFrom === data.countFrom} onClick={() => send({ action: "set_count_from", day: countFrom })}>
+            <Input dir="ltr" value={countFrom} onChange={(e) => setCountFrom(e.target.value)} className="w-32 tabular-nums" placeholder="dd/mm/yyyy" aria-label={L("Counts from (day/month/year)", "يُحتسب من (يوم/شهر/سنة)")} />
+            <Button size="sm" variant="outline" disabled={!countDay || countDay === data.countFrom} onClick={() => send({ action: "set_count_from", day: countDay })}>
               {L("Save", "حفظ")}
             </Button>
             <span className="text-muted-foreground">
@@ -720,7 +824,7 @@ function Setup({
           </div>
           {data.holidays.map((h) => (
             <div key={h.day} className="flex items-center gap-2">
-              <span dir="ltr">{h.day}</span>
+              <span dir="ltr" className="tabular-nums">{dmyFromDay(h.day)}</span>
               <span>{h.name}</span>
               <button type="button" className="text-destructive" onClick={() => send({ action: "remove_holiday", day: h.day })} aria-label={L("Remove", "حذف")}>
                 <X className="size-4" aria-hidden="true" />
@@ -728,13 +832,13 @@ function Setup({
             </div>
           ))}
           <div className="flex flex-wrap gap-2">
-            <Input type="date" value={holiday.day} onChange={(e) => setHoliday({ ...holiday, day: e.target.value })} className="w-40" aria-label={L("Day", "اليوم")} />
+            <Input dir="ltr" value={holiday.day} onChange={(e) => setHoliday({ ...holiday, day: e.target.value })} className="w-32 tabular-nums" placeholder="dd/mm/yyyy" aria-label={L("Day (day/month/year)", "اليوم (يوم/شهر/سنة)")} />
             <Input value={holiday.name} onChange={(e) => setHoliday({ ...holiday, name: e.target.value })} className="w-56" placeholder={L("Holiday name", "اسم العطلة")} />
             <Button
               size="sm"
-              disabled={!holiday.day || !holiday.name}
+              disabled={!holidayDay || !holiday.name}
               onClick={async () => {
-                if (await send({ action: "add_holiday", ...holiday })) setHoliday({ day: "", name: "" })
+                if (await send({ action: "add_holiday", day: holidayDay, name: holiday.name })) setHoliday({ day: "", name: "" })
               }}
             >
               {L("Add", "إضافة")}

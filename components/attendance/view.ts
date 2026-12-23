@@ -43,8 +43,42 @@ export interface TodayLine {
   workGroup: Employee["workGroup"]
   status: string
   lateNow: number | null // arrived late and still at work: the minutes, so the CEO sees it before the day ends
+  lateMin: number | null // arrived late (past the grace), at work or gone: the minutes
+  label: [string, string] | null // the words on a "late" chip
   inPunch: PunchView | null
   outPunch: PunchView | null
+}
+
+/** "Late 35 min" / "Left 20 min early" / both, in place of one shared "Late / left early" (owner 2026-12-23).
+ *  Only what counts: minutes inside the grace are not shown. Null when neither counts. */
+export function lateLabel(d: { lateMinutes: number; lateBand: number; earlyMinutes: number; earlyBand: number }): [string, string] | null {
+  const late = d.lateBand > 0 ? d.lateMinutes : 0
+  const early = d.earlyBand > 0 ? d.earlyMinutes : 0
+  if (!late && !early) return null
+  const en = [late ? `Late ${late} min` : "", early ? `${late ? "left" : "Left"} ${early} min early` : ""].filter(Boolean).join(", ")
+  const ar = [late ? `تأخير ${late} دقيقة` : "", early ? `انصراف قبل ${early} دقيقة` : ""].filter(Boolean).join("، ")
+  return [en, ar]
+}
+
+const CAME_IN = new Set(["open", "on_time", "late", "missing_in", "missing_out"])
+const ON_LEAVE = new Set(["leave", "sick", "excused"])
+
+/** The count line on top of Today (owner 2026-12-23). */
+export function todayCounts(lines: TodayLine[]) {
+  return {
+    cameIn: lines.filter((l) => CAME_IN.has(l.status)).length,
+    late: lines.filter((l) => l.lateMin !== null).length,
+    notIn: lines.filter((l) => l.status === "waiting").length,
+    absent: lines.filter((l) => l.status === "absent").length,
+    onLeave: lines.filter((l) => ON_LEAVE.has(l.status)).length,
+  }
+}
+
+/** Problems first: absent, a missing scan, late or left early, not in yet; then everyone else in the usual order. */
+export function problemsFirst(lines: TodayLine[]): TodayLine[] {
+  const rank = (l: TodayLine) =>
+    l.status === "absent" ? 0 : l.status === "missing_in" || l.status === "missing_out" ? 1 : l.status === "late" || l.lateMin !== null ? 2 : l.status === "waiting" ? 3 : 4
+  return lines.map((l, i) => ({ l, i, r: rank(l) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.l)
 }
 
 export function todayLine(r: TodayRow): TodayLine {
@@ -55,6 +89,8 @@ export function todayLine(r: TodayRow): TodayLine {
     workGroup: r.workGroup,
     status: r.day.status,
     lateNow: r.day.status === "open" && r.day.lateBand > 0 ? r.day.lateMinutes : null,
+    lateMin: r.day.lateBand > 0 ? r.day.lateMinutes : null,
+    label: r.day.status === "late" ? lateLabel(r.day) : null,
     inPunch: pick(r.day.inAt, r.day.inSource),
     outPunch: pick(r.day.outAt, r.day.outSource),
   }
@@ -139,4 +175,45 @@ export function salaryTotals(rows: MonthRow[]) {
     noSalary: rows.filter((r) => r.status === "no_salary").length,
     noBank: approved.filter((r) => !r.hasBank).length,
   }
+}
+
+// Dates and times typed in the CEO screens read day/month/year and 24-hour, whatever the browser's own settings
+// (owner 2026-12-23). The routes still get YYYY-MM-DD and HH:MM.
+const WEEKDAY_EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const WEEKDAY_AR = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"]
+
+/** The days of a salary period that can be fixed: up to today, newest first, as "Wed 23/12". */
+export function dayChoices(from: string, to: string, today: string): { day: string; en: string; ar: string }[] {
+  const out: { day: string; en: string; ar: string }[] = []
+  const last = to < today ? to : today
+  for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${last}T00:00:00Z`); t += 86_400_000) {
+    const d = new Date(t)
+    const dm = `${d.getUTCDate()}/${d.getUTCMonth() + 1}`
+    out.push({ day: d.toISOString().slice(0, 10), en: `${WEEKDAY_EN[d.getUTCDay()]} ${dm}`, ar: `${WEEKDAY_AR[d.getUTCDay()]} ${dm}` })
+  }
+  return out.reverse()
+}
+
+/** "9:05", "09:05" or "9.05" → "09:05"; anything else (12-hour, no minutes, out of range) → null. */
+export function clock24(text: string): string | null {
+  const m = /^(\d{1,2})[:.](\d{2})$/.exec(text.trim())
+  if (!m) return null
+  const h = Number(m[1])
+  const min = Number(m[2])
+  return h <= 23 && min <= 59 ? `${String(h).padStart(2, "0")}:${m[2]}` : null
+}
+
+/** "26/12/2026" → "2026-12-26"; not a real date → null. */
+export function dayFromDmy(text: string): string | null {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text.trim())
+  if (!m) return null
+  const iso = `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`
+  const d = new Date(`${iso}T00:00:00Z`)
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso ? iso : null
+}
+
+/** "2026-12-26" → "26/12/2026" (empty stays empty). */
+export function dmyFromDay(day: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : ""
 }

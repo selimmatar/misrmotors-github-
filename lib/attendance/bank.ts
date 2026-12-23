@@ -21,13 +21,20 @@ export interface BankLine {
   amount: number
 }
 export type BankSkip = "not_approved" | "no_salary" | "no_bank_account" | "no_national_id" | "nothing_to_pay"
+/** Someone not on the bank sheet; `amount` is the approved net (null when the month is not approved). */
+export interface BankSkipLine {
+  employeeId: number
+  name: string
+  reason: BankSkip
+  amount: number | null
+}
 
 export function bankSplit(
   rows: MonthRow[],
   people: Map<number, { nationalId: string | null; bankName: string | null; account: string | null }>,
-): { included: BankLine[]; skipped: { employeeId: number; name: string; reason: BankSkip }[] } {
+): { included: BankLine[]; skipped: BankSkipLine[] } {
   const included: BankLine[] = []
-  const skipped: { employeeId: number; name: string; reason: BankSkip }[] = []
+  const skipped: BankSkipLine[] = []
   for (const r of rows) {
     const p = people.get(r.employeeId)
     const reason: BankSkip | null =
@@ -42,7 +49,7 @@ export function bankSplit(
               : r.draft.net <= 0
                 ? "nothing_to_pay"
                 : null
-    if (reason) skipped.push({ employeeId: r.employeeId, name: r.name, reason })
+    if (reason) skipped.push({ employeeId: r.employeeId, name: r.name, reason, amount: r.status === "approved" && r.draft ? r.draft.net : null })
     // the bank name is left empty when HR has none: never guessed on a payment sheet
     else included.push({ employeeId: r.employeeId, name: r.name, nationalId: p!.nationalId!, bank: p!.bankName || "", account: p!.account!, amount: r.draft!.net })
   }

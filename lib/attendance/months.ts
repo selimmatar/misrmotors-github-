@@ -174,6 +174,11 @@ export async function runMonthAction(db: any, body: any, actor: number | null, n
     const skipped: { employeeId: number; reason: string }[] = []
     for (const row of board!.rows) {
       if (row.status === "approved") continue
+      // missing scans still to fix: approved one by one once they are fixed (owner 2026-12-23)
+      if (row.draft?.flags.includes("missing_scans")) {
+        skipped.push({ employeeId: row.employeeId, reason: "missing_scans" })
+        continue
+      }
       const r = await approveRow(db, row, month, actor, now)
       if (r.ok) approved += 1
       else skipped.push({ employeeId: row.employeeId, reason: r.error })

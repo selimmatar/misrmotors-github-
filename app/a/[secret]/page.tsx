@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { findLinkWorker, todayPunches, type TodayPunch } from "@/lib/attendance/link"
+import { workerMonth, type WorkerMonth } from "@/lib/attendance/worker-month"
 import { CheckInScreen } from "@/components/attendance/check-in-screen"
 
 // The worker's check-in page (spec 2026-12-22 §5.2): no login, the secret link is the key.
@@ -22,11 +23,20 @@ export default async function CheckInPage({ params }: Props) {
   const db = createAdminClient()
   let name: string | null = null
   let today: TodayPunch[] = []
+  let month: WorkerMonth | null = null
   try {
     const worker = await findLinkWorker(db, secret)
     if (worker) {
       name = worker.name
-      today = await todayPunches(db, worker.employeeId, new Date()).catch(() => [])
+      const now = new Date()
+      ;[today, month] = await Promise.all([
+        todayPunches(db, worker.employeeId, now).catch(() => []),
+        // the month so far is a nice-to-have: the buttons work without it
+        workerMonth(db, worker.employeeId, now).catch((e) => {
+          console.error("[attendance-page] month:", e?.message || e)
+          return null
+        }),
+      ])
     }
   } catch (error: any) {
     console.error("[attendance-page] lookup:", error?.message || error)
@@ -39,5 +49,5 @@ export default async function CheckInPage({ params }: Props) {
       </main>
     )
   }
-  return <CheckInScreen secret={secret} name={name} today={today} />
+  return <CheckInScreen secret={secret} name={name} today={today} month={month} />
 }

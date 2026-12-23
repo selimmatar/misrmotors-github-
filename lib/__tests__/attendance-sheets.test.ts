@@ -7,6 +7,7 @@ import path from "node:path"
 import * as XLSX from "xlsx"
 import { bankSplit, bankWorkbook, BANK_COLUMNS } from "../attendance/bank"
 import { rulesSheetHtml, rulesSheetRules } from "../attendance/rules-sheet"
+import { cashLines, cashListHtml } from "../attendance/cash-list"
 import type { MonthRow } from "../attendance/months"
 
 const REPO = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
@@ -91,4 +92,41 @@ test("month-close SQL: not applied, two own tables with row level security, addi
   const flat = s.replace(/\s+/g, " ")
   assert.ok(flat.includes("unique (employee_id, month)"))
   assert.ok(flat.includes("check (status in ('draft', 'approved'))"))
+})
+
+// Owner 2026-12-23 (fix 2): approved people who are not on the bank sheet for lack of an account or a national ID are
+// paid in cash against a signature, from a printed list, so nobody is forgotten.
+test("cash list: approved and left off the bank sheet for missing bank details only; printable Arabic with signatures", () => {
+  const rows = [row(1, "approved", 5590.5), row(2, "draft", 4000), row(3, "no_salary", null), row(4, "approved", 3000), row(5, "approved", 2000.25), row(6, "approved", 0)]
+  rows[3].name = "عامل <رابع>"
+  const people = new Map([
+    [1, { nationalId: "29001010101234", bankName: "FAB", account: "0012345678901234" }],
+    [4, { nationalId: "29001010101236", bankName: null, account: null }],
+    [5, { nationalId: null, bankName: "FAB", account: "0099" }],
+    [6, { nationalId: "29001010101237", bankName: null, account: null }],
+  ])
+  const { skipped } = bankSplit(rows, people)
+  assert.deepEqual(skipped.map((s) => [s.employeeId, s.amount]), [[2, null], [3, null], [4, 3000], [5, 2000.25], [6, 0]])
+  const lines = cashLines(skipped)
+  assert.deepEqual(lines.map((l) => [l.employeeId, l.amount, l.reason]), [[4, 3000, "no_bank_account"], [5, 2000.25, "no_national_id"]])
+  const html = cashListHtml({ month: "2026-12", from: "2026-11-26", to: "2026-12-25", lines, logoUrl: "https://x/images/image.png", today: "2026-12-26" })
+  assert.match(html, /<html lang="ar" dir="rtl">/)
+  assert.match(html, /كشف صرف رواتب نقداً/)
+  assert.match(html, /عامل &lt;رابع&gt;/)
+  assert.doesNotMatch(html, /<رابع>/)
+  assert.match(html, /توقيع المستلم/)
+  assert.match(html, /٥٬٠٠٠٫٢٥/) // the total, 3,000 + 2,000.25, in Arabic digits
+  assert.match(html, /٢٦\/١١\/٢٠٢٦/) // the period, day/month/year
+  const empty = cashListHtml({ month: "2026-12", from: "2026-11-26", to: "2026-12-25", lines: [], logoUrl: "https://x/i.png", today: "2026-12-26" })
+  assert.match(empty, /لا يوجد من يُصرف له نقداً/)
+})
+
+test("cash list route and button: CEO/admin only, same months as the bank sheet", () => {
+  const route = fs.readFileSync(path.join(REPO, "app/api/hr/attendance/cash/route.ts"), "utf8")
+  assert.match(route, /attendanceAllowed\(request\)/)
+  assert.match(route, /loadPayout\(/)
+  const bankRoute = fs.readFileSync(path.join(REPO, "app/api/hr/attendance/bank/route.ts"), "utf8")
+  assert.match(bankRoute, /loadPayout\(/)
+  const ui = fs.readFileSync(path.join(REPO, "components/attendance/salaries.tsx"), "utf8")
+  assert.match(ui, /\/api\/hr\/attendance\/cash\?month=/)
 })

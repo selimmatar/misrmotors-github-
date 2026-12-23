@@ -102,6 +102,21 @@ test("approve all: everyone with a salary; people without one are skipped and sa
   assert.equal((await act(db, { action: "month_approve", employee_id: 1, month: "2026-13" })).ok, false)
 })
 
+// Owner 2026-12-23 (fix 1): "Approve all" leaves out anyone with missing scans still to fix, also past the 2 free ones
+// (those count as late); they are approved one by one once the scans are fixed.
+test("approve all skips a worker with unfixed missing scans; approving that worker alone still works", async () => {
+  const db = seed()
+  // Worker Four: in only, on 22, 23 and 24 Dec (3 missing "out" scans: 2 free, the 3rd counts as late)
+  db.tables.attendance_punches.push(...["22", "23", "24"].map((d, i) => scan(60 + i, 4, `2026-12-${d}T07:00:00Z`)))
+  const four = (await monthRows(db, "2026-12", END))!.rows.find((r) => r.employeeId === 4)!
+  assert.ok(four.draft!.flags.includes("missing_scans"))
+  const r: any = await act(db, { action: "month_approve_all", month: "2026-12" })
+  assert.equal(r.approved, 1)
+  assert.deepEqual(r.skipped, [{ employeeId: 4, reason: "missing_scans" }, { employeeId: 9, reason: "no_salary" }])
+  assert.equal(db.tables.attendance_months.find((m) => m.employee_id === 4), undefined)
+  assert.deepEqual(await act(db, { action: "month_approve", employee_id: 4, month: "2026-12" }), { ok: true })
+})
+
 test("approving and the bonus amount are for the CEO only; bonus amount and leave opening are checked", async () => {
   const before = process.env.AUTH_MODE
   process.env.AUTH_MODE = "on"

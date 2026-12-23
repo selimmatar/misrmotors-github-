@@ -6,10 +6,15 @@ import { FakeDb } from "./fake-db"
 import { runAction } from "../attendance/actions"
 import { checkPress, findLinkWorker, pressGate, savePress, todayPunches } from "../attendance/link"
 import { employeePeriod, periodBoard, todayBoard, unmatchedPins, attendanceReady } from "../attendance/board"
-import { monthLines, periodLine, todayLine } from "../../components/attendance/view"
+import { clock24, dayChoices, dayFromDmy, dmyFromDay, lateLabel, monthLines, periodLine, problemsFirst, todayCounts, todayLine, type TodayLine } from "../../components/attendance/view"
 import { attendanceAllowed } from "../attendance/access"
 import { employeeLeave } from "../attendance/months"
 import { hashSecret } from "../maintenance-photos"
+import { workerMonth } from "../attendance/worker-month"
+import fs from "node:fs"
+import path from "node:path"
+
+const REPO = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
 
 const NOW = new Date("2026-12-23T14:30:00Z") // 16:30 Cairo, Wednesday
 const seed = () =>
@@ -183,6 +188,7 @@ test("the CEO tab reads what the routes return: today, month totals, one employe
   assert.equal(sami.outPunch, null)
   const rami = today.find((r) => r.employeeId === 4)!
   assert.equal(rami.lateNow, 40) // 09:40 and still at work: shown as late now
+  assert.equal(rami.lateMin, 40)
   assert.equal(rami.inPunch?.hasPhoto, true)
 
   const period = await periodBoard(db, "2026-12", NOW)
@@ -225,4 +231,60 @@ test("counting starts the day the device is approved: no absences before it, nor
   const left = await employeePeriod(db, 9, "2026-12", NOW)
   assert.ok(left!.summary.absenceDays > 0) // worked days before leaving count
   assert.ok(left!.summary.days.filter((d) => d.day > "2026-12-10").every((d) => d.status === "not_counted"))
+})
+
+// Owner 2026-12-23 (fix 3): the chip says how late or how early, not one shared "Late / left early".
+test("late chip words: minutes late, minutes early, or both; nothing within the grace", () => {
+  const d = (lateMinutes: number, lateBand: number, earlyMinutes: number, earlyBand: number) => ({ lateMinutes, lateBand, earlyMinutes, earlyBand })
+  assert.deepEqual(lateLabel(d(35, 0.25, 0, 0)), ["Late 35 min", "تأخير 35 دقيقة"])
+  assert.deepEqual(lateLabel(d(10, 0, 20, 0.25)), ["Left 20 min early", "انصراف قبل 20 دقيقة"]) // 9:10 is within the grace
+  assert.deepEqual(lateLabel(d(70, 0.5, 45, 0.25)), ["Late 70 min, left 45 min early", "تأخير 70 دقيقة، انصراف قبل 45 دقيقة"])
+  assert.equal(lateLabel(d(10, 0, 0, 0)), null)
+})
+
+// Owner 2026-12-23 (addition 11): a count line on top of Today, and the problems listed first.
+test("today: counts and problems first", () => {
+  const line = (employeeId: number, status: string, lateMin: number | null = null) =>
+    ({ employeeId, name: `W${employeeId}`, workGroup: "office", status, lateNow: null, lateMin, label: null, inPunch: null, outPunch: null }) as TodayLine
+  const lines = [line(1, "open"), line(2, "waiting"), line(3, "open", 40), line(4, "leave"), line(5, "absent"), line(6, "missing_out"), line(7, "sick"), line(8, "on_time"), line(9, "late", 30), line(10, "off")]
+  assert.deepEqual(todayCounts(lines), { cameIn: 5, late: 2, notIn: 1, absent: 1, onLeave: 2 })
+  assert.deepEqual(problemsFirst(lines).map((l) => l.employeeId), [5, 6, 3, 9, 2, 1, 4, 7, 8, 10])
+})
+
+// Owner 2026-12-23 (fix 4): "Fix a day" and the setup dates read day/month/year and a 24-hour time, whatever the
+// phone's or browser's own settings.
+test("fix a day: the period's days as day/month, newest first, none after today; 24-hour times; day/month/year dates", () => {
+  const days = dayChoices("2026-11-26", "2026-12-25", "2026-12-23")
+  assert.equal(days.length, 28) // 26 Nov → 23 Dec
+  assert.deepEqual(days[0], { day: "2026-12-23", en: "Wed 23/12", ar: "الأربعاء 23/12" })
+  assert.deepEqual(days.at(-1), { day: "2026-11-26", en: "Thu 26/11", ar: "الخميس 26/11" })
+  assert.equal(dayChoices("2026-11-26", "2026-12-25", "2027-01-10").length, 30) // a closed period: every day
+
+  for (const [typed, clock] of [["9:05", "09:05"], ["09:05", "09:05"], ["17:30", "17:30"], ["0:00", "00:00"], ["9.05", "09:05"], [" 16:00 ", "16:00"]] as const)
+    assert.equal(clock24(typed), clock, typed)
+  for (const bad of ["", "9", "25:00", "9:60", "9:5", "9:05 PM", "abc"]) assert.equal(clock24(bad), null, bad)
+
+  assert.equal(dayFromDmy("26/12/2026"), "2026-12-26")
+  assert.equal(dayFromDmy("1/1/2027"), "2027-01-01")
+  for (const bad of ["31/02/2026", "2026-12-26", "26/13/2026", "", "26/12/26"]) assert.equal(dayFromDmy(bad), null, bad)
+  assert.equal(dmyFromDay("2026-12-26"), "26/12/2026")
+  assert.equal(dmyFromDay(""), "")
+})
+
+// Owner 2026-12-23 (addition 12): the worker's own page shows their month so far, with no money in it.
+test("worker page: the month so far from finished days, no money", async () => {
+  const db = seed()
+  db.tables.attendance_settings[0].value = "2026-12-21"
+  const scan = (id: number, at: string, direction: string) => db.tables.attendance_punches.push({ id, source: "link", employee_id: 4, punched_at: at, direction })
+  scan(70, "2026-12-21T07:40:00Z", "in") // Mon 09:40: late
+  scan(71, "2026-12-21T14:05:00Z", "out")
+  scan(72, "2026-12-22T06:58:00Z", "in") // Tue: no leaving scan
+  scan(73, "2026-12-23T07:50:00Z", "in") // today 09:50, still at work: not counted yet
+  const m = await workerMonth(db, 4, NOW)
+  assert.deepEqual(m, { from: "2026-11-26", to: "2026-12-25", late: 1, absent: 0, missing: 1, warningsLeft: 2, makeUpsLeft: 5 })
+  assert.equal(await workerMonth(db, 99, NOW), null)
+  const page = fs.readFileSync(path.join(REPO, "components/attendance/check-in-screen.tsx"), "utf8")
+  assert.match(page, /\/images\/image\.png/) // the company logo
+  assert.match(page, /الإنذارات المتبقية/)
+  assert.doesNotMatch(page, /جنيه|راتب/) // no money on the worker's page
 })

@@ -5,7 +5,7 @@ import { ChevronDown, ChevronUp, Download, Printer } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import type { MonthRow } from "@/lib/attendance/months"
-import { salaryLine, salaryTotals, type SalariesNotSetUp, type SalariesPayload } from "./view"
+import { salaryLine, salaryTotals, type SalariesNotSetUp, type SalariesPayload, type SalaryLine } from "./view"
 
 // The month close (spec 2026-12-22 §5.5): every worker's salary draft, the CEO's adjustment, approval that freezes
 // the month, reopening with a reason, the bank sheet and the rules sheet. Approve and reopen are for the CEO only.
@@ -30,7 +30,7 @@ const FLAG: Record<string, [string, string]> = {
   over_cap: ["Over 5 days — check", "أكثر من ٥ أيام — راجِع"],
   part_period: ["Part of the month", "جزء من الشهر"],
   not_ended: ["Month not over", "الشهر لم ينتهِ"],
-  missing_scans: ["Missing scans", "بصمات ناقصة"],
+  missing_scans: ["Missing scans — fix first", "بصمات ناقصة — صحّحها أولاً"],
   sick_days: ["Sick days (full pay)", "أيام مرضية (بأجر كامل)"],
 }
 const STATUS: Record<MonthRow["status"], [string, string, string]> = {
@@ -59,10 +59,28 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
   const [openId, setOpenId] = useState<number | null>(null)
   const [skipped, setSkipped] = useState<string | null>(null)
   const totals = salaryTotals(data.rows)
+  const badges = (s: SalaryLine) => (
+    <div className="flex flex-wrap gap-1">
+      {s.flags.map((f) => (
+        <span key={f} className={`rounded px-1 text-xs ${f === "missing_scans" && s.status === "draft" ? "bg-orange-100 font-bold text-orange-900 dark:bg-orange-950 dark:text-orange-200" : "bg-muted"}`}>
+          {L(FLAG[f]?.[0] ?? f, FLAG[f]?.[1] ?? f)}
+        </span>
+      ))}
+      {s.status !== "no_salary" && !s.hasBank && <span className="rounded bg-muted px-1 text-xs">{L("No bank account", "لا يوجد حساب بنكي")}</span>}
+    </div>
+  )
   const approveAll = async () => {
     if (!window.confirm(L("Approve every finished draft? Approved months are frozen.", "اعتماد كل المسودات المكتملة؟ الشهر المعتمد لا يتغيّر بعد ذلك."))) return
     const r = await send({ action: "month_approve_all", month: data.month })
-    if (r) setSkipped(r.skipped?.length ? L(`${r.approved} approved, ${r.skipped.length} not (see the list)`, `تم اعتماد ${r.approved}، ولم يُعتمد ${r.skipped.length} (راجع القائمة)`) : L(`${r.approved} approved`, `تم اعتماد ${r.approved}`))
+    if (!r) return
+    const skipped: { reason: string }[] = r.skipped ?? []
+    const missing = skipped.filter((s) => s.reason === "missing_scans").length
+    const other = skipped.length - missing
+    setSkipped(
+      L(`${r.approved} approved.`, `تم اعتماد ${r.approved}.`) +
+        (missing ? L(` ${missing} left out: missing scans to fix first, then approve them one by one.`, ` ${missing} لم يُعتمد لوجود بصمات ناقصة: صحّحها ثم اعتمد كل واحد على حدة.`) : "") +
+        (other ? L(` ${other} not approved (see the list).`, ` ${other} لم يُعتمد (راجع القائمة).`) : ""),
+    )
   }
   return (
     <div className="space-y-3">
@@ -76,6 +94,11 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
         <Button size="sm" variant="outline" asChild>
           <a href={`/api/hr/attendance/bank?month=${data.month}`}>
             <Download className="size-4" aria-hidden="true" /> {L("Bank sheet (Excel)", "كشف البنك (Excel)")}
+          </a>
+        </Button>
+        <Button size="sm" variant="outline" asChild>
+          <a href={`/api/hr/attendance/cash?month=${data.month}`} target="_blank" rel="noreferrer">
+            <Printer className="size-4" aria-hidden="true" /> {L("Cash pay list (print)", "كشف الصرف النقدي (طباعة)")}
           </a>
         </Button>
         <Button size="sm" variant="outline" asChild>
@@ -97,11 +120,67 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
         )}
         {totals.noBank > 0 && (
           <span className="ms-2 font-bold text-amber-800 dark:text-amber-200">
-            {L(`${totals.noBank} approved without a bank account: not on the bank sheet.`, `${totals.noBank} معتمد بدون حساب بنكي: ليس في كشف البنك.`)}
+            {L(`${totals.noBank} approved without a bank account: not on the bank sheet — pay from the cash pay list.`, `${totals.noBank} معتمد بدون حساب بنكي: ليس في كشف البنك — يُصرف من كشف الصرف النقدي.`)}
           </span>
         )}
       </p>
-      <div className="overflow-x-auto rounded-lg border">
+      <div className="space-y-2 md:hidden">
+        {data.rows.map((row) => {
+          const s = salaryLine(row)
+          const st = STATUS[s.status]
+          const isOpen = openId === s.employeeId
+          return (
+            <div key={s.employeeId} className="rounded-lg border p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-bold">{s.name}</div>
+                  {badges(s)}
+                </div>
+                <span className={`inline-flex shrink-0 rounded-md px-2 py-0.5 text-xs font-bold ${st[2]}`}>{L(st[0], st[1])}</span>
+              </div>
+              {s.status !== "no_salary" && (
+                <>
+                  <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-1 text-sm">
+                    {[
+                      [L("Salary", "الراتب"), s.pay],
+                      [L("Attendance", "الحضور"), s.attendance],
+                      [L("Extra", "إضافي"), s.extra],
+                      [L("Bonus", "مكافأة"), s.bonus],
+                      [L("Insurance / tax", "تأمينات / ضرائب"), s.fixed],
+                      [L("Adjust", "تعديل"), s.adjust],
+                    ].map(([k, v]) => (
+                      <div key={String(k)}>
+                        <dt className="text-xs text-muted-foreground">{k}</dt>
+                        <dd className="tabular-nums" dir="ltr">{egp(v as number | null)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <div className="mt-2 flex items-center justify-between border-t pt-2">
+                    <span className="font-bold">
+                      {L("Net", "الصافي")} <span className="tabular-nums" dir="ltr">{egp(s.net)}</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 text-primary underline"
+                      aria-expanded={isOpen}
+                      onClick={() => setOpenId(isOpen ? null : s.employeeId)}
+                    >
+                      {isOpen ? <ChevronUp className="size-4" aria-hidden="true" /> : <ChevronDown className="size-4" aria-hidden="true" />}
+                      {L("Details", "التفاصيل")}
+                    </button>
+                  </div>
+                  {isOpen && row.draft && (
+                    <div className="mt-3 border-t pt-3">
+                      <MonthDetail key={`${data.month}-${row.employeeId}-${row.status}`} row={row} month={data.month} canApprove={data.canApprove} send={send} L={L} />
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )
+        })}
+      </div>
+      <div className="hidden overflow-x-auto rounded-lg border md:block">
         <table className="w-full text-sm">
           <thead className="bg-muted/50">
             <tr>
@@ -133,14 +212,7 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
                   <tr className="border-t align-top">
                     <td className="p-2">
                       <div className="font-bold">{s.name}</div>
-                      <div className="flex flex-wrap gap-1">
-                        {s.flags.map((f) => (
-                          <span key={f} className="rounded bg-muted px-1 text-xs">
-                            {L(FLAG[f]?.[0] ?? f, FLAG[f]?.[1] ?? f)}
-                          </span>
-                        ))}
-                        {s.status !== "no_salary" && !s.hasBank && <span className="rounded bg-muted px-1 text-xs">{L("No bank account", "لا يوجد حساب بنكي")}</span>}
-                      </div>
+                      {badges(s)}
                     </td>
                     <td className="p-2">
                       <span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${st[2]}`}>{L(st[0], st[1])}</span>

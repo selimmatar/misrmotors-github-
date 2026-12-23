@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Camera, Loader2, LogIn, LogOut, MapPin, X } from "lucide-react"
 import type { TodayPunch } from "@/lib/attendance/link"
+import type { WorkerMonth } from "@/lib/attendance/worker-month"
 
 type Direction = "in" | "out"
 type Fix = { lat: number; lng: number; accuracy: number }
@@ -19,7 +20,12 @@ const ERRORS: Record<string, string> = {
 const LABEL: Record<Direction, string> = { in: "وصلت", out: "مشيت" }
 
 // Two big buttons. A press takes a live photo with the front camera and sends it with the location of that moment.
-export function CheckInScreen({ secret, name, today: first }: { secret: string; name: string; today: TodayPunch[] }) {
+const AR = "٠١٢٣٤٥٦٧٨٩"
+const ar = (v: string | number) => String(v).replace(/[0-9]/g, (d) => AR[Number(d)])
+/** 2026-11-26 → ٢٦/١١ */
+const dm = (day: string) => ar(`${Number(day.slice(8, 10))}/${Number(day.slice(5, 7))}`)
+
+export function CheckInScreen({ secret, name, today: first, month }: { secret: string; name: string; today: TodayPunch[]; month: WorkerMonth | null }) {
   const [today, setToday] = useState<TodayPunch[]>(first)
   const [fix, setFix] = useState<Fix | null>(null)
   const [locError, setLocError] = useState(false)
@@ -115,9 +121,13 @@ export function CheckInScreen({ secret, name, today: first }: { secret: string; 
 
   return (
     <div dir="rtl" lang="ar" className="flex min-h-dvh flex-col bg-background text-foreground">
-      <header className="border-b border-border px-4 py-3">
-        <p className="text-lg font-bold">مصر موتورز — الحضور</p>
-        <p className="text-base text-muted-foreground">{name}</p>
+      <header className="flex items-center gap-3 border-b border-border px-4 py-3">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/images/image.png" alt="مصر موتورز" className="h-11 w-auto shrink-0" />
+        <div>
+          <p className="text-lg font-bold">مصر موتورز — الحضور</p>
+          <p className="text-base text-muted-foreground">{name}</p>
+        </div>
       </header>
       <main className="flex flex-1 flex-col gap-5 px-4 py-5">
         <p className={`flex items-center gap-2 text-base ${locError ? "text-destructive" : "text-muted-foreground"}`}>
@@ -164,6 +174,28 @@ export function CheckInScreen({ secret, name, today: first }: { secret: string; 
             </ul>
           )}
         </section>
+        {month && (
+          <section className="rounded-xl border border-border p-4">
+            <h2 className="text-lg font-bold">شهرك حتى الآن</h2>
+            <p className="mb-3 text-sm text-muted-foreground">
+              من {dm(month.from)} إلى {dm(month.to)} — الأيام المكتملة فقط
+            </p>
+            <dl className="grid grid-cols-2 gap-3 text-base">
+              {[
+                ["أيام التأخير أو الانصراف المبكر", month.late],
+                ["الإنذارات المتبقية", month.warningsLeft],
+                ["مرات التعويض المتبقية", month.makeUpsLeft],
+                ["أيام الغياب", month.absent],
+                ["بصمات ناقصة", month.missing],
+              ].map(([k, v]) => (
+                <div key={String(k)} className="rounded-lg bg-muted/50 p-2">
+                  <dt className="text-sm text-muted-foreground">{k}</dt>
+                  <dd className="text-2xl font-extrabold tabular-nums">{ar(v)}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
         <p className="text-sm leading-relaxed text-muted-foreground">
           عند الضغط فقط يتم حفظ: الوقت، وموقعك في هذه اللحظة، وصورة من الكاميرا. لا يتم تتبّع موقعك طوال اليوم.
         </p>
