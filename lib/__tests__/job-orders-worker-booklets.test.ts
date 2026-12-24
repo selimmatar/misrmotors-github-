@@ -187,7 +187,7 @@ test("the slip has no small print at the bottom, a follow-up box at the top, and
   assert.ok(!html.includes("الكربون"))
   assert.ok(!html.includes('class="ft"'))
   assert.ok(html.includes("خط القطع"))
-  assert.ok(html.includes('<div class="fu"><b>متابعة للورقة رقم:</b><span class="l"></span></div>'))
+  assert.ok(html.includes('<div class="fu"><b>متابعة لتقرير رقم:</b><span class="l"></span></div>'))
   assert.ok(html.includes("AH-0001"))
 })
 

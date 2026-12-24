@@ -1,7 +1,7 @@
 // The printable A5 job-slip booklet (phase A1): one page per slip number (MH or the chosen initials), the layout the owner approved.
 // Formal Arabic, right to left, no prices anywhere. The worker fills the slip by hand; the manager checks it later.
 // No small print at the bottom (owner, 2026-12-24); the cut line at the top stays. A follow-up visit writes the earlier
-// slip's number in «متابعة للورقة رقم» at the top (owner, 2026-12-24).
+// slip's number in «متابعة لتقرير رقم» at the top (owner, 2026-12-24).
 import { escapeHtml } from "../html-escape"
 
 export const COMPANY_NAME_AR = "شركة مصر للمحركات"
@@ -69,7 +69,7 @@ const cell = (label: string, extra = "") => `<div class="c${extra}"><b>${label}:
 
 const page = (n: number, logo: string, prefix: string) => `<section class="a5">
   <div class="perf">· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·  خط القطع  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·</div>
-  <div class="hd"><div class="br">${logo ? `<img class="logo" src="${logo}" alt="${COMPANY_NAME_AR}">` : ""}<div>${COMPANY_NAME_AR}<small>أمر شغل صيانة</small></div></div><div class="fu"><b>متابعة للورقة رقم:</b><span class="l"></span></div><div class="sr"><span class="q" aria-hidden="true"></span><span class="sn">${slipNumber(n, prefix)}</span></div></div>
+  <div class="hd"><div class="br">${logo ? `<img class="logo" src="${logo}" alt="${COMPANY_NAME_AR}">` : ""}<div>${COMPANY_NAME_AR}<small>أمر شغل صيانة</small></div></div><div class="fu"><b>متابعة لتقرير رقم:</b><span class="l"></span></div><div class="sr"><span class="q" aria-hidden="true"></span><span class="sn">${slipNumber(n, prefix)}</span></div></div>
   <div class="g3">
     <div class="c"><b>رقم الطلب:</b> <span class="jn" dir="ltr"><i>JOB-</i><span class="l"></span></span></div>
     ${cell("التاريخ")}
