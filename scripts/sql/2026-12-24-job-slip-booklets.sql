@@ -1,4 +1,4 @@
--- NOT APPLIED YET. Job-slip booklets per maintenance worker (owner approved the new list, 2026-12-24).
+-- APPLIED 2026-12-24 (owner approved the new list). Job-slip booklets per maintenance worker.
 -- One new table and nothing else: each row is one booklet of 50 slips given to one worker, with the worker's English
 -- initials (AH-0001 – AH-0050 is booklet 1, AH-0051 – AH-0100 booklet 2). The same numbers can never be given twice.
 -- Row level security is on with no policies: the table is reached only through the server routes (service role).
