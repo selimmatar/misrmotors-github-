@@ -1,5 +1,7 @@
 // The printable A5 job-slip booklet (phase A1): one page per slip number (MH or the chosen initials), the layout the owner approved.
 // Formal Arabic, right to left, no prices anywhere. The worker fills the slip by hand; the manager checks it later.
+// No small print at the bottom (owner, 2026-12-24); the cut line at the top stays. A follow-up visit writes the earlier
+// slip's number in «متابعة للورقة رقم» at the top (owner, 2026-12-24).
 import { escapeHtml } from "../html-escape"
 
 export const COMPANY_NAME_AR = "شركة مصر للمحركات"
@@ -27,6 +29,7 @@ const STYLE = `
   .a5 .logo{height:13mm;width:auto;object-fit:contain}
   .a5 .br small{display:block;font-size:7pt;font-weight:600;color:#333}
   .a5 .sr{display:flex;align-items:center;gap:2mm}
+  .a5 .fu{display:flex;align-items:flex-end;gap:1mm;width:50mm;height:8mm;padding:0 1.5mm 1.2mm;border:.3mm solid #111;border-radius:.8mm;white-space:nowrap;flex:none}
   .a5 .q{width:8mm;height:8mm;border:.4mm solid #111;background:repeating-linear-gradient(90deg,#111 0 .8mm,transparent .8mm 1.6mm),repeating-linear-gradient(0deg,#111 0 .8mm,transparent .8mm 1.6mm);opacity:.75}
   .a5 .sn{font:700 13pt Inter,Arial,sans-serif;direction:ltr;color:#0f7a5c;border:.5mm solid #0f7a5c;border-radius:1mm;padding:0 2mm}
   .a5 .g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 3mm;flex:none}
@@ -44,7 +47,6 @@ const STYLE = `
   .a5 .rs{display:flex;justify-content:space-between;align-items:center;border:.5mm solid #111;border-radius:.8mm;padding:0 2mm;height:7mm;font-weight:700;background:#fdf3d8;flex:none}
   .a5 .sg{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:2mm;height:14mm;flex:none}
   .a5 .sg div{border:.3mm solid #111;border-radius:.8mm;padding:1mm 1.5mm}
-  .a5 .ft{display:flex;justify-content:space-between;font-size:6pt;color:#555;flex:none}
   .a5 .pt{display:grid;grid-template-columns:1fr 1fr;gap:2mm;flex:none}
   @media print {
     html, body { background: #fff; }
@@ -67,7 +69,7 @@ const cell = (label: string, extra = "") => `<div class="c${extra}"><b>${label}:
 
 const page = (n: number, logo: string, prefix: string) => `<section class="a5">
   <div class="perf">· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·  خط القطع  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·</div>
-  <div class="hd"><div class="br">${logo ? `<img class="logo" src="${logo}" alt="${COMPANY_NAME_AR}">` : ""}<div>${COMPANY_NAME_AR}<small>أمر شغل صيانة</small></div></div><div class="sr"><span class="q" aria-hidden="true"></span><span class="sn">${slipNumber(n, prefix)}</span></div></div>
+  <div class="hd"><div class="br">${logo ? `<img class="logo" src="${logo}" alt="${COMPANY_NAME_AR}">` : ""}<div>${COMPANY_NAME_AR}<small>أمر شغل صيانة</small></div></div><div class="fu"><b>متابعة للورقة رقم:</b><span class="l"></span></div><div class="sr"><span class="q" aria-hidden="true"></span><span class="sn">${slipNumber(n, prefix)}</span></div></div>
   <div class="g3">
     <div class="c"><b>رقم الطلب:</b> <span class="jn" dir="ltr"><i>JOB-</i><span class="l"></span></span></div>
     ${cell("التاريخ")}
@@ -85,7 +87,6 @@ const page = (n: number, logo: string, prefix: string) => `<section class="a5">
   ${PARTS}
   <div class="rs"><span>النتيجة (مربع واحد):</span><span>تم الإصلاح<span class="x"></span></span><span>يحتاج قطع غيار<span class="x"></span></span><span>يحتاج زيارة أخرى<span class="x"></span></span></div>
   <div class="sg"><div><b>اسم العميل وتوقيعه</b></div><div><b>ختم العميل</b></div><div><b>توقيع الفني</b></div></div>
-  <div class="ft"><span>الأصل للتصوير · الكربون للعميل</span><span>لا تُكتب أسعار</span></div>
 </section>`
 
 /** One A5 page per number from `from` to `to`. The caller has already checked the range. */

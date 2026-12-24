@@ -30,9 +30,9 @@ test("the slip has the approved rows and no prices", () => {
   for (const w of ["رقم الطلب", "التاريخ", "العميل", "الفرع", "الماكينة", "الفنيون", "قريب", "متوسط", "بعيد", "خارج القاهرة", "العطل الذي وُجد", "الأعمال التي تمت", "تم الإصلاح", "يحتاج قطع غيار", "يحتاج زيارة أخرى"])
     assert.ok(html.includes(w), w)
   assert.ok(html.includes("MH-0001"))
-  // the only mention is the printed reminder "no prices are written"; there is no price column or field
+  // no price column or field, and (owner, 2026-12-24) no printed reminder about prices either
   assert.ok(!/سعر|price|قيمة|إجمالي|ضريبة/i.test(html))
-  assert.equal((html.match(/أسعار/g) || []).length, 1)
+  assert.equal((html.match(/أسعار/g) || []).length, 0)
 })
 
 const make = () => new FakeDb({ company_settings: [{ setting_key: "job_orders_live", setting_value: "true" }] }) as any

@@ -2,10 +2,11 @@
 
 import { WorkerLinksManager } from "@/components/accounting/worker-links-manager"
 import { BookletPrint } from "@/components/job-orders/booklet-print"
+import { WorkerSlipBooklets } from "@/components/job-orders/worker-slip-booklets"
 import { useI18n } from "@/lib/i18n-context"
 
 // Admin / CEO only (owner request 2026-11-19): the upload links. The booklet list is no longer shown (owner, 2026-12-01:
-// not in use); only the booklet print form, moved here from the job orders screen; the page sits with the admin screens, named «روابط الرفع» so it is not mixed up with the maintenance screens.
+// not in use); only the booklet print form (and, owner 2026-12-24, a booklet of 50 slips per maintenance worker), moved here from the job orders screen; the page sits with the admin screens, named «روابط الرفع» so it is not mixed up with the maintenance screens.
 export function MaintenanceWorkersModule() {
   const { language } = useI18n()
   const ar = language === "ar"
@@ -19,6 +20,7 @@ export function MaintenanceWorkersModule() {
             : "Photo upload links: the invoice link for the maintenance manager, and job-slip links for the workers."}
         </p>
       </div>
+      <WorkerSlipBooklets />
       <BookletPrint />
       <WorkerLinksManager />
     </div>

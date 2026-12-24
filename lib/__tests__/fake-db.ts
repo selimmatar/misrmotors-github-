@@ -70,9 +70,11 @@ const PK: Record<string, string> = {
   attendance_day_notes: "id",
   attendance_raw_requests: "id",
   attendance_advances: "id",
+  job_slip_booklets: "id",
 }
 // Unique constraints; NULLs are distinct (Postgres semantics).
 const UNIQUE: Record<string, string[][]> = {
+  job_slip_booklets: [["initials", "booklet_no"], ["employee_id", "booklet_no"]],
   users: [["email"], ["username"], ["auth_user_id"]],
   inventory: [["product_id", "warehouse_id", "is_returned"]],
   idempotency_log: [["operation_type", "idempotency_key"]],
@@ -109,7 +111,7 @@ const UNIQUE: Record<string, string[][]> = {
 const DEFAULTS: Record<string, Row> = {
   eta_documents: { environment: "real", version: 1 },
 }
-const STAMP_CREATED_AT = new Set(["product_returns", "accounts_receivable", "return_items", "job_orders", "job_order_assignments", "job_order_slip_drafts", "job_order_visits"])
+const STAMP_CREATED_AT = new Set(["product_returns", "accounts_receivable", "return_items", "job_orders", "job_order_assignments", "job_order_slip_drafts", "job_order_visits", "job_slip_booklets"])
 
 export class FakeDb {
   tables: Record<string, Row[]> = {}
