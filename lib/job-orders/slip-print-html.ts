@@ -1,4 +1,5 @@
-// The printable A5 job-slip booklet (phase A1): one page per slip number (MH or the chosen initials), the layout the owner approved.
+// The printable job-slip booklet (phase A1): one page per slip number (MH or the chosen initials), the layout the owner approved.
+// Printed on A3 (owner, 2026-12-24: "we want it big"): the approved A5 design drawn at twice the size, exactly filling A3.
 // Formal Arabic, right to left, no prices anywhere. The worker fills the slip by hand; the manager checks it later.
 // No small print at the bottom (owner, 2026-12-24); the cut line at the top stays. A follow-up visit writes the earlier
 // slip's number in «متابعة لتقرير رقم» at the top (owner, 2026-12-24).
@@ -16,13 +17,13 @@ export const parseSlipPrefix = (value: string | null | undefined): string | null
 export const slipNumber = (n: number, prefix = DEFAULT_SLIP_PREFIX) => `${prefix}-${String(n).padStart(4, "0")}`
 
 const STYLE = `
-  @page { size: 148mm 210mm; margin: 0; }
+  @page { size: A3; margin: 0; }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: #e5e7eb; }
   body { font-family: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif; }
   .toolbar { position: sticky; top: 0; z-index: 2; display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 12px 16px; background: #f3f4f6; border-bottom: 1px solid #d1d5db; font-size: 14px; direction: rtl; }
   .toolbar button { min-height: 44px; padding: 0 20px; font-size: 16px; border-radius: 8px; border: 0; background: #111; color: #fff; cursor: pointer; }
-  .a5{width:148mm;height:210mm;box-sizing:border-box;padding:3mm 6mm 5mm;background:#fff;color:#111;direction:rtl;font-size:7.5pt;line-height:1.2;display:flex;flex-direction:column;gap:1.6mm;overflow:hidden;margin:12px auto;box-shadow:0 1px 3px rgba(0,0,0,.2);break-after:page;page-break-after:always}
+  .a5{zoom:2;width:148.5mm;height:210mm;box-sizing:border-box;padding:3mm 6mm 5mm;background:#fff;color:#111;direction:rtl;font-size:7.5pt;line-height:1.2;display:flex;flex-direction:column;gap:1.6mm;overflow:hidden;margin:12px auto;box-shadow:0 1px 3px rgba(0,0,0,.2);break-after:page;page-break-after:always}
   .a5 .perf{height:5mm;display:flex;align-items:center;justify-content:center;color:#999;font-size:6pt;white-space:nowrap;overflow:hidden;border-bottom:1px dashed #999;flex:none}
   .a5 .hd{display:grid;grid-template-columns:1fr auto 1fr;gap:3mm;align-items:center;border-bottom:.5mm solid #111;padding-bottom:1.2mm;flex:none}
   .a5 .br{display:flex;align-items:center;gap:2mm;font-weight:700;font-size:9.5pt}
@@ -87,7 +88,7 @@ const page = (n: number, logo: string, prefix: string) => `<section class="a5">
   <div class="sg"><div><b>اسم العميل وتوقيعه</b></div><div><b>ختم العميل</b></div><div><b>توقيع الفني</b></div></div>
 </section>`
 
-/** One A5 page per number from `from` to `to`. The caller has already checked the range. */
+/** One A3 page per number from `from` to `to`. The caller has already checked the range. */
 export function jobSlipBookletHtml(input: { from: number; to: number; logoDataUri: string; prefix?: string }): string {
   const prefix = parseSlipPrefix(input.prefix) ?? DEFAULT_SLIP_PREFIX
   const logo = input.logoDataUri.startsWith("data:image/") ? escapeHtml(input.logoDataUri) : ""
@@ -104,7 +105,7 @@ export function jobSlipBookletHtml(input: { from: number; to: number; logoDataUr
 <style>${STYLE}</style>
 </head>
 <body>
-<div class="toolbar"><span>${first} – ${last} · ${pages.length} صفحة</span><button onclick="window.print()">طباعة</button></div>
+<div class="toolbar"><span>${first} – ${last} · ${pages.length} صفحة · مقاس A3</span><button onclick="window.print()">طباعة</button></div>
 ${pages.join("\n")}
 </body>
 </html>`

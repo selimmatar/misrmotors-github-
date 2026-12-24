@@ -194,6 +194,10 @@ test("the slip has no small print at the bottom, a follow-up box at the top, and
   assert.ok(hd.indexOf('class="br"') < hd.indexOf('<span class="sn">AH-0001</span>'))
   assert.ok(hd.indexOf('<span class="sn">AH-0001</span>') < hd.indexOf('<div class="fu">'))
   assert.ok(!html.includes('class="q"'))
+  // printed big on A3: the same design at twice the size (owner, 2026-12-24)
+  assert.ok(html.includes("@page { size: A3; margin: 0; }"))
+  assert.match(html, /\.a5\{zoom:2;width:148\.5mm;height:210mm;/)
+  assert.ok(html.includes("مقاس A3"))
 })
 
 test("the new list: one table, row security on, the same numbers can never be given twice, nothing else touched", () => {
