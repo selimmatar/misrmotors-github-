@@ -6,8 +6,11 @@ import { parseSlipPrefix, slipNumber, DEFAULT_SLIP_PREFIX } from "./slip-print-h
 import type { Actor, Fail } from "./actions"
 
 export const BOOKLET_SLIPS = 50
-/** Letters workers can never take: MH is the shared booklet already printed, MINV the office invoice numbers. */
-export const RESERVED_INITIALS: readonly string[] = [DEFAULT_SLIP_PREFIX, "MINV"]
+/** Letters workers can never take: MH is the shared booklet already printed; the rest start the system's own document
+ *  numbers (office invoices, sales orders, permits, ...), so a slip number never looks like one of them. */
+export const RESERVED_INITIALS: readonly string[] = [
+  DEFAULT_SLIP_PREFIX, "MINV", "SO", "INV", "PO", "DP", "JOB", "PR", "AP", "QT", "GRN", "RET", "PUR", "CN", "TR",
+]
 
 export const bookletRange = (no: number) => ({ from: (no - 1) * BOOKLET_SLIPS + 1, to: no * BOOKLET_SLIPS })
 

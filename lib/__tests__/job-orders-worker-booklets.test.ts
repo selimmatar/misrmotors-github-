@@ -17,6 +17,7 @@ import {
   suggestInitials,
 } from "../job-orders/slip-booklets"
 import { jobSlipBookletHtml } from "../job-orders/slip-print-html"
+import { allows, ruleFor } from "../auth/permissions"
 
 const ROOT = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), "utf8")
@@ -61,6 +62,9 @@ test("planned initials: saved ones stay, a clash takes a third letter, MH is kep
   assert.deepEqual(plan.get(1), { initials: "AH", saved: false, clash: true })
   assert.deepEqual(plan.get(5), { initials: "KF", saved: false, clash: false })
   assert.ok(RESERVED_INITIALS.includes("MH"))
+  for (const p of ["SO", "INV", "PO", "DP", "JOB", "PUR"]) assert.ok(RESERVED_INITIALS.includes(p), p)
+  // a worker whose two letters are a document's letters gets a third one
+  assert.equal(planInitials([{ employeeId: 6, fullName: "طارق رمضان سيد" }], new Map()).get(6)?.initials, "TRS")
 })
 
 const seed = () =>
@@ -157,6 +161,12 @@ const call = async (method: "GET" | "POST", roles: string | null, body?: unknown
 }
 
 test("the route is for the CEO and admin only", async () => {
+  const rule = ruleFor("/api/job-orders/booklets/workers")!
+  for (const m of ["GET", "POST"]) {
+    assert.ok(allows(rule, m, ["ceo"]), m)
+    assert.ok(allows(rule, m, ["admin"]), m)
+    assert.equal(allows(rule, m, ["accountant"]), false, m)
+  }
   useDb(seed())
   assert.equal((await call("GET", "maintenance")).status, 403)
   assert.equal((await call("POST", "accountant", { employeeId: 12, initials: "KF" })).status, 403)
