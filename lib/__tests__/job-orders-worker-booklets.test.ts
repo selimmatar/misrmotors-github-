@@ -189,6 +189,11 @@ test("the slip has no small print at the bottom, a follow-up box at the top, and
   assert.ok(html.includes("خط القطع"))
   assert.ok(html.includes('<div class="fu"><b>متابعة لتقرير رقم:</b><span class="l"></span></div>'))
   assert.ok(html.includes("AH-0001"))
+  // the header reads company name (right), slip number (middle), follow-up box (left); no dummy code square
+  const hd = html.slice(html.indexOf('<div class="hd">'))
+  assert.ok(hd.indexOf('class="br"') < hd.indexOf('<span class="sn">AH-0001</span>'))
+  assert.ok(hd.indexOf('<span class="sn">AH-0001</span>') < hd.indexOf('<div class="fu">'))
+  assert.ok(!html.includes('class="q"'))
 })
 
 test("the new list: one table, row security on, the same numbers can never be given twice, nothing else touched", () => {

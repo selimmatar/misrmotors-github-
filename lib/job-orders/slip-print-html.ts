@@ -24,13 +24,11 @@ const STYLE = `
   .toolbar button { min-height: 44px; padding: 0 20px; font-size: 16px; border-radius: 8px; border: 0; background: #111; color: #fff; cursor: pointer; }
   .a5{width:148mm;height:210mm;box-sizing:border-box;padding:3mm 6mm 5mm;background:#fff;color:#111;direction:rtl;font-size:7.5pt;line-height:1.2;display:flex;flex-direction:column;gap:1.6mm;overflow:hidden;margin:12px auto;box-shadow:0 1px 3px rgba(0,0,0,.2);break-after:page;page-break-after:always}
   .a5 .perf{height:5mm;display:flex;align-items:center;justify-content:center;color:#999;font-size:6pt;white-space:nowrap;overflow:hidden;border-bottom:1px dashed #999;flex:none}
-  .a5 .hd{display:flex;justify-content:space-between;align-items:center;border-bottom:.5mm solid #111;padding-bottom:1.2mm;flex:none}
+  .a5 .hd{display:grid;grid-template-columns:1fr auto 1fr;gap:3mm;align-items:center;border-bottom:.5mm solid #111;padding-bottom:1.2mm;flex:none}
   .a5 .br{display:flex;align-items:center;gap:2mm;font-weight:700;font-size:9.5pt}
   .a5 .logo{height:13mm;width:auto;object-fit:contain}
   .a5 .br small{display:block;font-size:7pt;font-weight:600;color:#333}
-  .a5 .sr{display:flex;align-items:center;gap:2mm}
-  .a5 .fu{display:flex;align-items:flex-end;gap:1mm;width:50mm;height:8mm;padding:0 1.5mm 1.2mm;border:.3mm solid #111;border-radius:.8mm;white-space:nowrap;flex:none}
-  .a5 .q{width:8mm;height:8mm;border:.4mm solid #111;background:repeating-linear-gradient(90deg,#111 0 .8mm,transparent .8mm 1.6mm),repeating-linear-gradient(0deg,#111 0 .8mm,transparent .8mm 1.6mm);opacity:.75}
+  .a5 .fu{display:flex;align-items:flex-end;gap:1mm;width:50mm;height:8mm;padding:0 1.5mm 1.2mm;border:.3mm solid #111;border-radius:.8mm;white-space:nowrap;justify-self:end}
   .a5 .sn{font:700 13pt Inter,Arial,sans-serif;direction:ltr;color:#0f7a5c;border:.5mm solid #0f7a5c;border-radius:1mm;padding:0 2mm}
   .a5 .g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 3mm;flex:none}
   .a5 .c{display:flex;align-items:flex-end;gap:1mm;height:6.5mm;white-space:nowrap}
@@ -69,7 +67,7 @@ const cell = (label: string, extra = "") => `<div class="c${extra}"><b>${label}:
 
 const page = (n: number, logo: string, prefix: string) => `<section class="a5">
   <div class="perf">· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·  خط القطع  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·</div>
-  <div class="hd"><div class="br">${logo ? `<img class="logo" src="${logo}" alt="${COMPANY_NAME_AR}">` : ""}<div>${COMPANY_NAME_AR}<small>أمر شغل صيانة</small></div></div><div class="fu"><b>متابعة لتقرير رقم:</b><span class="l"></span></div><div class="sr"><span class="q" aria-hidden="true"></span><span class="sn">${slipNumber(n, prefix)}</span></div></div>
+  <div class="hd"><div class="br">${logo ? `<img class="logo" src="${logo}" alt="${COMPANY_NAME_AR}">` : ""}<div>${COMPANY_NAME_AR}<small>أمر شغل صيانة</small></div></div><span class="sn">${slipNumber(n, prefix)}</span><div class="fu"><b>متابعة لتقرير رقم:</b><span class="l"></span></div></div>
   <div class="g3">
     <div class="c"><b>رقم الطلب:</b> <span class="jn" dir="ltr"><i>JOB-</i><span class="l"></span></span></div>
     ${cell("التاريخ")}
