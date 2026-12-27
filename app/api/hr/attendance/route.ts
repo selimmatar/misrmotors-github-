@@ -7,9 +7,10 @@ import { runAction } from "@/lib/attendance/actions"
 import { employeeLeave, loadSetting, monthCloseReady, monthRows } from "@/lib/attendance/months"
 import { periodOfDay, cairoParts } from "@/lib/attendance/time"
 import { advancesView, firstMonthChoices } from "@/lib/attendance/advances"
+import { performanceBoard } from "@/lib/attendance/performance-board"
 
 // The CEO's attendance pages (spec 2026-12-22 §5.4): today, the salary period, one employee, and the setup
-// (device, device numbers, check-in links, holidays).
+// (device, device numbers, check-in links, holidays); the performance tab is the CEO's only (spec 2026-12-27).
 export const dynamic = "force-dynamic"
 
 const notReady = () => NextResponse.json({ ready: false })
@@ -35,6 +36,12 @@ export async function GET(request: Request) {
       if (!result) return NextResponse.json({ error: "employee" }, { status: 404 })
       const leave = await employeeLeave(db, result.employee, Number(result.to.slice(0, 4)))
       return NextResponse.json({ ready: true, month, ...result, leave, canDecide: attendanceCeo(request) })
+    }
+    if (view === "performance") {
+      // the performance tab and its money are the owner's only (owner, 2026-12-27: "only I see it")
+      if (!attendanceCeo(request)) return NextResponse.json({ error: "ceo_only" }, { status: 403 })
+      const board = await performanceBoard(db, month, now)
+      return board ? NextResponse.json({ ready: true, ...board }) : NextResponse.json({ error: "month" }, { status: 400 })
     }
     if (view === "salaries") {
       if (!(await monthCloseReady(db))) return NextResponse.json({ ready: true, monthClose: false })

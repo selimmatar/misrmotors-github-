@@ -1,6 +1,7 @@
 // HR › Attendance › Performance (spec 2026-12-27): the score, the money on the worker's paper, the loader, the CEO-only
 // view and the printed paper. Invented names and salaries only: real staff details never go into the repo.
 import test from "node:test"
+import { useDb } from "./route-harness"
 import assert from "node:assert/strict"
 import { FakeDb } from "./fake-db"
 import { loadRange } from "../attendance/board"
@@ -8,6 +9,7 @@ import type { DayResult } from "../attendance/rules"
 import type { Draft, PayLine } from "../attendance/pay"
 import { GRADE_AR, gradeOf, monthScore, paperMoney } from "../attendance/performance"
 import { performanceBoard } from "../attendance/performance-board"
+import { performancePaperHtml } from "../attendance/paper-html"
 
 test("loadRange reads more than 1000 scans (a read is capped at 1000 rows)", async () => {
   const punches: any[] = []
@@ -177,4 +179,83 @@ test("loader: a month that is not YYYY-MM is refused; a month with no attendance
   assert.equal(await performanceBoard(seed(), "december", END), null)
   const early = (await performanceBoard(seed(), "2026-10", END))!
   assert.ok(early.people.every((p) => p.history.every((h) => h.score === null) && p.days.length === 0))
+})
+
+// ---- the CEO-only view and the printed paper ----
+const LOGO = "data:image/png;base64,AAAA"
+const pagesOf = (html: string) => html.split('<section class="pg"').length - 1
+const call = async (route: "view" | "paper", qs: string, roles: string) => {
+  const mod = route === "view" ? await import("../../app/api/hr/attendance/route") : await import("../../app/api/hr/attendance/paper/route")
+  const url = route === "view" ? `http://test.local/api/hr/attendance${qs}` : `http://test.local/api/hr/attendance/paper${qs}`
+  return mod.GET(new Request(url, { headers: { "x-mm-roles": roles } }))
+}
+const withLogo = async <T>(fn: () => Promise<T>) => {
+  const realFetch = globalThis.fetch
+  globalThis.fetch = (async () => new Response(new Uint8Array([1, 2, 3]))) as any
+  try {
+    return await fn()
+  } finally {
+    globalThis.fetch = realFetch
+  }
+}
+
+test("route: only the CEO sees the performance view and the paper; admin gets 403", async () => {
+  useDb(seed())
+  assert.equal((await call("view", "?view=performance&month=2026-12", "admin")).status, 403)
+  assert.equal((await call("paper", "?month=2026-12", "admin")).status, 403)
+  assert.equal((await call("paper", "?month=2026-12", "accountant")).status, 403)
+  const res = await call("view", "?view=performance&month=2026-12", "ceo")
+  assert.equal(res.status, 200)
+  const body: any = await res.json()
+  assert.equal(body.ready, true)
+  assert.deepEqual(body.months.length, 6)
+  // the admin still has the other attendance views
+  assert.equal((await call("view", "?view=period&month=2026-12", "admin")).status, 200)
+})
+
+test("route: the paper for one worker, all workers, a bad month and an unknown worker", async () => {
+  useDb(seed())
+  await withLogo(async () => {
+    const one = await call("paper", "?month=2026-12&employee_id=1", "ceo")
+    assert.equal(one.status, 200)
+    assert.match(one.headers.get("content-type") || "", /text\/html/)
+    assert.equal(one.headers.get("cache-control"), "no-store")
+    const html = await one.text()
+    assert.equal(pagesOf(html), 1)
+    assert.ok(html.includes("Worker One"))
+    assert.ok(!html.includes("Worker Four") && !html.includes("Worker Nine")) // only their own paper
+    assert.ok(html.includes("data:image/png;base64,"))
+    const all = await (await call("paper", "?month=2026-12", "ceo")).text()
+    assert.equal(pagesOf(all), 3)
+    assert.equal((await call("paper", "?month=2026-13", "ceo")).status, 400)
+    assert.equal((await call("paper", "?month=2026-12&employee_id=77", "ceo")).status, 404)
+    assert.equal((await call("paper", "?month=2026-12&employee_id=abc", "ceo")).status, 400)
+  })
+})
+
+test("paper: formal Arabic A4 page with the score, the calendar, the draft money and the rules", async () => {
+  const board = (await performanceBoard(seed(), "2026-12", END))!
+  const html = performancePaperHtml({ board, employeeId: 1, logoDataUri: LOGO })
+  assert.match(html, /<html lang="ar" dir="rtl">/)
+  assert.match(html, /@page \{ size: A4; margin: 0; \}/)
+  for (const w of ["تقرير الأداء الشهري · ديسمبر 2026", "الفترة من 26/11/2026 إلى 25/12/2026", "Operations", "جيد", "70", "الحضور", "الالتزام بالمواعيد",
+    "سجل الحضور اليومي", "مواعيد الحضور", "درجة الأداء خلال 6 أشهر", "الراتب الأساسي", "6,000 ج.م", "− 760 ج.م", "صافي المبلغ", "5,040 ج.م",
+    "المتبقي من السلفة", "3,000 ج.م", "مبدئي — لم تُعتمد رواتب الشهر بعد", "شهر غير مكتمل: تم احتساب 5 من", "طريقة حساب الدرجة", "توقيع الموظف", "اعتماد الإدارة"])
+    assert.ok(html.includes(w), w)
+  assert.ok(html.includes("غياب")) // 21 Dec
+  assert.equal((html.match(/class="dot/g) || []).length, 4) // four arrivals
+  // no rank or team average on a worker's paper
+  assert.ok(!/ترتيب|متوسط الفريق|من أصل/.test(html))
+})
+
+test("paper: names are escaped; no salary means no money table; no attendance yet says so", async () => {
+  const db = seed()
+  db.tables.hr_employees[0].full_name = "A <b>&"
+  const board = (await performanceBoard(db, "2026-12", END))!
+  const html = performancePaperHtml({ board, employeeId: 1, logoDataUri: LOGO })
+  assert.ok(html.includes("A &lt;b&gt;&amp;"))
+  assert.ok(!html.includes("A <b>&"))
+  const nine = performancePaperHtml({ board, employeeId: 9, logoDataUri: LOGO })
+  assert.ok(!nine.includes("المستحقات المالية"))
+  assert.ok(nine.includes("لا توجد بيانات حضور لهذا الشهر بعد."))
 })
