@@ -7,6 +7,7 @@ import type { TripRule } from "../../lib/attendance/trip"
 import type { MonthRow } from "../../lib/attendance/months"
 import type { LeaveBalance } from "../../lib/attendance/leave"
 import type { LineKey } from "../../lib/attendance/pay"
+import type { PerformancePayload } from "./performance-view"
 
 export type TodayPayload = { day: string; rows: TodayRow[] }
 /** trips: field days whose trip time waits for the CEO; canDecide: the caller is the CEO (approve / refuse) */
@@ -53,6 +54,7 @@ export type Loaded =
   | { view: "employee"; data: EmployeePayload }
   | { view: "setup"; data: SetupPayload }
   | { view: "salaries"; data: SalariesPayload | SalariesNotSetUp }
+  | { view: "performance"; data: PerformancePayload }
 
 export interface TodayLine {
   employeeId: number

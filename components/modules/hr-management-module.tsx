@@ -575,7 +575,7 @@ export function HRManagementModule({ userRole }: HRManagementModuleProps) {
         </TabsContent>
 
         <TabsContent value="attendance">
-          {activeTab === "attendance" && <AttendancePanel />}
+          {activeTab === "attendance" && <AttendancePanel ceo={userRole === "ceo"} />}
         </TabsContent>
       </Tabs>
 

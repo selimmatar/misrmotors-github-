@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic"
 const MONTH = /^\d{4}-\d{2}$/
 
 export async function GET(request: Request) {
-  if (!attendanceAllowed(request) || !attendanceCeo(request)) return NextResponse.json({ error: "ceo_only" }, { status: 403 })
+  if (!attendanceAllowed(request) || !attendanceCeo(request)) return NextResponse.json({ error: "forbidden" }, { status: 403 })
   const db = createAdminClient()
   if (!(await attendanceReady(db))) return NextResponse.json({ ready: false })
   const url = new URL(request.url)

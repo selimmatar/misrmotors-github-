@@ -39,7 +39,7 @@ export async function GET(request: Request) {
     }
     if (view === "performance") {
       // the performance tab and its money are the owner's only (owner, 2026-12-27: "only I see it")
-      if (!attendanceCeo(request)) return NextResponse.json({ error: "ceo_only" }, { status: 403 })
+      if (!attendanceCeo(request)) return NextResponse.json({ error: "forbidden" }, { status: 403 })
       const board = await performanceBoard(db, month, now)
       return board ? NextResponse.json({ ready: true, ...board }) : NextResponse.json({ error: "month" }, { status: 400 })
     }

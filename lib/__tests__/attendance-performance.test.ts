@@ -7,9 +7,12 @@ import { FakeDb } from "./fake-db"
 import { loadRange } from "../attendance/board"
 import type { DayResult } from "../attendance/rules"
 import type { Draft, PayLine } from "../attendance/pay"
-import { GRADE_AR, gradeOf, monthScore, paperMoney } from "../attendance/performance"
+import { GRADE_AR, gradeOf, monthScore, paperMoney, type MonthScore } from "../attendance/performance"
 import { performanceBoard } from "../attendance/performance-board"
 import { performancePaperHtml } from "../attendance/paper-html"
+import { attendancePct, calendarCells, monthTotals, ranking, ringDash, sparkPath, teamAverage } from "../../components/attendance/performance-view"
+import fs from "node:fs"
+import path from "node:path"
 
 test("loadRange reads more than 1000 scans (a read is capped at 1000 rows)", async () => {
   const punches: any[] = []
@@ -258,4 +261,43 @@ test("paper: names are escaped; no salary means no money table; no attendance ye
   const nine = performancePaperHtml({ board, employeeId: 9, logoDataUri: LOGO })
   assert.ok(!nine.includes("المستحقات المالية"))
   assert.ok(nine.includes("لا توجد بيانات حضور لهذا الشهر بعد."))
+})
+
+// ---- the screen's helpers ----
+const REPO = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
+const sc = (score: number, extra: Partial<MonthScore> = {}): MonthScore => ({
+  counted: 20, workdays: 20, attended: 20, excused: 0, absent: 0, missing: 0, lateDays: 0, lateMinutes: 0, earlyMinutes: 0, extraMinutes: 0,
+  parts: { attendance: 50, onTime: 30, overtime: 0 }, score, grade: gradeOf(score), partial: false, ...extra,
+})
+const who = (employeeId: number, name: string, scores: (number | null)[]) => ({ employeeId, name, history: scores.map((v, i) => ({ month: `2026-0${i + 1}`, score: v === null ? null : sc(v) })) })
+
+test("screen helpers: ring, line with gaps, Saturday-first calendar", () => {
+  assert.equal(ringDash(50, 200), "100.0 200")
+  assert.equal(ringDash(null, 200), "0 200")
+  assert.equal(sparkPath([0, 50, 100], 100, 40, 0, 100), "M0.0 40.0 L50.0 20.0 L100.0 0.0")
+  assert.equal(sparkPath([10, null, 30, 40], 30, 10, 0, 40), "M0.0 7.5 M20.0 2.5 L30.0 0.0") // a month with no data breaks the line
+  assert.equal(sparkPath([null, null], 30, 10), "")
+  // 26 Nov 2026 is a Thursday: five empty cells (Saturday → Wednesday) before it
+  const cells = calendarCells([{ day: "2026-11-26" }, { day: "2026-11-27" }])
+  assert.deepEqual(cells.map((c) => c?.day ?? null), [null, null, null, null, null, "2026-11-26", "2026-11-27"])
+})
+
+test("screen helpers: team average and ranking skip months with no data", () => {
+  const people = [who(1, "B", [80, null]), who(2, "A", [90, 70]), who(3, "C", [null, null])]
+  assert.equal(teamAverage(people, 0), 85)
+  assert.equal(teamAverage(people, 1), 70)
+  assert.equal(teamAverage([who(3, "C", [null])], 0), null)
+  assert.deepEqual(ranking(people, 0).map((p) => p.employeeId), [2, 1, 3]) // no score last
+  assert.equal(attendancePct(sc(80, { counted: 25, excused: 2, attended: 22 })), 96)
+  assert.equal(attendancePct(null), null)
+  const totals = monthTotals([{ ...who(1, "B", [80]), history: [{ month: "2026-01", score: sc(80, { lateMinutes: 30, extraMinutes: 120, absent: 1 }) }] }, who(2, "A", [null])], 0)
+  assert.deepEqual(totals, { lateMinutes: 30, extraMinutes: 120, absent: 1, attendancePct: 100, people: 1 })
+})
+
+test("panel: the Performance tab is shown only to the CEO", () => {
+  const panel = fs.readFileSync(path.join(REPO, "components/attendance/attendance-panel.tsx"), "utf8")
+  assert.match(panel, /export function AttendancePanel\(\{ ceo = false \}: \{ ceo\?: boolean \}\)/)
+  assert.match(panel, /\{ceo && <TabsTrigger value="performance">/)
+  const hr = fs.readFileSync(path.join(REPO, "components/modules/hr-management-module.tsx"), "utf8")
+  assert.match(hr, /<AttendancePanel ceo=\{userRole === "ceo"\} \/>/)
 })

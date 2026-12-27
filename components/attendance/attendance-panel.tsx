@@ -12,6 +12,7 @@ import type { PunchView } from "@/lib/attendance/board"
 import type { DayResult, PeriodSummary } from "@/lib/attendance/rules"
 import { clock24, dayChoices, dayFromDmy, dmyFromDay, lateLabel, monthLines, periodLine, problemsFirst, todayCounts, todayLine, tripWords, type EmployeePayload, type MonthLine, type TodayLine, type Loaded, type PeriodPayload, type SetupPayload, type TodayPayload } from "./view"
 import { Salaries } from "./salaries"
+import { Performance } from "./performance"
 
 // The CEO's attendance (spec 2026-12-22 §5.4): today, the salary period, one employee's month, and the setup.
 // CEO and admin only: the routes refuse everyone else.
@@ -210,11 +211,12 @@ function TripsWaiting({ data, open, send, L, lang }: { data: PeriodPayload; open
   )
 }
 
-export function AttendancePanel() {
+/** `ceo`: the signed-in role is CEO; only then is the Performance tab shown (the API refuses everyone else too). */
+export function AttendancePanel({ ceo = false }: { ceo?: boolean }) {
   const { language } = useI18n()
   const lang: Lang = language === "ar" ? "ar" : "en"
   const L: Say = (en, ar) => (lang === "ar" ? ar : en)
-  const [tab, setTab] = useState<"today" | "period" | "salaries" | "setup">("today")
+  const [tab, setTab] = useState<"today" | "period" | "salaries" | "performance" | "setup">("today")
   const [month, setMonth] = useState(thisMonth())
   const [employeeId, setEmployeeId] = useState<number | null>(null)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
@@ -323,6 +325,7 @@ export function AttendancePanel() {
             <TabsTrigger value="today">{L("Today", "اليوم")}</TabsTrigger>
             <TabsTrigger value="period">{L("This month", "الشهر")}</TabsTrigger>
             <TabsTrigger value="salaries">{L("Salaries", "الرواتب")}</TabsTrigger>
+            {ceo && <TabsTrigger value="performance">{L("Performance", "الأداء")}</TabsTrigger>}
             <TabsTrigger value="setup">{L("Setup", "الإعداد")}</TabsTrigger>
           </TabsList>
           <TabsContent value="today" className="space-y-3">
@@ -351,6 +354,18 @@ export function AttendancePanel() {
               </>
             )}
           </TabsContent>
+          {ceo && (
+            <TabsContent value="performance" className="space-y-3">
+              {loaded?.view === "performance" ? (
+                <Performance data={loaded.data} bar={monthBar(loaded.data)} L={L} lang={lang} />
+              ) : (
+                <>
+                  {monthBar(null)}
+                  {waiting}
+                </>
+              )}
+            </TabsContent>
+          )}
           <TabsContent value="setup" className="space-y-4">
             {loaded?.view === "setup" ? <Setup data={loaded.data} send={send} L={L} lang={lang} newLink={newLink} setNewLink={setNewLink} /> : waiting}
           </TabsContent>
