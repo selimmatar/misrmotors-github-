@@ -1,5 +1,6 @@
 // The printable job-slip booklet (phase A1): one page per slip number (MH or the chosen initials), the layout the owner approved.
 // Printed on A3 (owner, 2026-12-24: "we want it big"): the approved A5 design drawn at twice the size, exactly filling A3.
+// On screen it stays at the A5 size, so on a phone the page and the print button stay in view (owner, 2026-12-27).
 // Formal Arabic, right to left, no prices anywhere. The worker fills the slip by hand; the manager checks it later.
 // No small print at the bottom (owner, 2026-12-24); the cut line at the top stays. A follow-up visit writes the earlier
 // slip's number in «متابعة لتقرير رقم» at the top (owner, 2026-12-24).
@@ -21,9 +22,9 @@ const STYLE = `
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: #e5e7eb; }
   body { font-family: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif; }
-  .toolbar { position: sticky; top: 0; z-index: 2; display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 12px 16px; background: #f3f4f6; border-bottom: 1px solid #d1d5db; font-size: 14px; direction: rtl; }
-  .toolbar button { min-height: 44px; padding: 0 20px; font-size: 16px; border-radius: 8px; border: 0; background: #111; color: #fff; cursor: pointer; }
-  .a5{zoom:2;width:148.5mm;height:210mm;box-sizing:border-box;padding:3mm 6mm 5mm;background:#fff;color:#111;direction:rtl;font-size:7.5pt;line-height:1.2;display:flex;flex-direction:column;gap:1.6mm;overflow:hidden;margin:12px auto;box-shadow:0 1px 3px rgba(0,0,0,.2);break-after:page;page-break-after:always}
+  .toolbar { position: sticky; top: 0; z-index: 2; display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 12px 16px; background: #f3f4f6; border-bottom: 1px solid #d1d5db; font-size: 16px; min-width: 148.5mm; direction: rtl; }
+  .toolbar button { min-height: 48px; padding: 0 28px; font-size: 18px; font-weight: 700; border-radius: 8px; border: 0; background: #111; color: #fff; cursor: pointer; }
+  .a5{width:148.5mm;height:210mm;box-sizing:border-box;padding:3mm 6mm 5mm;background:#fff;color:#111;direction:rtl;font-size:7.5pt;line-height:1.2;display:flex;flex-direction:column;gap:1.6mm;overflow:hidden;margin:12px auto;box-shadow:0 1px 3px rgba(0,0,0,.2);break-after:page;page-break-after:always}
   .a5 .perf{height:5mm;display:flex;align-items:center;justify-content:center;color:#999;font-size:6pt;white-space:nowrap;overflow:hidden;border-bottom:1px dashed #999;flex:none}
   .a5 .hd{display:grid;grid-template-columns:1fr auto 1fr;gap:3mm;align-items:center;border-bottom:.5mm solid #111;padding-bottom:1.2mm;flex:none}
   .a5 .br{display:flex;align-items:center;gap:2mm;font-weight:700;font-size:9.5pt}
@@ -50,7 +51,7 @@ const STYLE = `
   @media print {
     html, body { background: #fff; }
     .toolbar { display: none; }
-    .a5 { margin: 0; box-shadow: none; }
+    .a5 { margin: 0; box-shadow: none; zoom: 2; }
     .a5:last-of-type { break-after: auto; page-break-after: auto; }
   }
 `

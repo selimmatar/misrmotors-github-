@@ -196,7 +196,14 @@ test("the slip has no small print at the bottom, a follow-up box at the top, and
   assert.ok(!html.includes('class="q"'))
   // printed big on A3: the same design at twice the size (owner, 2026-12-24)
   assert.ok(html.includes("@page { size: A3; margin: 0; }"))
-  assert.match(html, /\.a5\{zoom:2;width:148\.5mm;height:210mm;/)
+  assert.match(html, /\.a5\{width:148\.5mm;height:210mm;/)
+  // twice the size only on paper; on screen it stays small so a phone keeps the page and the print button in view
+  assert.ok(html.slice(html.indexOf("@media print")).includes(".a5 { margin: 0; box-shadow: none; zoom: 2; }"))
+  assert.ok(!/\.a5\{[^}]*zoom/.test(html))
+  // the bar with the print button is as wide as the page, with a big button
+  assert.match(html, /\.toolbar \{[^}]*min-width: 148\.5mm;/)
+  assert.match(html, /\.toolbar button \{ min-height: 48px;/)
+  assert.ok(html.includes('<button onclick="window.print()">طباعة</button>'))
   assert.ok(html.includes("مقاس A3"))
 })
 
