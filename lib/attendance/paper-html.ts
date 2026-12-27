@@ -15,7 +15,7 @@ const RING = 251.3 // 2π × 40
 export const monthAr = (month: string) => `${MONTHS_AR[Number(month.slice(5, 7)) - 1] ?? ""} ${month.slice(0, 4)}`
 const dmy = (day: string) => `${Number(day.slice(8, 10))}/${Number(day.slice(5, 7))}/${day.slice(0, 4)}`
 const egp = (v: number) => {
-  const s = Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 })
+  const s = Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 })
   return `${v < 0 ? "− " : ""}${s} ج.م`
 }
 const hours = (minutes: number) => {
@@ -39,7 +39,8 @@ function cell(d: PerfDay): { cls: string; text: string } {
     case "absent":
       return { cls: "c-abs", text: "غياب" }
     case "late":
-      return { cls: "c-late", text: `تأخير ${d.lateMinutes}د` }
+      // a "late" day can come from leaving early alone: say which
+      return { cls: "c-late", text: d.lateMinutes > 0 ? `تأخير ${d.lateMinutes}د` : "انصراف مبكر" }
     case "on_time":
       return { cls: d.extraMinutes > 0 ? "c-ot" : "c-ok", text: "في الموعد" }
     case "missing_in":
@@ -60,12 +61,15 @@ function calendar(days: PerfDay[]): string {
     ...days.map((d, i) => {
       const c = cell(d)
       const n = i === 0 || d.day.endsWith("-01") ? `${Number(d.day.slice(8, 10))}/${Number(d.day.slice(5, 7))}` : String(Number(d.day.slice(8, 10)))
-      // overtime hours sit beside the day number, so the words always fit the cell
-      const ot = d.extraMinutes > 0 ? `<em>+${hours(d.extraMinutes)}س</em>` : ""
+      // overtime hours, and the minutes of a day late only from leaving early, sit beside the day number, so the
+      // words always fit the cell
+      const ot =
+        d.extraMinutes > 0 ? `<em>+${hours(d.extraMinutes)}س</em>` : d.status === "late" && d.lateMinutes === 0 && d.earlyMinutes > 0 ? `<em>${d.earlyMinutes}د</em>` : ""
       return `<div class="cd ${c.cls}"><div class="cn"><b>${n}</b>${ot}</div><span>${c.text}</span></div>`
     }),
   ]
-  return `<div class="box cal"><div class="hd2"><h2>سجل الحضور اليومي</h2><div class="lg">
+  const six = cells.length > 35 ? " six" : ""
+  return `<div class="box cal${six}"><div class="hd2"><h2>سجل الحضور اليومي</h2><div class="lg">
 <span><i class="c-ok"></i>في الموعد</span><span><i class="c-ot"></i>مع عمل إضافي (+ساعات)</span><span><i class="c-late"></i>تأخير (بالدقائق)</span><span><i class="c-leave"></i>إجازة</span><span><i class="c-abs"></i>غياب</span></div></div>
 <div class="grid7">${WEEK_AR.map((w) => `<span class="wd">${w}</span>`).join("")}${cells.join("")}</div></div>`
 }
@@ -135,7 +139,7 @@ function moneyBox(p: PersonPerformance, month: string): string {
     .join("")
   const owed = p.advanceLeft > 0 ? `<tr><th scope="row">المتبقي من السلفة</th><td>${egp(p.advanceLeft)}</td></tr>` : ""
   const draft = p.money.approved ? "" : `<p class="draft">مبدئي — لم تُعتمد رواتب الشهر بعد</p>`
-  return `<div class="box money"><h2>المستحقات المالية · ${MONTHS_AR[Number(month.slice(5, 7)) - 1]}</h2>${draft}<table class="m"><tbody>${rows}${owed}</tbody></table></div>`
+  return `<div class="box money"><h2>المستحقات المالية · ${MONTHS_AR[Number(month.slice(5, 7)) - 1]}</h2>${draft}<table class="m${p.money.rows.length + (owed ? 1 : 0) > 7 ? " tight" : ""}"><tbody>${rows}${owed}</tbody></table></div>`
 }
 
 const RULES = `<div class="box rules"><h2>طريقة حساب الدرجة</h2>
@@ -170,7 +174,7 @@ html, body { margin: 0; padding: 0; background: #e5e7eb; }
 body { font-family: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, Arial, sans-serif; color: #1b222c; }
 .toolbar { position: sticky; top: 0; z-index: 2; display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 12px 16px; background: #f3f4f6; border-bottom: 1px solid #d1d5db; font-size: 16px; direction: rtl; }
 .toolbar button { min-height: 48px; padding: 0 28px; font-size: 18px; font-weight: 700; border-radius: 8px; border: 0; background: #111; color: #fff; cursor: pointer; }
-.pg { width: 794px; height: 1123px; margin: 12px auto; padding: 36px 44px; background: #fff; display: flex; flex-direction: column; gap: 10px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.2); break-after: page; page-break-after: always; direction: rtl; }
+.pg { width: 794px; height: 1123px; margin: 12px auto; padding: 36px 44px; background: #fff; display: flex; flex-direction: column; gap: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,.2); break-after: page; page-break-after: always; direction: rtl; }
 h1 { margin: 0; font-size: 22px; font-weight: 700; }
 h2 { margin: 0; font-size: 15px; font-weight: 700; }
 .box { border: 1px solid #c9d0da; border-radius: 10px; padding: 10px 12px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -209,8 +213,10 @@ h2 { margin: 0; font-size: 15px; font-weight: 700; }
 .lg i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .grid7 { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .wd { font-size: 12px; font-weight: 600; text-align: center; color: #3d4654; }
-.cd { min-height: 38px; border-radius: 6px; padding: 3px 6px; display: flex; flex-direction: column; justify-content: space-between; font-size: 12px; line-height: 16px; }
+.cd { min-height: 38px; border-radius: 6px; padding: 3px 4px; display: flex; flex-direction: column; justify-content: space-between; font-size: 12px; line-height: 16px; }
 .cd span { white-space: nowrap; overflow: hidden; }
+.six .grid7 { gap: 3px; }
+.six .cd { min-height: 30px; padding: 1px 4px; line-height: 14px; }
 .cn { display: flex; justify-content: space-between; align-items: baseline; }
 .cn em { font-style: normal; font-weight: 700; font-size: 12px; }
 .c-ok { background: #dbe9fb; border: 1px solid #9db4d4; }
@@ -241,6 +247,7 @@ h2 { margin: 0; font-size: 15px; font-weight: 700; }
 .m th { text-align: right; font-weight: 500; width: 60%; }
 .m td { text-align: left; white-space: nowrap; }
 .m tr:last-child th, .m tr:last-child td { border-bottom: 0; }
+.m.tight th, .m.tight td { padding: 2px 8px; }
 .m tr.net th, .m tr.net td { font-weight: 700; border-top: 1.5px solid #1b222c; }
 .rules { font-size: 12px; line-height: 18px; gap: 4px; }
 .rules p { margin: 0; }

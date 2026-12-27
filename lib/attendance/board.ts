@@ -125,7 +125,8 @@ export async function loadRange(db: any, from: string, to: string, employeeIds?:
   const end = cairoDayRange(to).to
   // A read is capped at 1000 rows: a busy month has more scans, so they are read page by page (in a stable order).
   const rows: any[] = []
-  for (let from = 0; ; from += SCAN_PAGE) {
+  const seen = new Set<number>() // a scan added while reading can shift a page: it is never kept twice
+  for (let offset = 0; ; offset += SCAN_PAGE) {
     let q = db
       .from("attendance_punches")
       .select("id, employee_id, source, punched_at, direction, lat, lng, accuracy_m, photo_path, reason, cancelled_at")
@@ -133,8 +134,8 @@ export async function loadRange(db: any, from: string, to: string, employeeIds?:
       .lte("punched_at", end)
       .not("employee_id", "is", null)
     if (employeeIds) q = q.in("employee_id", employeeIds)
-    const page: any[] = must(await q.order("punched_at", { ascending: true }).order("id", { ascending: true }).range(from, from + SCAN_PAGE - 1)) ?? []
-    rows.push(...page)
+    const page: any[] = must(await q.order("punched_at", { ascending: true }).order("id", { ascending: true }).range(offset, offset + SCAN_PAGE - 1)) ?? []
+    for (const r of page) if (!seen.has(Number(r.id))) (seen.add(Number(r.id)), rows.push(r))
     if (page.length < SCAN_PAGE) break
   }
   const punches = new Map<number, PunchView[]>()

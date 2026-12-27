@@ -163,6 +163,29 @@ export async function advancesView(db: any, month: string, draftParts?: Map<numb
     .sort((x, y) => Number(x.status !== "active") - Number(y.status !== "active") || x.givenOn.localeCompare(y.givenOn) || x.id - y.id)
 }
 
+/**
+ * For the worker's monthly paper (spec 2026-12-27): what each employee still owes on their advances once `month`'s
+ * installments are paid, as of that month. Approved months before it count, then `month`'s own installments
+ * (`installments`: advance id → amount, from its draft or its frozen lines). Advances given after the month, or stopped
+ * by its end, are left out. Null when the table is not there yet.
+ */
+export async function advanceOwedAfter(db: any, month: string, installments: Map<number, number>): Promise<Map<number, number> | null> {
+  const period = salaryPeriod(month)
+  const advances = await loadAdvances(db)
+  if (!advances || !period) return advances ? new Map() : null
+  const taken = await loadTaken(db, [...new Set(advances.map((a) => a.employeeId))])
+  const before = new Map<number, number>()
+  for (const t of taken) if (t.approved && t.month < month) for (const [id, v] of t.byId) before.set(id, (before.get(id) ?? 0) + cents(v))
+  const out = new Map<number, number>()
+  for (const a of advances) {
+    if (a.givenOn > period.to || (a.cancelledAt && String(a.cancelledAt).slice(0, 10) <= period.to)) continue
+    const left = cents(a.amount) - (before.get(a.id) ?? 0) - cents(installments.get(a.id) ?? 0)
+    if (left > 0) out.set(a.employeeId, (out.get(a.employeeId) ?? 0) + left)
+  }
+  for (const [k, v] of out) out.set(k, v / 100)
+  return out
+}
+
 const yearBefore = (month: string) => salaryPeriod(nextMonth(month, -12))!.from
 
 const nextMonth = (month: string, by: number) => {

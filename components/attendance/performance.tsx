@@ -164,6 +164,7 @@ export function Performance({ data, bar, L, lang }: { data: PerformancePayload; 
     const bits = [`${p.name} · ${d.day}`, L(l.en, l.ar)]
     if (d.inAt !== null) bits.push(`${L("in", "حضور")} ${clock(d.inAt)}`)
     if (d.lateMinutes) bits.push(`${L("late", "تأخير")} ${d.lateMinutes} ${L("min", "د")}`)
+    if (d.earlyMinutes) bits.push(`${L("left early", "انصراف مبكر")} ${d.earlyMinutes} ${L("min", "د")}`)
     if (d.extraMinutes) bits.push(`${L("overtime", "إضافي")} ${hours(d.extraMinutes)} ${L("h", "س")}`)
     return bits.join(" · ")
   }
@@ -307,7 +308,13 @@ export function Performance({ data, bar, L, lang }: { data: PerformancePayload; 
                     <span>{Number(d.day.slice(8, 10))}</span>
                     {d.extraMinutes > 0 && <span>+{hours(d.extraMinutes)}{L("h", "س")}</span>}
                   </div>
-                  <div className="truncate">{d.status === "late" ? `${L("Late", "تأخير")} ${d.lateMinutes}${L("m", "د")}` : L(look(d.status, 0).en, look(d.status, 0).ar)}</div>
+                  <div className="truncate">
+                    {d.status === "late"
+                      ? d.lateMinutes > 0
+                        ? `${L("Late", "تأخير")} ${d.lateMinutes}${L("m", "د")}`
+                        : `${L("Left early", "انصراف مبكر")} ${d.earlyMinutes}${L("m", "د")}`
+                      : L(look(d.status, 0).en, look(d.status, 0).ar)}
+                  </div>
                 </div>
               ) : (
                 <div key={`b${k}`} />

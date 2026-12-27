@@ -37,8 +37,8 @@ const dayN = (n: number) => `2026-12-${String(n).padStart(2, "0")}`
 test("score parts: attendance 50, on time 30, overtime 20", () => {
   const days: DayResult[] = [
     ...Array.from({ length: 20 }, (_, i) => blank(dayN(i + 1), "on_time", { inAt: 535 })),
-    blank(dayN(21), "late", { lateMinutes: 35 }),
-    blank(dayN(22), "late", { lateMinutes: 25 }),
+    blank(dayN(21), "late", { lateMinutes: 35, lateBand: 0.5 }),
+    blank(dayN(22), "late", { lateMinutes: 25, lateBand: 0.25 }),
     blank(dayN(23), "leave"),
     blank(dayN(24), "sick"),
     blank(dayN(25), "absent"),
@@ -64,10 +64,10 @@ test("all leave keeps the full attendance part", () => {
 })
 
 test("caps: on time never below 0, overtime never above 20", () => {
-  const s = monthScore([blank(dayN(1), "late", { lateMinutes: 900 })], 15 * 60, true)!
+  const s = monthScore([blank(dayN(1), "late", { lateMinutes: 900, lateBand: 0.5 })], 15 * 60, true)!
   assert.equal(s.parts.onTime, 0)
   assert.equal(s.parts.overtime, 20)
-  const early = monthScore([blank(dayN(1), "on_time", { earlyMinutes: 40 })], 0, true)!
+  const early = monthScore([blank(dayN(1), "late", { earlyMinutes: 40, earlyBand: 0.25 })], 0, true)!
   assert.equal(early.parts.onTime, 26) // leaving early costs the same as coming late
 })
 
@@ -172,7 +172,7 @@ test("loader: money from the salary draft, no salary means no money, advance sti
   assert.equal(one.money!.net, 6000 + 500 - 200 - 660 - 100 - 500)
   assert.equal(one.money!.approved, false)
   assert.deepEqual(one.money!.rows.map((r) => [r.key, r.amount]), [["basic", 6000], ["allowances", 500], ["attendance", -200], ["insurance_tax", -760], ["advance", -500], ["net", 5040]])
-  assert.equal(one.advanceLeft, 3000) // nothing approved yet; the cancelled one is not owed
+  assert.equal(one.advanceLeft, 2500) // 3000 less this month's 500; the cancelled one is not owed
   assert.equal(board.people.find((p) => p.employeeId === 9)!.money, null)
   assert.ok(board.people.find((p) => p.employeeId === 4)!.money)
 })
@@ -243,7 +243,7 @@ test("paper: formal Arabic A4 page with the score, the calendar, the draft money
   assert.match(html, /@page \{ size: A4; margin: 0; \}/)
   for (const w of ["تقرير الأداء الشهري · ديسمبر 2026", "الفترة من 26/11/2026 إلى 25/12/2026", "Operations", "جيد", "70", "الحضور", "الالتزام بالمواعيد",
     "سجل الحضور اليومي", "مواعيد الحضور", "درجة الأداء خلال 6 أشهر", "الراتب الأساسي", "6,000 ج.م", "− 760 ج.م", "صافي المبلغ", "5,040 ج.م",
-    "المتبقي من السلفة", "3,000 ج.م", "مبدئي — لم تُعتمد رواتب الشهر بعد", "شهر غير مكتمل: تم احتساب 5 من", "طريقة حساب الدرجة", "توقيع الموظف", "اعتماد الإدارة"])
+    "المتبقي من السلفة", "2,500 ج.م", "مبدئي — لم تُعتمد رواتب الشهر بعد", "شهر غير مكتمل: تم احتساب 5 من", "طريقة حساب الدرجة", "توقيع الموظف", "اعتماد الإدارة"])
     assert.ok(html.includes(w), w)
   assert.ok(html.includes("غياب")) // 21 Dec
   assert.equal((html.match(/class="dot/g) || []).length, 4) // four arrivals
@@ -300,4 +300,77 @@ test("panel: the Performance tab is shown only to the CEO", () => {
   assert.match(panel, /\{ceo && <TabsTrigger value="performance">/)
   const hr = fs.readFileSync(path.join(REPO, "components/modules/hr-management-module.tsx"), "utf8")
   assert.match(hr, /<AttendancePanel ceo=\{userRole === "ceo"\} \/>/)
+})
+
+// ---- review fixes ----
+test("on time counts only what the salary rules count: no grace minutes, no permission days, no absent days", () => {
+  const days: DayResult[] = [
+    blank(dayN(1), "on_time", { lateMinutes: 10 }), // 09:10, inside the 15-minute grace
+    blank(dayN(2), "on_time", { lateMinutes: 120, permission: true }), // approved permission
+    blank(dayN(3), "absent", { lateMinutes: 210, lateBand: 0.5 }), // after 12:00 is an absence, not lateness too
+    blank(dayN(4), "late", { lateMinutes: 25, lateBand: 0.25 }),
+    blank(dayN(5), "on_time", { earlyMinutes: 10 }), // left 15:50, inside the grace
+    blank(dayN(6), "late", { earlyMinutes: 30, earlyBand: 0.25 }), // left 15:30
+  ]
+  const s = monthScore(days, 0, true)!
+  assert.equal(s.lateMinutes, 25)
+  assert.equal(s.earlyMinutes, 30)
+  assert.equal(s.lateDays, 1)
+  assert.equal(s.parts.onTime, Math.round(30 - 55 / 10))
+})
+
+test("paper: a day late only from leaving early says so; dots are orange only on late days", async () => {
+  const db = seed()
+  // Worker One on 23 Dec: 09:10 (inside the grace) and leaves 15:00
+  db.tables.attendance_punches = db.tables.attendance_punches.filter((p: any) => !p.punched_at.startsWith("2026-12-23"))
+  db.tables.attendance_punches.push(scan(90, 1, "2026-12-23T07:10:00Z"), scan(91, 1, "2026-12-23T13:00:00Z"))
+  const board = (await performanceBoard(db, "2026-12", END))!
+  const d23 = board.people.find((p) => p.employeeId === 1)!.days.find((d) => d.day === "2026-12-23")!
+  assert.deepEqual([d23.status, d23.lateMinutes, d23.earlyMinutes], ["late", 0, 60]) // grace minutes are not lateness
+  const html = performancePaperHtml({ board, employeeId: 1, logoDataUri: LOGO })
+  assert.match(html, /<b>23<\/b><em>60د<\/em><\/div><span>انصراف مبكر<\/span>/)
+  assert.ok(!html.includes("تأخير 0د"))
+  assert.equal((html.match(/class="dot late"/g) || []).length, 0)
+})
+
+test("loader: someone who left before the chosen period is not listed or printed", async () => {
+  const db = seed()
+  db.tables.hr_employees.push({ employee_id: 15, full_name: "Worker Gone", employment_status: "terminated", hire_date: "2024-01-01", termination_date: "2026-09-10" })
+  const board = (await performanceBoard(db, "2026-12", END))!
+  assert.ok(!board.people.some((p) => p.employeeId === 15))
+  // still listed for a month they worked in
+  const sept = (await performanceBoard(db, "2026-09", END))!
+  assert.ok(sept.people.some((p) => p.employeeId === 15))
+})
+
+test("loader: the advance still owed is as of the chosen month, after its installment", async () => {
+  const db = seed()
+  // an advance given in February 2027 is not owed on December's paper
+  db.tables.attendance_advances.push({ id: 3, employee_id: 1, amount: 1000, installment: 100, first_month: "2027-03", given_on: "2027-02-10" })
+  const board = (await performanceBoard(db, "2026-12", END))!
+  assert.equal(board.people.find((p) => p.employeeId === 1)!.advanceLeft, 2500) // 3000 − December's 500
+})
+
+test("paper money: an unknown line still adds up to the net; amounts keep two decimals", () => {
+  const lines = [{ key: "basic", amount: 1000 }, { key: "future_kind", amount: 28.8 }] as unknown as PayLine[]
+  const rows = paperMoney({ lines, net: 1028.8 } as Draft)
+  const body = rows.filter((r) => r.key !== "net").reduce((s, r) => s + Math.round(r.amount * 100), 0) / 100
+  assert.equal(body, 1028.8)
+})
+
+test("loadRange: a scan added during a paged read is never listed twice", async () => {
+  const punches: any[] = []
+  for (let i = 0; i < 1500; i++) punches.push(scan(i + 1, 1, new Date(Date.UTC(2026, 11, 1, 6) + i * 60000).toISOString()))
+  const db = new FakeDb({ attendance_punches: punches, attendance_day_notes: [], attendance_holidays: [], attendance_settings: [] })
+  db.maxRows = 1000
+  let reads = 0
+  const from = db.from.bind(db)
+  db.from = (table: string) => {
+    // a back-dated manual scan arrives between the first and the second page
+    if (table === "attendance_punches" && ++reads === 2) db.tables.attendance_punches.push(scan(5000, 1, "2026-11-27T07:00:00Z"))
+    return from(table)
+  }
+  const data = await loadRange(db, "2026-11-26", "2026-12-25")
+  const ids = data.punches.get(1)!.map((p) => p.id)
+  assert.equal(new Set(ids).size, ids.length)
 })

@@ -39,6 +39,11 @@ const COUNTED: DayStatus[] = ["on_time", "late", "absent", "leave", "sick", "exc
 const ATTENDED: DayStatus[] = ["on_time", "late", "missing_in", "missing_out"]
 const EXCUSED: DayStatus[] = ["leave", "sick", "excused"]
 
+/** The late minutes that count: only past the 15-minute grace (a late step), never on a permission day or an absence. */
+export const countedLate = (d: DayResult) => (d.status !== "absent" && d.lateBand > 0 ? d.lateMinutes : 0)
+/** The early-leaving minutes that count, the same way. */
+export const countedEarly = (d: DayResult) => (d.status !== "absent" && d.earlyBand > 0 ? d.earlyMinutes : 0)
+
 /**
  * One salary period's score; null when no working day counts yet (never 0 or 100 for "no data").
  * `extraMinutes` is the period's overtime as the salary counts it (summarisePeriod), Fridays and holidays included.
@@ -49,8 +54,9 @@ export function monthScore(days: DayResult[], extraMinutes: number, periodEnded:
   const has = (list: DayStatus[]) => counted.filter((d) => list.includes(d.status)).length
   const attended = has(ATTENDED)
   const excused = has(EXCUSED)
-  const lateMinutes = counted.reduce((s, d) => s + d.lateMinutes, 0)
-  const earlyMinutes = counted.reduce((s, d) => s + d.earlyMinutes, 0)
+  // the minutes the salary rules count: inside the grace, on a permission day or on an absence they are not lateness
+  const lateMinutes = counted.reduce((s, d) => s + countedLate(d), 0)
+  const earlyMinutes = counted.reduce((s, d) => s + countedEarly(d), 0)
   const expected = counted.length - excused
   const parts = {
     attendance: Math.round(PERF.attendance * (expected > 0 ? Math.min(1, attended / expected) : 1)),
@@ -66,7 +72,7 @@ export function monthScore(days: DayResult[], extraMinutes: number, periodEnded:
     excused,
     absent: has(["absent"]),
     missing: has(["missing_in", "missing_out"]),
-    lateDays: counted.filter((d) => d.lateMinutes > 0).length,
+    lateDays: counted.filter((d) => countedLate(d) > 0).length,
     lateMinutes,
     earlyMinutes,
     extraMinutes,
@@ -93,7 +99,7 @@ const GROUPS: { key: string; ar: string; en: string; lines: LineKey[]; always?: 
   { key: "bonus", ar: "المكافأة", en: "Bonus", lines: ["bonus"] },
   { key: "attendance", ar: "خصم الغياب والتأخير", en: "Absence and lateness", lines: ["absence", "lateness"] },
   { key: "insurance_tax", ar: "التأمينات والضرائب", en: "Insurance and tax", lines: ["insurance", "tax"] },
-  { key: "other", ar: "خصومات أخرى", en: "Other deductions", lines: ["other"] },
+  { key: "other", ar: "أخرى", en: "Other", lines: ["other"] },
   { key: "adjust", ar: "تسوية", en: "Adjustment", lines: ["adjust"] },
   { key: "advance", ar: "قسط السلفة", en: "Advance installment", lines: ["advance"] },
 ]
@@ -102,8 +108,11 @@ const cents = (n: number) => Math.round(n * 100)
 
 export function paperMoney(draft: Draft): PaperRow[] {
   const rows: PaperRow[] = []
+  const known = new Set(GROUPS.flatMap((g) => g.lines))
   for (const g of GROUPS) {
-    const amount = draft.lines.filter((l) => g.lines.includes(l.key)).reduce((s, l) => s + cents(l.amount), 0) / 100
+    // a line of a kind the paper does not know (an older frozen month, a new kind) goes with "other", so the rows
+    // still add up to the net
+    const amount = draft.lines.filter((l) => g.lines.includes(l.key) || (g.key === "other" && !known.has(l.key))).reduce((s, l) => s + cents(l.amount), 0) / 100
     if (amount !== 0 || g.always) rows.push({ key: g.key, ar: g.ar, en: g.en, amount })
   }
   rows.push({ key: "net", ar: "صافي المبلغ", en: "Net pay", amount: draft.net, bold: true })
