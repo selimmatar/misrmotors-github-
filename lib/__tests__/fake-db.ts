@@ -123,6 +123,8 @@ export class FakeDb {
   failAfter: Record<string, number> = {}
   /** table -> columns that do not exist yet (SQL not applied): a select naming one, or a write carrying one, fails with 42703 */
   missingColumns: Record<string, string[]> = {}
+  /** like PostgREST's row cap (1000 on Supabase): a read returns at most this many rows, also within a range */
+  maxRows: number | null = null
   seq: Record<string, number> = {}
   jitter = true
   clock = Date.parse("2026-10-08T10:00:00Z")
@@ -321,6 +323,7 @@ class Query {
     const count = out.length
     if (this.max !== null) out = out.slice(0, this.max)
     if (this.window) out = out.slice(this.window.from, this.window.to + 1)
+    if (this.db.maxRows !== null) out = out.slice(0, this.db.maxRows)
     if (this.one === "none") return this.wantCount ? { data: out.map((r) => ({ ...r })), error: null, count } : { data: out.map((r) => ({ ...r })), error: null }
     if (this.one === "maybe") return { data: out[0] ? { ...out[0] } : null, error: null }
     return out[0] ? { data: { ...out[0] }, error: null } : { data: null, error: { message: "no rows", code: "PGRST116" } }

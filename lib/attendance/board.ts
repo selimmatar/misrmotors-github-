@@ -117,19 +117,26 @@ const push = <T>(map: Map<number, T[]>, key: number, value: T) => {
   else map.set(key, [value])
 }
 
+const SCAN_PAGE = 1000
+
 /** Scans, notes, holidays and confirmed job-card times of [from, to] (Cairo days), per employee. */
 export async function loadRange(db: any, from: string, to: string, employeeIds?: number[]): Promise<RangeData> {
   const start = cairoDayRange(from).from
   const end = cairoDayRange(to).to
-  let q = db
-    .from("attendance_punches")
-    .select("id, employee_id, source, punched_at, direction, lat, lng, accuracy_m, photo_path, reason, cancelled_at")
-    .gte("punched_at", start)
-    .lte("punched_at", end)
-    .not("employee_id", "is", null)
-    .order("punched_at", { ascending: true })
-  if (employeeIds) q = q.in("employee_id", employeeIds)
-  const rows: any[] = must(await q) ?? []
+  // A read is capped at 1000 rows: a busy month has more scans, so they are read page by page (in a stable order).
+  const rows: any[] = []
+  for (let from = 0; ; from += SCAN_PAGE) {
+    let q = db
+      .from("attendance_punches")
+      .select("id, employee_id, source, punched_at, direction, lat, lng, accuracy_m, photo_path, reason, cancelled_at")
+      .gte("punched_at", start)
+      .lte("punched_at", end)
+      .not("employee_id", "is", null)
+    if (employeeIds) q = q.in("employee_id", employeeIds)
+    const page: any[] = must(await q.order("punched_at", { ascending: true }).order("id", { ascending: true }).range(from, from + SCAN_PAGE - 1)) ?? []
+    rows.push(...page)
+    if (page.length < SCAN_PAGE) break
+  }
   const punches = new Map<number, PunchView[]>()
   for (const r of rows) {
     if (r.cancelled_at) continue
