@@ -1,7 +1,8 @@
 // Delivery-permit actions and the statuses each one may start from (PUT /api/delivery-permits).
 // Lifecycle: DRAFT -> READY_FOR_SHIPMENT -> (PRINTED) -> READY_FOR_PICKUP -> OUT_FOR_DELIVERY -> SUBMITTED_SIGNED -> APPROVED,
 // plus REJECTED. The sets below are the statuses each action may start from:
-//  - delivery-permit-card: MARK_PRINTED from DRAFT (printing), MARK_READY_FOR_PICKUP / MARK_OUT_FOR_DELIVERY only where
+//  - delivery-permit-card: printing only opens the paper and sends no action (owner, 2026-12-27; MARK_PRINTED stays
+//    accepted for older screens, PRINTED behaves like DRAFT), MARK_READY_FOR_PICKUP / MARK_OUT_FOR_DELIVERY only where
 //    the preparation rule below allows it, MARK_SUBMITTED_SIGNED from OUT_FOR_DELIVERY, APPROVE / REJECT from SUBMITTED_SIGNED;
 //  - warehouse-delivery-module: ALLOCATE_WAREHOUSES from DRAFT / PRINTED, MARK_READY_FOR_PICKUP from READY_FOR_SHIPMENT;
 //  - shipping-module: MARK_OUT_FOR_DELIVERY from READY_FOR_PICKUP (or a direct-from-supplier permit), MARK_SUBMITTED_SIGNED

@@ -131,13 +131,14 @@ export async function GET(request: Request) {
     }
 
     // ===== SHIPPING: DELIVERY PERMITS READY FOR PICKUP =====
-    // DPs with READY_FOR_PICKUP or PRINTED status are ready for shipping to pick up
+    // DPs the warehouse marked READY_FOR_PICKUP. A printed permit is not counted: printing is only looking at the paper
+    // (owner, 2026-12-27), and one the warehouse has not prepared cannot go out yet (lib/dp-transitions.ts).
     // Visible to: shipment, ceo
     if (["shipment", "ceo"].includes(role)) {
       const { count } = await adminClient
         .from("delivery_permits")
         .select("*", { count: "exact", head: true })
-        .in("status", ["READY_FOR_PICKUP", "PRINTED"])
+        .eq("status", "READY_FOR_PICKUP")
       counts["shipment"] = count || 0
     }
     return NextResponse.json(counts)

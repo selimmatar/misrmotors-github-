@@ -67,14 +67,11 @@ export function DeliveryPermitCard({ permit, userRole, onCreatePermit, onRefresh
     }
   }
 
-  const handlePrintPDF = async () => {
+  // Printing is only looking at the paper (owner, 2026-12-27): the warehouse may pick from it, but it never moves the
+  // permit on. The warehouse still prepares the permit in the system before shipping can take it.
+  const handlePrintPDF = () => {
     if (!permit) return
-    const url = `${window.location.origin}/api/delivery-permits/pdf?permitId=${permit.id}`
-    window.open(url, "_blank")
-    // Mark as printed if still draft
-    if (permit.status === "DRAFT") {
-      await updatePermitStatus("MARK_PRINTED")
-    }
+    window.open(`${window.location.origin}/api/delivery-permits/pdf?permitId=${permit.id}`, "_blank")
   }
 
   const handleMarkReadyForPickup = () => updatePermitStatus("MARK_READY_FOR_PICKUP")

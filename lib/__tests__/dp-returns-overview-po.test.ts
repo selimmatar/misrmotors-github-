@@ -350,3 +350,23 @@ test("W4. GET tells the screens where each line comes from and what may happen n
   assert.deepEqual([p.needsPreparation, p.directFromSupplier, p.items[0].deliveryRoute], [false, true, "direct"])
   assert.ok(p.nextActions.includes("MARK_OUT_FOR_DELIVERY"))
 })
+
+// Owner, 2026-12-27: printing a permit is only looking at the paper (the warehouse may pick from it); it never moves
+// the permit on. The warehouse still prepares it as before, and only then can shipping take it.
+test("W5. Print only opens the permit paper: it never changes the permit's step", () => {
+  const card = src("components/delivery-permit/delivery-permit-card.tsx")
+  const print = card.slice(card.indexOf("const handlePrintPDF"), card.indexOf("const handleMarkReadyForPickup"))
+  assert.match(print, /\/api\/delivery-permits\/pdf\?permitId=/)
+  assert.doesNotMatch(print, /updatePermitStatus|MARK_PRINTED/)
+  assert.doesNotMatch(card, /MARK_PRINTED/)
+})
+
+test("W5. the shipping badge counts only permits ready for pickup, not printed ones the warehouse has not prepared", async () => {
+  const pendingCounts = await import("../../app/api/pending-counts/route")
+  useDb(new FakeDb({
+    delivery_permits: [{ permit_id: 1, status: "PRINTED" }, { permit_id: 2, status: "READY_FOR_PICKUP" }, { permit_id: 3, status: "DRAFT" }],
+    sales_orders: [], purchase_orders: [], maintenance_work_orders: [], accounts_receivable: [],
+  }))
+  const res = await call(pendingCounts.GET, "GET", undefined, "http://test.local/api/pending-counts?role=shipment")
+  assert.equal(res.body.shipment, 1, JSON.stringify(res.body))
+})
