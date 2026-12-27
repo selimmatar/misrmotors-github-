@@ -6,7 +6,7 @@ import { near, overtimeSteps, SAME_PLACE_KM, type Place, type Point, type Trip }
 export const RULES = {
   start: 9 * 60, // 09:00
   end: 16 * 60, // 16:00
-  grace: 15, // late from 09:16
+  grace: 20, // late from 09:21 (owner, 2026-12-27; was 15)
   quarterUntil: 10 * 60, // arrival up to 10:00 → quarter day
   halfUntil: 12 * 60, // arrival up to 12:00 → half day; after → absent
   // leaving early mirrors the late steps (rule 4): 15 min grace, up to 1 h early → quarter, up to 3 h → half, more → day

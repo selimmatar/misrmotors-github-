@@ -31,8 +31,8 @@ without CEO approval of the month; anything changing existing tables, invoices o
 ## 4. Rules (owner decisions 2026-12-22)
 1. Hours 09:00–16:00, Saturday–Thursday. Friday and official holidays off (holiday list entered yearly, CEO confirms).
    A 30-minute break (13:00–13:30) inside the 7 hours, no scanning.
-2. Lateness (arrival after 09:15) — owner confirmed:
-   - arrival 09:16–10:00 → quarter day deducted; 10:01–12:00 → half day deducted; after 12:00 → absent (full day);
+2. Lateness (arrival after 09:20; owner 2026-12-27, was 09:15) — owner confirmed:
+   - arrival 09:21–10:00 → quarter day deducted; 10:01–12:00 → half day deducted; after 12:00 → absent (full day);
    - EXCEPTION "make-up": arrived by 10:00 and left at 17:00 or later → no deduction, allowed at most 5 times a month;
      from the 6th time the normal deduction applies. Arriving after 10:00 is never covered by make-up.
    - The first 3 late days of a month that are not make-ups get a written warning only; deductions start from the 4th.

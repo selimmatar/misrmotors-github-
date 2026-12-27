@@ -305,7 +305,7 @@ test("panel: the Performance tab is shown only to the CEO", () => {
 // ---- review fixes ----
 test("on time counts only what the salary rules count: no grace minutes, no permission days, no absent days", () => {
   const days: DayResult[] = [
-    blank(dayN(1), "on_time", { lateMinutes: 10 }), // 09:10, inside the 15-minute grace
+    blank(dayN(1), "on_time", { lateMinutes: 10 }), // 09:10, inside the 20-minute grace
     blank(dayN(2), "on_time", { lateMinutes: 120, permission: true }), // approved permission
     blank(dayN(3), "absent", { lateMinutes: 210, lateBand: 0.5 }), // after 12:00 is an absence, not lateness too
     blank(dayN(4), "late", { lateMinutes: 25, lateBand: 0.25 }),

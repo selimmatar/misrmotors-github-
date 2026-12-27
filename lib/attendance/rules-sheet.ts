@@ -6,7 +6,7 @@ import { LEAVE } from "./leave"
 
 const AR = "٠١٢٣٤٥٦٧٨٩"
 export const arDigits = (v: string | number) => String(v).replace(/[0-9]/g, (d) => AR[Number(d)])
-// 12-hour time with the part of the day, as people say it: ٩:١٦ صباحاً، ٤:٠٠ عصراً
+// 12-hour time with the part of the day, as people say it: ٩:٢١ صباحاً، ٤:٠٠ عصراً
 const clock = (minutes: number) => {
   const h = Math.floor(minutes / 60)
   const part = h < 12 ? "صباحاً" : h < 13 ? "ظهراً" : h < 17 ? "عصراً" : "مساءً"

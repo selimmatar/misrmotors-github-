@@ -153,7 +153,7 @@ test("trip overtime: 15-minute steps from 30; a make-up day counts from 17:00; a
 })
 
 test("trip days: at the office, on Fridays, before counting, on leave and today's open day ask nothing", () => {
-  const office = fieldDay([press("09:20", "in", 0.1), press("17:00", "out", 0.1)])
+  const office = fieldDay([press("09:25", "in", 0.1), press("17:00", "out", 0.1)])
   assert.equal(office.lateBand, 0.25) // normal office rules
   assert.equal(office.extraMinutes, 0)
   assert.equal(office.trip?.inMinutes, 0)

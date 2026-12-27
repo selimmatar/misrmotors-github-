@@ -33,9 +33,11 @@ test("salary period: the 26th of the month before to the 25th", () => {
   assert.equal(weekday("2026-12-25"), 5)
 })
 
-test("on time, grace until 09:15, late steps, after 12:00 is absent", () => {
+test("on time, grace until 09:20 (owner, 2026-12-27), late steps, after 12:00 is absent", () => {
   assert.equal(day([dev("09:15"), dev("16:00")]).status, "on_time")
-  const q = day([dev("09:16"), dev("16:00")])
+  assert.equal(day([dev("09:20"), dev("16:00")]).status, "on_time")
+  assert.equal(day([dev("09:20"), dev("16:00")]).lateBand, 0)
+  const q = day([dev("09:21"), dev("16:00")])
   assert.equal(q.status, "late")
   assert.equal(q.lateBand, 0.25)
   assert.equal(day([dev("10:00"), dev("16:00")]).lateBand, 0.25)

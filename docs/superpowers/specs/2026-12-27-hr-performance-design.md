@@ -34,7 +34,7 @@ salary period (26th → 25th).
 - **Attendance part:** round(50 × min(1, attended ÷ (counted − excused))). It is 50 when every counted day is
   excused.
 - **On-time part:** round(max(0, 30 − (late minutes + early-leave minutes) ÷ 10)). Only the minutes the salary
-  rules count are used: past the 15-minute grace (a late or early step), never on a permission day or an absence.
+  rules count are used: past the grace (a late or early step: 20 minutes late, 15 minutes early), never on a permission day or an absence.
   Lateness that was made up is still counted, the same as for the perfect-attendance bonus.
 - **Overtime part:** round(min(20, overtime hours × 2)). Overtime hours are summarisePeriod's extraMinutes ÷ 60:
   approved extra time, job-card time and approved trip time.
@@ -118,7 +118,7 @@ on the salaries too. It now reads them page by page, as `lib/reports/views.ts` d
 
 1. A paper printed before the month is approved shows the money marked "مبدئي" (draft).
 2. A partial month shows its score with "partial month: N of M working days".
-3. Only lateness past the 15-minute grace counts against "on time" (not on permission days or absences). Lateness
+3. Only lateness past the 20-minute grace counts against "on time" (not on permission days or absences). Lateness
    made up by staying until 17:00 still counts, the same as for the perfect-attendance bonus.
 4. Both accounts with the CEO role see the tab. Admin accounts do not.
 5. Office staff do not get overtime adjusted; their score uses the same 50/30/20 weights ("Perfect" on the mockup).

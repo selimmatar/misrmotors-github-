@@ -39,7 +39,7 @@ const COUNTED: DayStatus[] = ["on_time", "late", "absent", "leave", "sick", "exc
 const ATTENDED: DayStatus[] = ["on_time", "late", "missing_in", "missing_out"]
 const EXCUSED: DayStatus[] = ["leave", "sick", "excused"]
 
-/** The late minutes that count: only past the 15-minute grace (a late step), never on a permission day or an absence. */
+/** The late minutes that count: only past the 20-minute grace (a late step), never on a permission day or an absence. */
 export const countedLate = (d: DayResult) => (d.status !== "absent" && d.lateBand > 0 ? d.lateMinutes : 0)
 /** The early-leaving minutes that count, the same way. */
 export const countedEarly = (d: DayResult) => (d.status !== "absent" && d.earlyBand > 0 ? d.earlyMinutes : 0)

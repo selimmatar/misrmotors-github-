@@ -12,7 +12,7 @@ uncertain, so the first month is a trial: nothing changes a day by itself, the C
   Setup). A press within 300 m of the pin (or within its GPS accuracy) is at the office: 0 min. Device, hand-added
   and job-card times have no location: 0 min.
 - **Only field workers** (work group "field"), only on workdays, only link presses with a location.
-- **Morning:** allowed arrival = 9:15 + trip to the place of the day's arrival. All the late steps move with it.
+- **Morning:** allowed arrival = 9:20 (owner 2026-12-27, was 9:15) + trip to the place of the day's arrival. All the late steps move with it.
 - **Evening:** counted end = the leave press + trip back. Before 16:00 → the early-leave steps; after 16:00 →
   overtime, in 15-minute steps, only from 30 minutes. On a make-up day (late, stayed to 17:00) overtime counts from
   17:00 (my call: the hour to 17:00 pays back the lateness; asked the owner).
