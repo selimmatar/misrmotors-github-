@@ -6,7 +6,7 @@ import { canAssign, latestVisit, statusAfterVisit } from "./status"
 import { MAX_REJECT_REASON } from "../maintenance-photos"
 import { logEvent } from "./events"
 import { readOptional } from "./a2-read"
-import { latin } from "./slip-read"
+import { fullSlipNumber, latin } from "./slip-read"
 import { quotesWithoutAnswer, releaseJobReservations, unreleaseReservations } from "./quote-actions"
 import { stockCountsToCheck, type CountToCheck } from "./stock-moves"
 import { MAX_VISIT_WORKERS, ZONES, type Assignment, type JobOrder, type PartState, type SlipDraft, type SlipRead, type Visit, type VisitResult, type Zone } from "./types"
@@ -311,8 +311,10 @@ export async function confirmVisit(
   // Arabic digits (٠-٩) typed by the manager become Latin digits before the unique check and the save.
   const slipNumber = latin(String(input.slipNumber ?? "")).replace(/\s+/g, "").toUpperCase()
   if (!slipNumber || slipNumber.length > 50) return fail(400, "Enter the slip number.", "أدخل رقم الورقة.")
-  const followsSlipNumber = latin(String(input.followsSlipNumber ?? "")).replace(/\s+/g, "").toUpperCase() || null
-  if (followsSlipNumber && followsSlipNumber.length > 50) return fail(400, "The follow-up slip number is too long.", "رقم الورقة في «متابعة لتقرير رقم» طويل جدًا.")
+  // the length is checked on what was typed (no silent cut), then a bare "4" takes this slip's letters (B-0004)
+  const followsTyped = latin(String(input.followsSlipNumber ?? "")).replace(/\s+/g, "")
+  const followsSlipNumber = fullSlipNumber(followsTyped, slipNumber)
+  if (followsTyped.length > 50) return fail(400, "The follow-up slip number is too long.", "رقم الورقة في «متابعة لتقرير رقم» طويل جدًا.")
   if (followsSlipNumber === slipNumber) return fail(400, "A slip cannot follow up itself.", "لا يمكن أن تكون الورقة متابعة لنفسها.")
   const visitDate = String(input.visitDate ?? "")
   if (!/^\d{4}-\d{2}-\d{2}$/.test(visitDate) || Number.isNaN(Date.parse(visitDate))) return fail(400, "Enter the visit date.", "أدخل تاريخ الزيارة.")

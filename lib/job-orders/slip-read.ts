@@ -12,6 +12,19 @@ export const latin = (v: string) => v.replace(/[٠-٩]/g, (d) => String(ARABIC_D
 const text = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max)
 const code = (v: unknown) => latin(String(v ?? "")).replace(/\s+/g, "").toUpperCase().slice(0, 50)
 
+/** The earlier slip in «متابعة لتقرير رقم» as a full slip number. Workers often write only the digits ("4"): those take
+ *  this slip's own letters, so on B-0015 "4" is B-0004; "b4" and "B-4" become B-0004 too. Anything else stays as written. */
+export function fullSlipNumber(written: unknown, ownSlipNumber: unknown): string | null {
+  const w = code(written)
+  if (!w) return null
+  const pad = (n: string) => n.padStart(4, "0")
+  const own = code(ownSlipNumber).match(/^([A-Z]{1,4})-\d+$/)
+  let m = w.match(/^(\d{1,4})$/)
+  if (m) return own ? `${own[1]}-${pad(m[1])}` : w
+  m = w.match(/^([A-Z]{1,4})-?(\d{1,4})$/)
+  return m ? `${m[1]}-${pad(m[2])}` : w
+}
+
 /** "9:10", "٩:١٠" or "09:10:00" -> "09:10"; anything that is not a 24h time -> null. */
 export function cleanTime(value: unknown): string | null {
   const m = latin(String(value ?? "").trim()).match(/^(\d{1,2})[:.](\d{2})(?::\d{2})?$/)
@@ -64,7 +77,7 @@ export function normalizeSlipRead(raw: unknown, defaultYear: number = new Date()
   }
   return {
     slip_number: code(r.slipNumber),
-    follows_slip_number: code(r.followsSlipNumber) || null,
+    follows_slip_number: fullSlipNumber(r.followsSlipNumber, r.slipNumber),
     job_number: code(r.jobNumber),
     visit_date: cleanSlipDate(r.date, defaultYear),
     customer_name: text(r.customerName, 200),

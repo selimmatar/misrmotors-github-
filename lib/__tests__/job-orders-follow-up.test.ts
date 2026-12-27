@@ -7,7 +7,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { FakeDb } from "./fake-db"
 import { useDb, call } from "./route-harness"
-import { normalizeSlipRead, slipReadRequest } from "../job-orders/slip-read"
+import { fullSlipNumber, normalizeSlipRead, slipReadRequest } from "../job-orders/slip-read"
 import { confirmVisit } from "../job-orders/actions"
 
 const ROOT = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
@@ -60,6 +60,33 @@ test("the reader copies the handwritten follow-up number, cleaned like a slip nu
   assert.match(req.text, /followsSlipNumber/)
   assert.match(req.text, /«متابعة لتقرير رقم»/)
   assert.match(req.jsonShape!, /"followsSlipNumber":/)
+})
+
+test("a bare number takes this slip's letters: on B-0015, 4 is B-0004", () => {
+  for (const w of ["4", "٤", "04", "B4", "b-4", "B-0004", " b 4 "]) assert.equal(fullSlipNumber(w, "B-0015"), "B-0004", w)
+  assert.equal(fullSlipNumber("AK-12", "B-0015"), "AK-0012") // another worker's slip keeps its own letters
+  assert.equal(fullSlipNumber("4", ""), "4") // this slip's number is unknown: kept as written
+  assert.equal(fullSlipNumber("", "B-0015"), null)
+  assert.equal(fullSlipNumber("JOB-2026-0118", "B-0015"), "JOB-2026-0118") // not a slip number shape: as written
+  assert.equal(normalizeSlipRead({ slipNumber: "B-0015", followsSlipNumber: "٤" }).follows_slip_number, "B-0004")
+})
+
+test("through the real route: the confirmed visit carries the follow-up number, completed from a bare 4", async () => {
+  const route = await import("../../app/api/job-orders/slips/[id]/route")
+  const db = make()
+  useDb(db)
+  const res = await call((req: any) => route.POST(req, { params: Promise.resolve({ id: "1" }) }), "POST", input({ followsSlipNumber: "4" }))
+  assert.equal(res.status, 201)
+  assert.equal(res.body.visit.follows_slip_number, "B-0004")
+  assert.equal(db.tables.job_order_visits.at(-1).follows_slip_number, "B-0004")
+})
+
+test("the slips list also completes a bare number before suggesting the earlier slip's job", async () => {
+  const slips = await import("../../app/api/job-orders/slips/route")
+  useDb(make({ job_order_slip_drafts: [{ id: 1, link_id: 1, photo_path: "a.jpg", status: "to_check", read_data: { slip_number: "B-0015", follows_slip_number: "4" } }] }))
+  const list = await call(slips.GET, "GET")
+  assert.equal(list.body.slips[0].suggestedJob.id, 2)
+  assert.equal(list.body.slips[0].suggestedBy, "follow_up")
 })
 
 test("confirm saves the follow-up number on the visit, in capitals and Latin digits", async () => {
