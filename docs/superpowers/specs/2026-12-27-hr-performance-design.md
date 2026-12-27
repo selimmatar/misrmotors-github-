@@ -33,8 +33,9 @@ salary period (26th → 25th).
 - **Excused:** leave + sick + excused. They do not count against the worker.
 - **Attendance part:** round(50 × min(1, attended ÷ (counted − excused))). It is 50 when every counted day is
   excused.
-- **On-time part:** round(max(0, 30 − (late minutes + early-leave minutes) ÷ 10)). Lateness that was made up is
-  still counted, the same as for the perfect-attendance bonus.
+- **On-time part:** round(max(0, 30 − (late minutes + early-leave minutes) ÷ 10)). Only the minutes the salary
+  rules count are used: past the 15-minute grace (a late or early step), never on a permission day or an absence.
+  Lateness that was made up is still counted, the same as for the perfect-attendance bonus.
 - **Overtime part:** round(min(20, overtime hours × 2)). Overtime hours are summarisePeriod's extraMinutes ÷ 60:
   approved extra time, job-card time and approved trip time.
 - **No counted day** gives no score (null). It is never 0 or 100.
@@ -56,13 +57,14 @@ up to the draft's net:
 | المكافأة | bonus |
 | خصم الغياب والتأخير | absence + lateness |
 | التأمينات والضرائب | insurance + tax |
-| خصومات أخرى | other |
+| أخرى | other, and any line of an unknown kind |
 | تسوية | adjust |
 | قسط السلفة | advance |
 | صافي المبلغ | net |
 
-Zero rows are left out, except the basic salary and the net. "المتبقي من السلفة" shows the sum of `left` over the
-worker's active advances (advancesView). A worker with no salary in HR gets no money block. A month that is not
+Zero rows are left out, except the basic salary and the net. "المتبقي من السلفة" is what is still owed once
+this month's installment is paid, as of this month: approved months before it, then this month's own installment.
+Advances given after the month, or stopped by its end, are left out (`advanceOwedAfter`). A worker with no salary in HR gets no money block. A month that is not
 approved yet is marked "مبدئي — لم تُعتمد رواتب الشهر بعد" (my call, below).
 
 ## The screen (CEO only)
@@ -82,7 +84,8 @@ the other tabs use, and its parts follow the approved mockup:
 - a month-by-month table and the team table.
 
 The six months are the chosen salary month and the five before it. Months that end before the attendance count-from
-day show as "no data yet".
+day show as "no data yet". Only the people employed during the chosen period are listed and printed; their six
+months of history come with them.
 
 ## The paper (CEO only)
 
@@ -115,6 +118,7 @@ on the salaries too. It now reads them page by page, as `lib/reports/views.ts` d
 
 1. A paper printed before the month is approved shows the money marked "مبدئي" (draft).
 2. A partial month shows its score with "partial month: N of M working days".
-3. Lateness made up by staying until 17:00 still counts against "on time", the same as for the perfect-attendance bonus.
+3. Only lateness past the 15-minute grace counts against "on time" (not on permission days or absences). Lateness
+   made up by staying until 17:00 still counts, the same as for the perfect-attendance bonus.
 4. Both accounts with the CEO role see the tab. Admin accounts do not.
 5. Office staff do not get overtime adjusted; their score uses the same 50/30/20 weights ("Perfect" on the mockup).
