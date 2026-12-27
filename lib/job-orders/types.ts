@@ -47,6 +47,8 @@ export type Assignment = {
 // What the photo reading (AI) found on the handwritten slip. Every field may be missing.
 export type SlipRead = {
   slip_number?: string | null
+  /** The earlier slip written in «متابعة لتقرير رقم» (a follow-up visit), as read. */
+  follows_slip_number?: string | null
   visit_date?: string | null
   arrived_at?: string | null
   finished_at?: string | null
@@ -87,6 +89,8 @@ export type Visit = {
   job_id: number
   draft_id: number | null
   slip_number: string | null
+  /** The earlier slip this visit follows up (owner, 2026-12-27); free text, it may not be in the system. */
+  follows_slip_number?: string | null
   visit_date: string | null
   arrived_at: string | null
   finished_at: string | null

@@ -29,8 +29,26 @@ export async function GET(request: Request) {
     if (r.error) return serverError()
     jobs = r.data || []
   }
+  // A follow-up slip with no job number: the job of the earlier slip it names, while that job is still open (owner, 2026-12-27).
+  const noNumber = (d: any) => !String(d.read_data?.job_number ?? "").trim()
+  const follows = [...new Set(drafts.filter(noNumber).map((d) => String(d.read_data?.follows_slip_number ?? "").trim()).filter(Boolean))]
+  const followJob = new Map<string, { id: number; job_number: string }>()
+  if (follows.length > 0) {
+    const v = await db.from("job_order_visits").select("job_id, slip_number").in("slip_number", follows)
+    if (v.error) return serverError()
+    const earlier = (v.data || []) as any[]
+    const ids = [...new Set(earlier.map((x) => Number(x.job_id)))]
+    const o = ids.length ? await db.from("job_orders").select("id, job_number, status").in("id", ids) : { data: [], error: null }
+    if (o.error) return serverError()
+    const open = new Map<number, { id: number; job_number: string }>()
+    for (const j of (o.data || []) as any[]) if (j.status !== "closed" && j.status !== "cancelled") open.set(Number(j.id), { id: j.id, job_number: j.job_number })
+    for (const x of earlier) {
+      const j = open.get(Number(x.job_id))
+      if (j) followJob.set(String(x.slip_number), j)
+    }
+  }
   // A slip with no job number but a customer name: that customer's open job, only when there is exactly one.
-  const nameOnly = drafts.filter((d) => !String(d.read_data?.job_number ?? "").trim() && String(d.read_data?.customer_name ?? "").trim())
+  const nameOnly = drafts.filter((d) => noNumber(d) && String(d.read_data?.customer_name ?? "").trim())
   let openJobs: { id: number; job_number: string; name: string }[] = []
   if (nameOnly.length > 0) {
     const o = await db.from("job_orders").select("id, job_number, customer_id").not("status", "in", "(closed,cancelled)")
@@ -45,8 +63,13 @@ export async function GET(request: Request) {
   const slips = drafts.map((d) => {
     const number = String(d.read_data?.job_number ?? "").trim()
     let suggested = jobs.find((j) => j.job_number === number)
-    let suggestedBy: "number" | "customer" | null = suggested ? "number" : null
-    const key = number ? "" : nameKey(d.read_data?.customer_name)
+    let suggestedBy: "number" | "follow_up" | "customer" | null = suggested ? "number" : null
+    const earlierJob = number ? undefined : followJob.get(String(d.read_data?.follows_slip_number ?? "").trim())
+    if (earlierJob) {
+      suggested = earlierJob
+      suggestedBy = "follow_up"
+    }
+    const key = number || earlierJob ? "" : nameKey(d.read_data?.customer_name)
     if (key) {
       const same = openJobs.filter((j) => j.name === key)
       if (same.length === 1) {

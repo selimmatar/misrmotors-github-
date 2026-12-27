@@ -262,6 +262,11 @@ export function OrderPage({ jobId, onBack }: { jobId: number; onBack: () => void
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-semibold">{v.visit_date}</span>
                 {v.slip_number && <span dir="ltr">{v.slip_number}</span>}
+                {v.follows_slip_number && (
+                  <span className="rounded bg-muted px-1.5 text-xs">
+                    {t("jobs.follows-slip")} <span dir="ltr">{v.follows_slip_number}</span>
+                  </span>
+                )}
                 {(v.arrived_at || v.finished_at) && (
                   <span dir="ltr">
                     {clock(v.arrived_at)} - {clock(v.finished_at)}

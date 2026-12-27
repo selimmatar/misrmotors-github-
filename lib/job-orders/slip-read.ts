@@ -64,6 +64,7 @@ export function normalizeSlipRead(raw: unknown, defaultYear: number = new Date()
   }
   return {
     slip_number: code(r.slipNumber),
+    follows_slip_number: code(r.followsSlipNumber) || null,
     job_number: code(r.jobNumber),
     visit_date: cleanSlipDate(r.date, defaultYear),
     customer_name: text(r.customerName, 200),
@@ -90,7 +91,8 @@ export function slipReadRequest(image: string, mediaType: string): PhotoRequest 
       "Copy exactly what is written; never invent a name, a number, a time or a part. Leave a field empty when you cannot read it.",
     text:
       "Return: slipNumber (the number printed on the slip in the green box: English letters, a dash and digits, e.g. MH-0123 or AK-0007; " +
-      "never the handwritten number in the «متابعة لتقرير رقم» box, which is an earlier slip), jobNumber (the job number if written, e.g. JOB-2026-0118), " +
+      "never the handwritten number in the «متابعة لتقرير رقم» box, which is an earlier slip), " +
+      "followsSlipNumber (the earlier slip number handwritten in the «متابعة لتقرير رقم» box, e.g. B-0004; empty when the box is empty), jobNumber (the job number if written, e.g. JOB-2026-0118), " +
       "date as written, customerName, branch, machine, workers (the workers' names as written, at most 4), " +
       "zone (near, medium, far or outside_cairo, only if it is marked), arrived and finished (24-hour HH:MM), " +
       "found (what the worker found), workDone (what was done), parts (name, quantity, state needed or installed), " +
@@ -100,7 +102,7 @@ export function slipReadRequest(image: string, mediaType: string): PhotoRequest 
     mediaType,
     claudeMs: 100_000,
     jsonShape:
-      '{"slipNumber":"MH-0123","jobNumber":"JOB-2026-0118","date":"30/11","customerName":"...","branch":"...","machine":"...",' +
+      '{"slipNumber":"MH-0123","followsSlipNumber":"","jobNumber":"JOB-2026-0118","date":"30/11","customerName":"...","branch":"...","machine":"...",' +
       '"workers":["محمود","أحمد"],"zone":"medium","arrived":"09:10","finished":"13:15","found":"...","workDone":"...",' +
       '"parts":[{"name":"...","quantity":"1","state":"needed"}],"result":"needs_parts","customerSignedName":"...","unsure":["arrived"]}',
   }

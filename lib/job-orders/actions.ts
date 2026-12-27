@@ -265,6 +265,8 @@ export async function receiveSlipPhoto(
 export type ConfirmVisitInput = {
   jobId: number
   slipNumber: string
+  /** «متابعة لتقرير رقم»: the earlier slip this visit follows up; empty when it is a first visit. */
+  followsSlipNumber?: string | null
   visitDate: string
   arrived: string | null
   finished: string | null
@@ -309,6 +311,9 @@ export async function confirmVisit(
   // Arabic digits (٠-٩) typed by the manager become Latin digits before the unique check and the save.
   const slipNumber = latin(String(input.slipNumber ?? "")).replace(/\s+/g, "").toUpperCase()
   if (!slipNumber || slipNumber.length > 50) return fail(400, "Enter the slip number.", "أدخل رقم الورقة.")
+  const followsSlipNumber = latin(String(input.followsSlipNumber ?? "")).replace(/\s+/g, "").toUpperCase() || null
+  if (followsSlipNumber && followsSlipNumber.length > 50) return fail(400, "The follow-up slip number is too long.", "رقم الورقة في «متابعة لتقرير رقم» طويل جدًا.")
+  if (followsSlipNumber === slipNumber) return fail(400, "A slip cannot follow up itself.", "لا يمكن أن تكون الورقة متابعة لنفسها.")
   const visitDate = String(input.visitDate ?? "")
   if (!/^\d{4}-\d{2}-\d{2}$/.test(visitDate) || Number.isNaN(Date.parse(visitDate))) return fail(400, "Enter the visit date.", "أدخل تاريخ الزيارة.")
   const times = [input.arrived ?? null, input.finished ?? null]
@@ -362,6 +367,7 @@ export async function confirmVisit(
       job_id: jobId,
       draft_id: draftId,
       slip_number: slipNumber,
+      follows_slip_number: followsSlipNumber,
       visit_date: visitDate,
       arrived_at: input.arrived ?? null,
       finished_at: input.finished ?? null,
@@ -435,6 +441,7 @@ export async function confirmVisit(
     const norm = (v: unknown) => String(v ?? "").trim() || null
     const pairs: [string, unknown, unknown][] = [
       ["slipNumber", read.slip_number, slipNumber],
+      ["followsSlipNumber", read.follows_slip_number, followsSlipNumber],
       ["visitDate", /^\d{4}-\d{2}-\d{2}$/.test(String(read.visit_date ?? "")) ? read.visit_date : visitDate, visitDate],
       ["arrived", read.arrived_at, input.arrived],
       ["finished", read.finished_at, input.finished],
@@ -450,7 +457,7 @@ export async function confirmVisit(
     jobId,
     actor,
     action: "visit_confirmed",
-    details: { visit_id: visitId, draft_id: draftId, slip_number: slipNumber, result: input.result, status: newStatus, worker_ids: workerIds, read, changed },
+    details: { visit_id: visitId, draft_id: draftId, slip_number: slipNumber, follows_slip_number: followsSlipNumber, result: input.result, status: newStatus, worker_ids: workerIds, read, changed },
   })
   return { ok: true, visit: visit as Visit }
 }

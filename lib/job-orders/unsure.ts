@@ -2,6 +2,7 @@
 // The reader names fields the way the request asks (camelCase); the stored reading and the check form use snake_case.
 export const UNSURE_NAMES: Record<string, string> = {
   slipNumber: "slip_number",
+  followsSlipNumber: "follows_slip_number",
   jobNumber: "job_number",
   date: "visit_date",
   visitDate: "visit_date",

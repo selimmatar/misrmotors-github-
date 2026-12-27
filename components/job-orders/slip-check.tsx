@@ -24,7 +24,7 @@ type Slip = {
   read: SlipRead | null
   photoUrl: string
   suggestedJob: { id: number; job_number: string } | null
-  suggestedBy?: "number" | "customer" | null
+  suggestedBy?: "number" | "follow_up" | "customer" | null
 }
 type JobRow = { id: number; job_number: string; machine: string | null; status: string }
 type PartRow = { name: string; quantity: string; state: "needed" | "installed" }
@@ -87,6 +87,7 @@ function SlipCard({ slip, jobs, people, onDone }: { slip: Slip; jobs: JobRow[]; 
 
   const [jobId, setJobId] = useState(slip.suggestedJob ? String(slip.suggestedJob.id) : NONE)
   const [slipNumber, setSlipNumber] = useState(read.slip_number ?? "")
+  const [followsSlipNumber, setFollowsSlipNumber] = useState(read.follows_slip_number ?? "")
   const [visitDate, setVisitDate] = useState(read.visit_date ?? "")
   const [arrived, setArrived] = useState(clock(read.arrived_at))
   const [finished, setFinished] = useState(clock(read.finished_at))
@@ -115,6 +116,7 @@ function SlipCard({ slip, jobs, people, onDone }: { slip: Slip; jobs: JobRow[]; 
       body: {
         jobId: jobId === NONE ? null : Number(jobId),
         slipNumber,
+        followsSlipNumber: followsSlipNumber.trim() || null,
         visitDate,
         arrived: arrived || null,
         finished: finished || null,
@@ -171,6 +173,11 @@ function SlipCard({ slip, jobs, people, onDone }: { slip: Slip; jobs: JobRow[]; 
                 ))}
               </SelectContent>
             </Select>
+            {slip.suggestedBy === "follow_up" && slip.suggestedJob && jobId === String(slip.suggestedJob.id) && (
+              <p className="text-xs text-muted-foreground">
+                {t("jobs.suggested-by-follow-up")} <span dir="ltr">{read.follows_slip_number}</span>
+              </p>
+            )}
             {slip.suggestedBy === "customer" && slip.suggestedJob && jobId === String(slip.suggestedJob.id) && <p className="text-xs text-muted-foreground">{t("jobs.suggested-by-customer")}</p>}
             {read.job_number && <p className="text-xs text-muted-foreground">{t("jobs.read-job-number")} {read.job_number}</p>}
           </div>
@@ -179,6 +186,10 @@ function SlipCard({ slip, jobs, people, onDone }: { slip: Slip; jobs: JobRow[]; 
             <div className="flex flex-col gap-1">
               <Label htmlFor={`${id}-no`}>{t("jobs.slip-number")}</Label>
               <Input id={`${id}-no`} className={hot("slip_number")} value={slipNumber} onChange={(e) => setSlipNumber(e.target.value)} />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor={`${id}-follows`}>{t("jobs.follows-slip")}</Label>
+              <Input id={`${id}-follows`} dir="ltr" className={hot("follows_slip_number")} value={followsSlipNumber} onChange={(e) => setFollowsSlipNumber(e.target.value)} />
             </div>
             <div className="flex flex-col gap-1">
               <Label htmlFor={`${id}-date`}>{t("jobs.visit-date")}</Label>

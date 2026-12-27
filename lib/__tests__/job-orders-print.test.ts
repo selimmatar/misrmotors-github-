@@ -84,7 +84,9 @@ test("route: refused (404) while the module is dark", async () => {
 test("booklet print form: on the upload links page (CEO/admin only), not on the job orders screen", async () => {
   const fs = await import("node:fs")
   const read = (f: string) => fs.readFileSync(`${process.env.REPO_ROOT}/${f}`, "utf8")
-  assert.ok(read("components/job-orders/booklet-print.tsx").includes("/api/job-orders/booklets/print?from="))
+  // job slips are printed per worker; this form prints only the purchase-slip booklet (owner, 2026-12-27)
+  assert.ok(read("components/job-orders/worker-slip-booklets.tsx").includes("/api/job-orders/booklets/print?from="))
+  assert.ok(read("components/job-orders/booklet-print.tsx").includes("/api/job-orders/booklets/purchase?from="))
   assert.ok(read("components/modules/maintenance-workers-module.tsx").includes("<BookletPrint />"))
   assert.ok(!read("components/modules/job-orders-module.tsx").includes("BookletPrint"))
   const { ROLE_MODULES } = await import("../../components/layout/nav-config")
@@ -115,9 +117,11 @@ test("route: initials are 1 to 4 English letters, upper-cased; anything else is 
   for (const p of ["A1", "ABCDE", "<b>", "أ", "A-B"]) assert.equal((await get(`?from=1&to=1&prefix=${encodeURIComponent(p)}`, "ceo")).status, 400, p)
 })
 
-test("print form: has an initials box that is sent as prefix", async () => {
+test("print: the worker's letters are sent as prefix from the per-worker booklets; the free-numbering job-slip print is gone", async () => {
   const fs = await import("node:fs")
-  const src = fs.readFileSync(`${process.env.REPO_ROOT}/components/job-orders/booklet-print.tsx`, "utf8")
-  assert.ok(src.includes("&prefix="))
-  assert.ok(src.includes('t("jobs.booklet-prefix")'))
+  const read = (f: string) => fs.readFileSync(`${process.env.REPO_ROOT}/${f}`, "utf8")
+  assert.ok(read("components/job-orders/worker-slip-booklets.tsx").includes("&prefix="))
+  const form = read("components/job-orders/booklet-print.tsx")
+  assert.ok(!form.includes("/api/job-orders/booklets/print"))
+  assert.ok(!form.includes("&prefix="))
 })
