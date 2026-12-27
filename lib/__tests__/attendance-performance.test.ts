@@ -1,6 +1,7 @@
 // HR › Attendance › Performance (spec 2026-12-27): the score, the money on the worker's paper, the loader, the CEO-only
 // view and the printed paper. Invented names and salaries only: real staff details never go into the repo.
 import test from "node:test"
+import { effectiveRoleFor } from "../auth/role-nav"
 import { useDb } from "./route-harness"
 import assert from "node:assert/strict"
 import { FakeDb } from "./fake-db"
@@ -299,7 +300,17 @@ test("panel: the Performance tab is shown only to the CEO", () => {
   assert.match(panel, /export function AttendancePanel\(\{ ceo = false \}: \{ ceo\?: boolean \}\)/)
   assert.match(panel, /\{ceo && <TabsTrigger value="performance">/)
   const hr = fs.readFileSync(path.join(REPO, "components/modules/hr-management-module.tsx"), "utf8")
-  assert.match(hr, /<AttendancePanel ceo=\{userRole === "ceo"\} \/>/)
+  assert.match(hr, /<AttendancePanel ceo=\{ceo\} \/>/)
+  assert.doesNotMatch(hr, /ceo=\{userRole === "ceo"\}/)
+})
+
+test("panel: a CEO who is also admin sees the tab (the HR page opens as admin, so the role list decides)", () => {
+  // both CEO accounts also hold admin, and admin comes first: the HR screen's role is admin
+  assert.equal(effectiveRoleFor("hr-management", ["ceo", "admin"]), "admin")
+  const dash = fs.readFileSync(path.join(REPO, "components/dashboard/dashboard.tsx"), "utf8")
+  const uses = dash.match(/<HRManagementModule [^>]*\/>/g) ?? []
+  assert.equal(uses.length, 2)
+  for (const u of uses) assert.match(u, /ceo=\{roles\.includes\("ceo"\)\}/)
 })
 
 // ---- review fixes ----

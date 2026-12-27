@@ -51,6 +51,8 @@ import { AttendancePanel } from "@/components/attendance/attendance-panel"
 
 interface HRManagementModuleProps {
   userRole: UserRole
+  /** Holds the CEO role (from the full role list: a CEO who is also admin opens this page as admin). */
+  ceo?: boolean
 }
 
 interface Employee {
@@ -100,7 +102,7 @@ interface Compensation {
   is_active: boolean
 }
 
-export function HRManagementModule({ userRole }: HRManagementModuleProps) {
+export function HRManagementModule({ userRole, ceo = false }: HRManagementModuleProps) {
   const { t, language } = useI18n()
   const [activeTab, setActiveTab] = useState("employees")
   const [employees, setEmployees] = useState<Employee[]>([])
@@ -575,7 +577,7 @@ export function HRManagementModule({ userRole }: HRManagementModuleProps) {
         </TabsContent>
 
         <TabsContent value="attendance">
-          {activeTab === "attendance" && <AttendancePanel ceo={userRole === "ceo"} />}
+          {activeTab === "attendance" && <AttendancePanel ceo={ceo} />}
         </TabsContent>
       </Tabs>
 

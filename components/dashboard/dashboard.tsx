@@ -190,7 +190,7 @@ export function Dashboard({ user: account, onLogout }: DashboardProps) {
         return <MetricsValidationModule />
       }
       if (activeModule === "hr-management") {
-        return <HRManagementModule userRole={user.role} />
+        return <HRManagementModule userRole={user.role} ceo={roles.includes("ceo")} />
       }
       if (activeModule === "e-invoice-settings") {
         return <EInvoiceSettingsModule roles={roles} />
@@ -259,7 +259,7 @@ case "po-requests":
       case "system-health":
         return <SystemHealthModule />
       case "hr-management":
-        return <HRManagementModule userRole={user.role} />
+        return <HRManagementModule userRole={user.role} ceo={roles.includes("ceo")} />
       case "user-management":
         // Admin and CEO only: the server refuses /api/users to anyone else.
         return user.role === "ceo" ? <UserManagementModule /> : <FinancialDashboard user={user} />
