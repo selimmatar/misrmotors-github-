@@ -34,7 +34,7 @@ salary period (26th → 25th).
 - **Attendance part:** round(50 × min(1, attended ÷ (counted − excused))). It is 50 when every counted day is
   excused.
 - **On-time part:** round(max(0, 30 − (late minutes + early-leave minutes) ÷ 10)). Only the minutes the salary
-  rules count are used: past the grace (a late or early step: 20 minutes late, 15 minutes early), never on a permission day or an absence.
+  rules count are used: past the grace (a late or early step: 20 minutes late, leaving from 15:50), never on a permission day or an absence.
   Lateness that was made up is still counted, the same as for the perfect-attendance bonus.
 - **Overtime part:** round(min(20, overtime hours × 2)). Overtime hours are summarisePeriod's extraMinutes ÷ 60:
   approved extra time, job-card time and approved trip time.

@@ -9,9 +9,9 @@ export const RULES = {
   grace: 20, // late from 09:21 (owner, 2026-12-27; was 15)
   quarterUntil: 10 * 60, // arrival up to 10:00 → quarter day
   halfUntil: 12 * 60, // arrival up to 12:00 → half day; after → absent
-  // leaving early mirrors the late steps (rule 4): 15 min grace, up to 1 h early → quarter, up to 3 h → half, more → day
-  earlyGraceFrom: 15 * 60 + 45, // leaving 15:45 or later → nothing
-  earlyQuarterFrom: 15 * 60, // 15:00–15:44 → quarter day
+  // leaving early (rule 4): 10 min grace (owner, 2026-12-27; was 15), up to 1 h early → quarter, up to 3 h → half, more → day
+  earlyGraceFrom: 15 * 60 + 50, // leaving 15:50 or later → nothing
+  earlyQuarterFrom: 15 * 60, // 15:00–15:49 → quarter day
   earlyHalfFrom: 13 * 60, // 13:00–14:59 → half day; before 13:00 → full day
   makeUpLatestIn: 10 * 60, // arrived by 10:00 …
   makeUpOutAt: 17 * 60, // … and left at 17:00 or later → no deduction

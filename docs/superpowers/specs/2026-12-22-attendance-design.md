@@ -38,7 +38,7 @@ without CEO approval of the month; anything changing existing tables, invoices o
    - The first 3 late days of a month that are not make-ups get a written warning only; deductions start from the 4th.
      (Builder's call: a qualifying make-up is used first, so it does not consume a warning.)
 3. Unexcused absence → one day's pay per day.
-4. Leaving before 16:00 without permission → same steps as lateness.
+4. Leaving before 16:00 without permission → quarter, half or full day as for lateness; leaving 15:50 or later is free (owner 2026-12-27, was 15:45).
 5. Missing punch (only in or only out) → no automatic deduction; shown "missing" for the CEO to fix; from the 3rd in a
    month treated as lateness.
 6. Annual leave per law: 15 days first year, 21 from the second, 30 after 10 years or age 50+; casual up to 7/year, max

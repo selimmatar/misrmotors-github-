@@ -117,8 +117,8 @@ test("trip days: after 12:00 with a long trip is a half day, not an absence, onc
 })
 
 test("trip days: leaving a far site early is not early once the trip back is counted", () => {
-  // device at the office 9:00, left a site 10 km out at 15:00 (trip 45 → 15:45)
-  const punches = [device("09:00"), press("15:00", "out", 10)]
+  // device at the office 9:00, left a site 10 km out at 15:05 (trip 45 → 15:50)
+  const punches = [device("09:00"), press("15:05", "out", 10)]
   const plain = fieldDay(punches)
   assert.equal(plain.earlyBand, 0.25)
   assert.equal(plain.trip?.inMinutes, 0)
@@ -340,11 +340,11 @@ test("the screens' words for a trip day: where each press was, what it counts as
     withTrip: ["On time, extra 1:15", "في الموعد، إضافي 1:15"],
     away: null,
   })
-  // scanned in on the office device, left a site 10 km out at 15:00
-  assert.deepEqual(tripWords(fieldDay([device("09:00"), press("15:00", "out", 10)])), {
+  // scanned in on the office device, left a site 10 km out at 15:05
+  assert.deepEqual(tripWords(fieldDay([device("09:00"), press("15:05", "out", 10)])), {
     arrive: ["Arrived 09:00 at the office", "حضر 09:00 في المكتب"],
-    leave: ["Left 15:00, 10 km from the office: counts till 15:45 (trip back 45 min)", "انصرف 15:00 على بُعد 10 كم من المكتب: يُحسب حتى 15:45 (طريق العودة 45 دقيقة)"],
-    asIs: ["Left 60 min early", "انصراف قبل 60 دقيقة"],
+    leave: ["Left 15:05, 10 km from the office: counts till 15:50 (trip back 45 min)", "انصرف 15:05 على بُعد 10 كم من المكتب: يُحسب حتى 15:50 (طريق العودة 45 دقيقة)"],
+    asIs: ["Left 55 min early", "انصراف قبل 55 دقيقة"],
     withTrip: ["On time", "في الموعد"],
     away: null,
   })

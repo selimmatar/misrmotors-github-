@@ -46,9 +46,10 @@ test("on time, grace until 09:20 (owner, 2026-12-27), late steps, after 12:00 is
   assert.equal(day([dev("12:01"), dev("16:00")]).status, "absent")
 })
 
-test("leaving early mirrors lateness: 15:45 free, 15:00 quarter, 13:00 half, before 13:00 a full day", () => {
-  assert.equal(day([dev("09:00"), dev("15:45")]).status, "on_time")
-  assert.equal(day([dev("09:00"), dev("15:44")]).earlyBand, 0.25)
+test("leaving early: 15:50 free (owner, 2026-12-27), 15:00 quarter, 13:00 half, before 13:00 a full day", () => {
+  assert.equal(day([dev("09:00"), dev("15:50")]).status, "on_time")
+  assert.equal(day([dev("09:00"), dev("15:49")]).earlyBand, 0.25)
+  assert.equal(day([dev("09:00"), dev("15:45")]).earlyBand, 0.25)
   assert.equal(day([dev("09:00"), dev("15:00")]).earlyBand, 0.25)
   assert.equal(day([dev("09:00"), dev("14:59")]).earlyBand, 0.5)
   assert.equal(day([dev("09:00"), dev("12:59")]).earlyBand, 1)
