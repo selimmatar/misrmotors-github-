@@ -4,6 +4,10 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { FakeDb } from "./fake-db"
 import { loadRange } from "../attendance/board"
+import type { DayResult } from "../attendance/rules"
+import type { Draft, PayLine } from "../attendance/pay"
+import { GRADE_AR, gradeOf, monthScore, paperMoney } from "../attendance/performance"
+import { performanceBoard } from "../attendance/performance-board"
 
 test("loadRange reads more than 1000 scans (a read is capped at 1000 rows)", async () => {
   const punches: any[] = []
@@ -17,4 +21,160 @@ test("loadRange reads more than 1000 scans (a read is capped at 1000 rows)", asy
   db.maxRows = 1000
   const data = await loadRange(db, "2026-11-26", "2026-12-25")
   assert.equal(data.punches.get(1)?.length, 1300)
+})
+
+const blank = (day: string, status: DayResult["status"], extra: Partial<DayResult> = {}): DayResult => ({
+  day, workday: !["off", "holiday"].includes(status), holiday: null, status, inAt: null, outAt: null, inSource: null, outSource: null,
+  lateMinutes: 0, earlyMinutes: 0, lateBand: 0, earlyBand: 0, makeUp: false, permission: false, extraMinutes: 0, workedMinutes: 0, trip: null, ...extra,
+})
+const dayN = (n: number) => `2026-12-${String(n).padStart(2, "0")}`
+
+test("score parts: attendance 50, on time 30, overtime 20", () => {
+  const days: DayResult[] = [
+    ...Array.from({ length: 20 }, (_, i) => blank(dayN(i + 1), "on_time", { inAt: 535 })),
+    blank(dayN(21), "late", { lateMinutes: 35 }),
+    blank(dayN(22), "late", { lateMinutes: 25 }),
+    blank(dayN(23), "leave"),
+    blank(dayN(24), "sick"),
+    blank(dayN(25), "absent"),
+    blank(dayN(26), "off"),
+  ]
+  const s = monthScore(days, 300, true)!
+  assert.deepEqual(s.parts, { attendance: 48, onTime: 24, overtime: 10 }) // 22 of 23, 60 min late, 5 h
+  assert.equal(s.score, 82)
+  assert.equal(s.grade, "very_good")
+  assert.deepEqual([s.counted, s.workdays, s.attended, s.excused, s.absent, s.lateDays, s.lateMinutes], [25, 25, 22, 2, 1, 2, 60])
+  assert.equal(s.partial, false)
+})
+
+test("no counted day is no score (never 0 or 100)", () => {
+  assert.equal(monthScore([blank(dayN(1), "not_counted"), blank(dayN(2), "future"), blank(dayN(3), "off")], 0, false), null)
+  assert.equal(monthScore([], 0, true), null)
+})
+
+test("all leave keeps the full attendance part", () => {
+  const s = monthScore([blank(dayN(1), "leave"), blank(dayN(2), "excused")], 0, true)!
+  assert.equal(s.parts.attendance, 50)
+  assert.equal(s.parts.onTime, 30)
+})
+
+test("caps: on time never below 0, overtime never above 20", () => {
+  const s = monthScore([blank(dayN(1), "late", { lateMinutes: 900 })], 15 * 60, true)!
+  assert.equal(s.parts.onTime, 0)
+  assert.equal(s.parts.overtime, 20)
+  const early = monthScore([blank(dayN(1), "on_time", { earlyMinutes: 40 })], 0, true)!
+  assert.equal(early.parts.onTime, 26) // leaving early costs the same as coming late
+})
+
+test("grade bands", () => {
+  assert.deepEqual([90, 89, 75, 74, 60, 59].map(gradeOf), ["excellent", "very_good", "very_good", "good", "good", "attention"])
+  assert.equal(GRADE_AR.attention, "يحتاج إلى تحسين")
+})
+
+test("partial: a period in progress, or fewer days counted than its working days", () => {
+  const full = [blank(dayN(1), "on_time"), blank(dayN(2), "on_time")]
+  assert.equal(monthScore(full, 0, false)!.partial, true)
+  assert.equal(monthScore([blank(dayN(1), "not_counted"), blank(dayN(2), "on_time")], 0, true)!.partial, true)
+  assert.equal(monthScore(full, 0, true)!.partial, false)
+})
+
+test("paper rows: the salary draft's lines grouped, adding up to the net", () => {
+  const lines: PayLine[] = [
+    { key: "basic", amount: 6000 },
+    { key: "allowances", amount: 500 },
+    { key: "absence", amount: -200, days: 1 },
+    { key: "lateness", amount: -50.5 },
+    { key: "extra_workday", amount: 120.25 },
+    { key: "extra_dayoff", amount: 80 },
+    { key: "bonus", amount: 0 },
+    { key: "insurance", amount: -660 },
+    { key: "tax", amount: -100 },
+    { key: "other", amount: 0 },
+    { key: "adjust", amount: 50 },
+    { key: "advance", amount: -500 },
+  ]
+  const net = lines.reduce((s, l) => s + Math.round(l.amount * 100), 0) / 100
+  const draft = { dayRate: 200, hourRate: 28.57, lines, net, flags: [], sickDays: 0, employedDays: 30, periodDays: 30 } as Draft
+  const rows = paperMoney(draft)
+  assert.deepEqual(rows.map((r) => r.key), ["basic", "allowances", "overtime", "attendance", "insurance_tax", "adjust", "advance", "net"])
+  assert.equal(rows.find((r) => r.key === "overtime")!.amount, 200.25)
+  assert.equal(rows.find((r) => r.key === "attendance")!.amount, -250.5)
+  const body = rows.filter((r) => r.key !== "net").reduce((s, r) => s + Math.round(r.amount * 100), 0) / 100
+  assert.equal(body, net)
+  assert.equal(rows[rows.length - 1].amount, net)
+  // a zero basic still shows (someone paid nothing this month), zero extras do not
+  assert.deepEqual(paperMoney({ ...draft, lines: [{ key: "basic", amount: 0 }], net: 0 }).map((r) => r.key), ["basic", "net"])
+})
+
+// ---- the loader (invented staff: Worker One, Worker Four, Worker Nine) ----
+const END = new Date("2026-12-26T10:00:00Z") // the period 26 Nov → 25 Dec is over
+const scan = (id: number, emp: number, at: string) => ({ id, source: "device", device_id: 1, device_pin: String(emp), employee_id: emp, punched_at: at })
+const seed = () =>
+  new FakeDb({
+    hr_employees: [
+      { employee_id: 1, full_name: "Worker One", employee_number: "T-1", employment_status: "active", hire_date: "2025-01-01", department_id: 3 },
+      { employee_id: 4, full_name: "Worker Four", employee_number: "T-4", employment_status: "active", hire_date: "2026-12-16" },
+      { employee_id: 9, full_name: "Worker Nine", employment_status: "terminated", hire_date: "2024-01-01", termination_date: "2026-12-10" },
+      { employee_id: 12, full_name: "Worker Late Hire", employment_status: "active", hire_date: "2027-01-05" },
+    ],
+    departments: [{ department_id: 3, department_name: "Operations" }],
+    attendance_profiles: [],
+    attendance_devices: [{ id: 1, serial_no: "X", status: "active" }],
+    attendance_punches: [
+      // Worker One: 20, 22, 23, 24 Dec on time (09:00 → 16:00 Cairo); 21 Dec absent
+      ...["20", "22", "23", "24"].flatMap((d, i) => [scan(10 + i * 2, 1, `2026-12-${d}T07:00:00Z`), scan(11 + i * 2, 1, `2026-12-${d}T14:00:00Z`)]),
+    ],
+    attendance_day_notes: [],
+    attendance_holidays: [],
+    attendance_settings: [
+      { key: "count_from", value: "2026-12-20" },
+      { key: "perfect_bonus", value: "300" },
+    ],
+    attendance_months: [],
+    attendance_leave_opening: [],
+    attendance_advances: [
+      { id: 1, employee_id: 1, amount: 3000, installment: 500, first_month: "2026-12", given_on: "2026-12-01" },
+      { id: 2, employee_id: 1, amount: 900, installment: 300, first_month: "2026-12", given_on: "2026-12-02", cancelled_at: "2026-12-03T10:00:00Z", cancel_reason: "خطأ" },
+    ],
+    employee_compensation: [
+      { compensation_id: 2, employee_id: 1, is_active: true, effective_date: "2026-06-01", base_salary: "6000", housing_allowance: "500", social_insurance: "660", income_tax: "100" },
+      { compensation_id: 3, employee_id: 4, is_active: true, effective_date: "2026-12-16", base_salary: 4500 },
+    ],
+  })
+
+test("loader: six months, months before attendance started have no score, the chosen month's days and score", async () => {
+  const board = (await performanceBoard(seed(), "2026-12", END))!
+  assert.deepEqual(board.months, ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"])
+  assert.deepEqual([board.from, board.to, board.ended], ["2026-11-26", "2026-12-25", true])
+  assert.deepEqual(board.people.map((p) => p.employeeId).sort((a, b) => a - b), [1, 4, 9]) // hired after the period: not listed
+  const one = board.people.find((p) => p.employeeId === 1)!
+  assert.equal(one.department, "Operations")
+  assert.deepEqual(one.history.slice(0, 5).map((h) => h.score), [null, null, null, null, null])
+  const s = one.history[5].score!
+  assert.deepEqual(s.parts, { attendance: 40, onTime: 30, overtime: 0 }) // 4 of 5 days
+  assert.equal(s.score, 70)
+  assert.equal(s.partial, true) // counting started on 20 Dec
+  assert.equal(one.days.length, 30)
+  assert.equal(one.days.find((d) => d.day === "2026-12-22")!.inAt, 9 * 60)
+  assert.equal(one.days.find((d) => d.day === "2026-12-21")!.status, "absent")
+  // left on 10 Dec, before counting started: no score at all, never 0
+  assert.equal(board.people.find((p) => p.employeeId === 9)!.history[5].score, null)
+})
+
+test("loader: money from the salary draft, no salary means no money, advance still owed", async () => {
+  const board = (await performanceBoard(seed(), "2026-12", END))!
+  const one = board.people.find((p) => p.employeeId === 1)!
+  assert.equal(one.money!.net, 6000 + 500 - 200 - 660 - 100 - 500)
+  assert.equal(one.money!.approved, false)
+  assert.deepEqual(one.money!.rows.map((r) => [r.key, r.amount]), [["basic", 6000], ["allowances", 500], ["attendance", -200], ["insurance_tax", -760], ["advance", -500], ["net", 5040]])
+  assert.equal(one.advanceLeft, 3000) // nothing approved yet; the cancelled one is not owed
+  assert.equal(board.people.find((p) => p.employeeId === 9)!.money, null)
+  assert.ok(board.people.find((p) => p.employeeId === 4)!.money)
+})
+
+test("loader: a month that is not YYYY-MM is refused; a month with no attendance yet has no scores", async () => {
+  assert.equal(await performanceBoard(seed(), "2026-13", END), null)
+  assert.equal(await performanceBoard(seed(), "december", END), null)
+  const early = (await performanceBoard(seed(), "2026-10", END))!
+  assert.ok(early.people.every((p) => p.history.every((h) => h.score === null) && p.days.length === 0))
 })

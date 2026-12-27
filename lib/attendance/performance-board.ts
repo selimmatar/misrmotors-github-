@@ -1,0 +1,134 @@
+// What the CEO's Performance tab and the workers' printed papers read (spec 2026-12-27): six salary months of every
+// worker's score, the chosen month's days, and that month's money from the salaries (never recomputed here).
+import { employeeDays, loadCountFrom, loadEmployees, loadRange, type Employee } from "./board"
+import { summarisePeriod, type DayStatus } from "./rules"
+import { cairoParts, salaryPeriod } from "./time"
+import { monthRows } from "./months"
+import { advancesView } from "./advances"
+import { monthScore, paperMoney, type MonthScore, type PaperRow } from "./performance"
+
+export const PERF_MONTHS = 6
+
+export interface PerfDay {
+  day: string
+  status: DayStatus
+  workday: boolean
+  inAt: number | null
+  lateMinutes: number
+  earlyMinutes: number
+  extraMinutes: number
+}
+
+export interface PersonPerformance {
+  employeeId: number
+  name: string
+  department: string | null
+  workGroup: Employee["workGroup"]
+  history: { month: string; score: MonthScore | null }[] // oldest first; the last one is the chosen month
+  days: PerfDay[] // the chosen month
+  money: { rows: PaperRow[]; net: number; approved: boolean } | null // null: no salary in HR for this month
+  advanceLeft: number // what is still owed on their active salary advances
+}
+
+export interface PerformanceBoard {
+  month: string
+  from: string
+  to: string
+  months: string[]
+  countFrom: string | null
+  ended: boolean
+  people: PersonPerformance[]
+}
+
+/** The salary month `by` months from `month` ("2026-12", -1 → "2026-11"). */
+export const shiftMonth = (month: string, by: number) => {
+  const [y, m] = month.split("-").map(Number)
+  const i = y * 12 + (m - 1) + by
+  return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`
+}
+
+async function departmentNames(db: any, ids: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>()
+  if (!ids.length) return out
+  try {
+    const [emps, deps] = await Promise.all([
+      db.from("hr_employees").select("employee_id, department_id").in("employee_id", ids),
+      db.from("departments").select("department_id, department_name"),
+    ])
+    if (emps.error || deps.error) return out
+    const names = new Map<number, string>((deps.data ?? []).map((d: any) => [Number(d.department_id), String(d.department_name ?? "")]))
+    for (const e of emps.data ?? []) {
+      const name = names.get(Number(e.department_id))
+      if (name) out.set(Number(e.employee_id), name)
+    }
+  } catch {
+    // no departments: the name is left out
+  }
+  return out
+}
+
+/** Six salary months up to `month` for every worker; null for a month that is not YYYY-MM. */
+export async function performanceBoard(db: any, month: string, now: Date): Promise<PerformanceBoard | null> {
+  const period = salaryPeriod(month)
+  if (!/^\d{4}-\d{2}$/.test(month) || !period) return null
+  const months = Array.from({ length: PERF_MONTHS }, (_, i) => shiftMonth(month, i - (PERF_MONTHS - 1)))
+  const oldest = salaryPeriod(months[0])!
+  const countFrom = await loadCountFrom(db)
+  // someone hired after the chosen period does not belong to it; someone who left during the six months stays
+  const employees = (await loadEmployees(db, oldest.from)).filter((e) => !e.startDay || e.startDay <= period.to)
+  const today = cairoParts(now).day
+
+  const scores = new Map<number, (MonthScore | null)[]>(employees.map((e) => [e.employeeId, []]))
+  const chosenDays = new Map<number, PerfDay[]>()
+  for (const m of months) {
+    const p = salaryPeriod(m)!
+    // a month that ended before attendance started has nothing to read
+    const readable = !!countFrom && p.to >= countFrom && p.from <= today
+    const data = readable ? await loadRange(db, p.from, p.to) : null
+    for (const e of employees) {
+      if (!data) {
+        scores.get(e.employeeId)!.push(null)
+        continue
+      }
+      const days = employeeDays(data, e, p.from, p.to, now)
+      const summary = summarisePeriod(days)
+      scores.get(e.employeeId)!.push(monthScore(days, summary.extraMinutes, today > p.to))
+      if (m === month) {
+        chosenDays.set(
+          e.employeeId,
+          days.map((d) => ({ day: d.day, status: d.status, workday: d.workday, inAt: d.inAt, lateMinutes: d.lateMinutes, earlyMinutes: d.earlyMinutes, extraMinutes: d.extraMinutes })),
+        )
+      }
+    }
+  }
+
+  const ids = employees.map((e) => e.employeeId)
+  const [pay, advances, departments] = await Promise.all([monthRows(db, month, now, ids), advancesView(db, month).catch(() => null), departmentNames(db, ids)])
+  const money = new Map<number, PersonPerformance["money"]>()
+  for (const r of pay?.rows ?? []) {
+    if (r.status === "no_salary" || !r.draft) continue
+    money.set(r.employeeId, { rows: paperMoney(r.draft), net: r.draft.net, approved: r.status === "approved" })
+  }
+  const owed = new Map<number, number>()
+  for (const a of advances ?? []) {
+    if (a.status === "active") owed.set(a.employeeId, Math.round(((owed.get(a.employeeId) ?? 0) + a.left) * 100) / 100)
+  }
+
+  return {
+    month,
+    ...period,
+    months,
+    countFrom,
+    ended: today > period.to,
+    people: employees.map((e) => ({
+      employeeId: e.employeeId,
+      name: e.name,
+      department: departments.get(e.employeeId) ?? null,
+      workGroup: e.workGroup,
+      history: months.map((m, i) => ({ month: m, score: scores.get(e.employeeId)![i] })),
+      days: chosenDays.get(e.employeeId) ?? [],
+      money: money.get(e.employeeId) ?? null,
+      advanceLeft: owed.get(e.employeeId) ?? 0,
+    })),
+  }
+}
