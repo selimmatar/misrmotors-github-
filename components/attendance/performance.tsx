@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { GRADE_AR, GRADE_EN, PERF, gradeOf, type MonthScore } from "@/lib/attendance/performance"
 import type { PersonPerformance } from "@/lib/attendance/performance-board"
-import { attendancePct, calendarCells, dayLook, monthShort, monthTotals, ranking, ringDash, sparkPath, teamAverage, type PerformancePayload } from "./performance-view"
+import { attendancePct, calendarCells, countedSoFar, dayLook, monthShort, monthTotals, overtimeList, ranking, ringDash, sparkPath, teamAverage, type PerformancePayload } from "./performance-view"
 
 type Say = (en: string, ar: string) => string
 type Lang = "en" | "ar"
@@ -115,7 +115,7 @@ export function Performance({ data, bar, L, lang }: { data: PerformancePayload; 
   const trend = data.months.map((_, k) => (one ? scoreOf(one, k)?.score ?? null : teamAverage(people, k)))
   const prev = trend[i - 1] ?? null
   const anyData = people.some((p) => p.history.some((h) => h.score))
-  const partial = one ? scoreOf(one)?.partial : people.some((p) => scoreOf(p)?.partial)
+  const partial = countedSoFar(one ? [one] : people, i)
 
   // the four tiles, each with its six months
   const perMonth = data.months.map((_, k) => {
@@ -145,7 +145,7 @@ export function Performance({ data, bar, L, lang }: { data: PerformancePayload; 
   // overtime per month (hours) and who did it this month
   const otMonths = data.months.map((_, k) => (one ? (scoreOf(one, k) ? hours(scoreOf(one, k)!.extraMinutes) : null) : monthTotals(people, k).people ? hours(monthTotals(people, k).extraMinutes) : null))
   const otMax = Math.max(1, ...otMonths.filter((v): v is number => v !== null))
-  const otPeople = [...people].filter((p) => (scoreOf(p)?.extraMinutes ?? 0) > 0).sort((a, b) => scoreOf(b)!.extraMinutes - scoreOf(a)!.extraMinutes)
+  const otRows = overtimeList(people, i, one ? one.employeeId : null)
   const otPay = (p: PersonPerformance) => p.money?.rows.find((r) => r.key === "overtime")?.amount ?? 0
 
   // money: one worker's month, or everyone's added up
@@ -199,7 +199,10 @@ export function Performance({ data, bar, L, lang }: { data: PerformancePayload; 
       )}
       {partial && (
         <p className="text-sm text-muted-foreground">
-          {L("Partial month: only the finished working days since counting started are scored.", "شهر غير مكتمل: تُحسب فقط أيام العمل المنتهية منذ بدء الحساب.")}
+          {L(
+            `Partial month: ${partial.counted} of ${partial.workdays} working days counted so far (only finished days since counting started).`,
+            `شهر غير مكتمل: تم احتساب ${partial.counted} من ${partial.workdays} يوم عمل حتى الآن (الأيام المنتهية فقط منذ بدء الحساب).`,
+          )}
         </p>
       )}
 
@@ -426,18 +429,18 @@ export function Performance({ data, bar, L, lang }: { data: PerformancePayload; 
           </div>
         </Section>
         <Section title={L("Who did the overtime this month", "من قام بالعمل الإضافي هذا الشهر")}>
-          {otPeople.length ? (
+          {otRows.length ? (
             <div className="space-y-2 text-sm">
-              {(one ? otPeople.filter((p) => p.employeeId === one.employeeId) : otPeople).map((p) => (
-                <div key={p.employeeId}>
+              {otRows.map((r) => (
+                <div key={r.employeeId}>
                   <div className="flex justify-between">
-                    <span>{p.name}</span>
+                    <span>{r.name}</span>
                     <span>
-                      <b>{hours(scoreOf(p)!.extraMinutes)}</b> {L("h", "س")} · {egp(otPay(p), L)}
+                      <b>{hours(r.minutes)}</b> {L("h", "س")} · {r.pay === null ? "—" : egp(r.pay, L)}
                     </span>
                   </div>
                   <div className="h-2 overflow-hidden rounded bg-slate-200 dark:bg-slate-800">
-                    <div className="h-2 rounded" style={{ width: `${(scoreOf(p)!.extraMinutes / scoreOf(otPeople[0])!.extraMinutes) * 100}%`, background: AQUA }} />
+                    <div className="h-2 rounded" style={{ width: `${r.pct}%`, background: AQUA }} />
                   </div>
                 </div>
               ))}

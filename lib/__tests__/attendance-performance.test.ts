@@ -11,7 +11,7 @@ import type { Draft, PayLine } from "../attendance/pay"
 import { GRADE_AR, gradeOf, monthScore, paperMoney, type MonthScore } from "../attendance/performance"
 import { performanceBoard } from "../attendance/performance-board"
 import { performancePaperHtml } from "../attendance/paper-html"
-import { attendancePct, calendarCells, monthTotals, ranking, ringDash, sparkPath, teamAverage } from "../../components/attendance/performance-view"
+import { attendancePct, calendarCells, countedSoFar, monthTotals, overtimeList, ranking, ringDash, sparkPath, teamAverage } from "../../components/attendance/performance-view"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -384,4 +384,39 @@ test("loadRange: a scan added during a paged read is never listed twice", async 
   const data = await loadRange(db, "2026-11-26", "2026-12-25")
   const ids = data.punches.get(1)!.map((p) => p.id)
   assert.equal(new Set(ids).size, ids.length)
+})
+
+// ---- polish (owner OK 2026-12-28) ----
+test("overtime list: biggest first, no salary shows no pay, one worker only, empty when nobody did any", () => {
+  const ot = (employeeId: number, name: string, minutes: number, pay: number | null) => ({
+    employeeId,
+    name,
+    history: [{ month: "2026-01", score: sc(80, { extraMinutes: minutes }) }],
+    money: pay === null ? null : { rows: [{ key: "overtime", ar: "", en: "", amount: pay }], net: 0, approved: false },
+  })
+  const people = [ot(1, "Worker One", 60, 150), ot(2, "Worker Nine", 120, null), ot(3, "Worker Four", 0, 0)]
+  const all = overtimeList(people as any, 0, null)
+  assert.deepEqual(all.map((r) => [r.employeeId, r.minutes, r.pay, r.pct]), [[2, 120, null, 100], [1, 60, 150, 50]])
+  assert.deepEqual(overtimeList(people as any, 0, 1).map((r) => [r.employeeId, r.pct]), [[1, 100]])
+  assert.deepEqual(overtimeList(people as any, 0, 3), [])
+})
+
+test("partial month note: how many working days are counted of how many", () => {
+  const p = (counted: number, workdays: number, partial: boolean) => ({ employeeId: 1, name: "x", history: [{ month: "2026-01", score: sc(80, { counted, workdays, partial }) }] })
+  assert.deepEqual(countedSoFar([p(3, 26, true)] as any, 0), { counted: 3, workdays: 26 })
+  assert.deepEqual(countedSoFar([p(3, 26, true), p(5, 26, true)] as any, 0), { counted: 5, workdays: 26 })
+  assert.equal(countedSoFar([p(26, 26, false)] as any, 0), null)
+  assert.equal(countedSoFar([{ employeeId: 1, name: "x", history: [{ month: "2026-01", score: null }] }] as any, 0), null)
+  const screen = fs.readFileSync(path.join(REPO, "components/attendance/performance.tsx"), "utf8")
+  assert.match(screen, /countedSoFar\(/)
+  assert.match(screen, /overtimeList\(/)
+})
+
+test("loader: one worker's paper reads only that worker and gives the same numbers", async () => {
+  const full = (await performanceBoard(seed(), "2026-12", END))!
+  const db = seed()
+  const board = (await performanceBoard(db, "2026-12", END, 1))!
+  assert.deepEqual(board.people.map((p) => p.employeeId), [1])
+  assert.deepEqual(board.people[0], full.people.find((p) => p.employeeId === 1))
+  assert.deepEqual((await performanceBoard(seed(), "2026-12", END, 999))!.people, [])
 })

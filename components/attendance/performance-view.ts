@@ -67,6 +67,35 @@ export function monthTotals(people: Scored[], i: number) {
   }
 }
 
+type WithMoney = Scored & { money?: { rows: { key: string; amount: number }[] } | null }
+
+/**
+ * Who did overtime in month `i`, most first, with the share of the biggest (for the bar). `pay` is the overtime
+ * line of the salary draft, or null for someone with no salary in HR (shown as "—", never as 0). With `only`, just
+ * that worker. Empty when nobody did any.
+ */
+export function overtimeList(people: WithMoney[], i: number, only: number | null) {
+  const rows = people
+    .filter((p) => (only === null || p.employeeId === only) && (p.history[i]?.score?.extraMinutes ?? 0) > 0)
+    .map((p) => ({
+      employeeId: p.employeeId,
+      name: p.name,
+      minutes: p.history[i]!.score!.extraMinutes,
+      pay: p.money ? (p.money.rows.find((r) => r.key === "overtime")?.amount ?? 0) : null,
+    }))
+    .sort((a, b) => b.minutes - a.minutes || a.name.localeCompare(b.name))
+  const top = rows[0]?.minutes ?? 1
+  return rows.map((r) => ({ ...r, pct: Math.round((r.minutes / top) * 100) }))
+}
+
+/** For the partial-month note: the working days counted so far of the month's working days (the most among the
+ *  people given); null when the month is complete or has no score. */
+export function countedSoFar(people: Scored[], i: number): { counted: number; workdays: number } | null {
+  const partial = people.flatMap((p) => (p.history[i]?.score?.partial ? [p.history[i].score!] : []))
+  if (!partial.length) return null
+  return { counted: Math.max(...partial.map((s) => s.counted)), workdays: Math.max(...partial.map((s) => s.workdays)) }
+}
+
 const MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 const MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
 /** "2026-12" → "Dec" / "ديسمبر" (a salary month is named after the month it ends in). */
