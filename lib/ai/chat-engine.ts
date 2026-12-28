@@ -61,6 +61,12 @@ async function callTool(c: Ctx, name: string, args: unknown, proposals: any[]) {
   if (proposal) {
     // a money card made after the person attached a file: that file is offered as the receipt (they can change it)
     if (c.receipt && (proposal.kind === "payment" || proposal.kind === "supplier_bills")) proposal.receiptUrl = c.receipt.url
+    // a signed permit card: the newest photo in the chat is the signed copy it sends (lib/ai/signed-permit.ts)
+    if (proposal.kind === "permit_signed") {
+      // a photo or PDF the model can read (not an iPhone HEIC photo, which it cannot)
+      if (c.receipt && c.receipt.kind !== "other") proposal.fileUrl = c.receipt.url
+      else return JSON.stringify({ error: "Attach a readable photo (JPG or PNG) or PDF of the signed permit first." })
+    }
     proposals.push(proposal)
   }
   let text = JSON.stringify(result ?? null)

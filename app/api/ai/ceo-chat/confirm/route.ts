@@ -15,6 +15,9 @@ import * as quotationRejectRoute from "@/app/api/sales-quotations/reject/route"
 import * as poAdvanceRoute from "@/app/api/purchase-orders/advance/route"
 import { AP_PAYMENT_METHODS } from "@/lib/ap-payments"
 import { reservedCreditTotal } from "@/lib/supplier-credit-apply"
+import { allows, ruleFor } from "@/lib/auth/permissions"
+import type { UserRole } from "@/lib/types"
+import { confirmSignedPermit } from "@/lib/ai/signed-permit-confirm"
 import { answer, CARD_KEY, cairoToday, confirmEmail, confirmPayment, markFromChat, pos, recipients, refuse, sameDoc, sameMoney, sameUser, sameUserPut, sendEmail } from "@/lib/ai/confirm-helpers"
 
 export const dynamic = "force-dynamic"
@@ -118,6 +121,15 @@ export async function POST(request: Request) {
     }
 
     if (p.kind === "email") return confirmEmail(request, db, p)
+
+    if (p.kind === "permit_signed") {
+      const roles = (request.headers.get("x-mm-roles") || "").split(",").map((r) => r.trim()).filter(Boolean) as UserRole[]
+      const may = (path: string, method: string) => {
+        const rule = ruleFor(path)
+        return !!rule && allows(rule, method, roles)
+      }
+      return confirmSignedPermit(request, db, p, may, { userId, note: "Signed copy sent from the CEO chat", source: "ceo-chat" })
+    }
 
     if (p.kind === "quotation_decision") {
       if (!["approve", "reject"].includes(p.decision)) return refuse("This card is not valid")

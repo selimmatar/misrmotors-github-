@@ -392,7 +392,7 @@ async function customersOwing(db: Db) {
 type Spec = { name: string; description: string; schema: any; run: (db: Db, args: any) => Promise<{ result: unknown; proposal?: any }> }
 
 const REUSED_LOOKUPS = ["find_sales_orders", "payments_due", "customer_balance", "supplier_balance", "stock_lookup", "sales_report", "purchases_report", "sales_history"]
-const REUSED_PROPOSALS = ["propose_customer_payment", "propose_supplier_payment", "propose_email"]
+const REUSED_PROPOSALS = ["propose_customer_payment", "propose_supplier_payment", "propose_email", "propose_signed_permit"]
 const ctx = { seesProfit: true } // owner, 2026-12-13: "they can show accountant the profit"
 
 const reused = (name: string, description?: string): Spec => {

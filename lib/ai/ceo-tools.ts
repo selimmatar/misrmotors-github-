@@ -20,6 +20,7 @@ import { isJobQuotation } from "../job-orders/quote-actions"
 import { AP_PAYMENT_METHODS } from "../ap-payments"
 import { isPoClosed } from "../po-bill"
 import { reservedCreditTotal } from "../supplier-credit-apply"
+import { proposeSignedPermit, SIGNED_PERMIT_TOOL, type SignedPermitProposal } from "./signed-permit"
 
 type Db = any
 const must = (result: any, what: string): any => {
@@ -481,6 +482,7 @@ async function paymentsDue(db: Db, args: any) {
 }
 
 export type Proposal =
+  | SignedPermitProposal
   | { kind: "note"; title: string; target: "so" | "po" | "quotation"; id: number; number: string; text: string }
   | {
       kind: "purchase_order"
@@ -950,6 +952,7 @@ export const PROPOSAL_TOOLS: Record<string, { description: string; parameters: a
     parameters: { type: "object", properties: { document: { type: "string", enum: ["quotation", "sales-order"] }, number: STRING, email_to: STRING }, required: ["document", "number"] },
     run: proposeEmail,
   },
+  propose_signed_permit: { ...SIGNED_PERMIT_TOOL, run: proposeSignedPermit },
 }
 
 /** Every tool as name + description + JSON Schema of its input (no input = empty object). */

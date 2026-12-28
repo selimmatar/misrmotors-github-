@@ -16,6 +16,7 @@ import { permitsAwaitingInvoice } from "@/lib/accountant-home/cards"
 import { readAll } from "@/lib/reports/views"
 import { deliverableLines } from "@/lib/ai/accountant-tools"
 import { sendPaymentReminder } from "@/lib/email/payment-reminder"
+import { confirmSignedPermit } from "@/lib/ai/signed-permit-confirm"
 import { answer, CARD_KEY, confirmEmail, confirmPayment, isReceiptUrl, markFromChat, pos, refuse, sameDoc, sameUser, sameUserPut } from "@/lib/ai/confirm-helpers"
 
 export const dynamic = "force-dynamic"
@@ -121,6 +122,8 @@ export async function POST(request: Request) {
       await markFromChat(db, "DELIVERY_PERMIT", Number(permit.permit_id), userId, NOTE, SOURCE)
       return NextResponse.json({ ok: true, message: `Delivery permit ${permit.permit_no} approved` })
     }
+
+    if (p.kind === "permit_signed") return confirmSignedPermit(request, db, p, may, { userId, note: "Signed copy sent from the accountant assistant", source: SOURCE })
 
     if (p.kind === "invoice_from_delivery") {
       const ids: number[] = Array.isArray(p.permitIds) ? p.permitIds.map(Number) : []
