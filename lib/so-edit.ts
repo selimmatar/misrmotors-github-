@@ -17,7 +17,7 @@
 // return: never below what the customer keeps), and the customer when no other invoice of the order still counts;
 // removing a kept line or turning it into another item stays refused. Lines on other permits stay locked.
 import { isSOFullyDelivered } from "./delivery-status"
-import { computeWholeOrderAmount, loadAdvanceLines, loadSoInvoicingState } from "./invoicing"
+import { computeWholeOrderAmount, etaUnitPrice, loadAdvanceLines, loadSoInvoicingState } from "./invoicing"
 import { excludeReplaced } from "./ar-live"
 import { DELIVERED_PERMIT_STATUSES, lineKey, loadReturnLines, returnedByKey } from "./return-lines"
 
@@ -45,11 +45,16 @@ async function checkAdvanceInvoiced(db: Db, soId: number, soLabel: string, items
   if (invoices.length === 0) return null
   const lines = await loadAdvanceLines(db, invoices.map((i) => i.invoice_id))
   if (lines.size === 0) return null
+  // a billed line counts against the item of its order line, the same way the order keys it (a line with neither
+  // product nor name is stored as "#id"); a line whose order line is gone keeps its own product / name
+  const saved = must(await db.from("sales_order_items").select("so_item_id, product_id, outsourced_name").eq("so_id", soId), "load order lines") as any[]
+  const savedById = new Map<number, any>((saved || []).map((r) => [Number(r.so_item_id), r]))
   const billed = new Map<string, { qty: number; name: string; invoices: Set<string> }>()
   const priceBySoItem = new Map<number, number>()
   for (const inv of invoices) {
     for (const l of lines.get(inv.invoice_id) || []) {
-      const key = lineKey(l.productId, l.name)
+      const row = l.soItemId != null ? savedById.get(l.soItemId) : undefined
+      const key = row ? lineKey(row.product_id ?? null, row.outsourced_name) : lineKey(l.productId, l.name)
       const entry = billed.get(key) || { qty: 0, name: l.name, invoices: new Set<string>() }
       entry.qty += l.quantity
       entry.invoices.add(inv.invoice_number || `#${inv.invoice_id}`)
@@ -66,9 +71,13 @@ async function checkAdvanceInvoiced(db: Db, soId: number, soLabel: string, items
   }
   for (const item of items) {
     const id = Number(item?.id ?? item?.so_item_id ?? item?.soItemId)
-    const price = item?.unitPrice ?? item?.unit_price
-    if (!priceBySoItem.has(id) || price === undefined || price === null || price === "") continue
-    if (Math.abs(Number(price) - priceBySoItem.get(id)!) > 0.005) {
+    const raw = item?.unitPrice ?? item?.unit_price
+    const hasTotal = item?.total !== undefined && item?.total !== null && item?.total !== ""
+    if (!priceBySoItem.has(id) || ((raw === undefined || raw === null || raw === "") && !hasTotal)) continue
+    // the price the invoice would bill: a line priced from its total (unit price 0 or empty) is total / quantity,
+    // the same way the advance invoice priced it (etaUnitPrice)
+    const price = etaUnitPrice({ unit_price: raw, total: item?.total, quantity: item?.quantity })
+    if (Math.abs(price - priceBySoItem.get(id)!) > 0.005) {
       const key = incomingKey(item)
       return { ok: false, status: 409, error: `"${billed.get(key)?.name || "This line"}" was billed on an advance invoice of ${soLabel}; its price cannot be changed. Correct the invoice first.` }
     }

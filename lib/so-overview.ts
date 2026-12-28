@@ -5,7 +5,7 @@
 // (soProfit) because only the CEO and admins may see what the goods cost.
 import { lineKey, loadReturnLines, netLineQuantities, returnedByKey, returnedTotalsByPermit } from "./return-lines"
 import { lineDeliveryStates, DP_DELIVERED_STATUSES } from "./delivery-status"
-import { dpInvoiceEtaLines, loadSoInvoicingState, orderDiscountRate } from "./invoicing"
+import { dpInvoiceEtaLines, isAdvanceInvoice, loadSoInvoicingState, orderDiscountRate } from "./invoicing"
 import { vatPerLine } from "./vat-lines"
 import { excludeReplaced } from "./ar-live"
 
@@ -52,7 +52,7 @@ export interface OverviewPermit {
   invoiceValue: number
   returned: number
   /** "dp" invoiced on its own, "so" covered by an invoice for the whole order, null not invoiced */
-  invoiced: "dp" | "so" | null
+  invoiced: "dp" | "so" | "part" | null // "part": an advance invoice billed only some of it
 }
 
 export interface OverviewPo {
@@ -305,8 +305,38 @@ export async function buildSoOverview(db: Db, soId: number): Promise<SoOverview 
   const payments = invoiceIds.length
     ? (must(await db.from("customer_payments").select("invoice_id, amount, payment_date, payment_method").in("invoice_id", invoiceIds), "load customer payments") as any[])
     : []
-  const soLevelInvoice = invoices.some((inv) => inv.permit_ids.length === 0)
   const invoicedPermits = new Set(invoices.flatMap((inv) => inv.permit_ids.map(Number)))
+  // an invoice of the whole order covers every permit; an advance invoice covers only what it billed, given to the
+  // permits oldest first (per item): a permit is invoiced in full, in part, or not at all
+  const wholeOrderInvoice = invoices.some((inv) => inv.permit_ids.length === 0 && !isAdvanceInvoice(inv))
+  const advanceCover = new Map<number, "so" | "part">()
+  if (!wholeOrderInvoice) {
+    const soItemById = new Map((invoicing?.soItems || []).map((i) => [Number(i.so_item_id), i]))
+    const left = new Map<string, number>()
+    for (const inv of invoices.filter(isAdvanceInvoice)) {
+      for (const l of inv.lines || []) {
+        const item = l.soItemId != null ? soItemById.get(l.soItemId) : undefined
+        const key = item ? lineKey(item.product_id, item.outsourced_name) : lineKey(l.productId, l.name)
+        left.set(key, (left.get(key) || 0) + (Number(l.quantity) || 0))
+      }
+    }
+    const byDate = [...permits].sort((a, b) => String(a.submitted_signed_at || a.created_at || "").localeCompare(String(b.submitted_signed_at || b.created_at || "")))
+    for (const p of left.size ? byDate : []) {
+      const id = Number(p.permit_id)
+      if (invoicedPermits.has(id)) continue
+      const items = dpItems.filter((it) => Number(it.permit_id) === id && num(it.quantity) > 0)
+      let need = 0
+      let got = 0
+      for (const it of items) {
+        const key = lineKey(it.product_id, it.item_name_snapshot)
+        const take = Math.min(num(it.quantity), left.get(key) || 0)
+        left.set(key, (left.get(key) || 0) - take)
+        need += num(it.quantity)
+        got += take
+      }
+      if (got > 0) advanceCover.set(id, got + 1e-6 >= need ? "so" : "part")
+    }
+  }
 
   // ---- permits
   const returnedByPermit = returnedTotalsByPermit(returnLines)
@@ -324,7 +354,7 @@ export async function buildSoOverview(db: Db, soId: number): Promise<SoOverview 
           ? vatPerLine(dpInvoiceEtaLines(invoicing, [id]), orderDiscountRate(invoicing.soItems, invoicing.so.subtotal, invoicing.so.discount_amount)).total
           : 0,
         returned: returnedByPermit.get(id) || 0,
-        invoiced: invoicedPermits.has(id) ? ("dp" as const) : soLevelInvoice ? ("so" as const) : null,
+        invoiced: invoicedPermits.has(id) ? ("dp" as const) : wholeOrderInvoice ? ("so" as const) : advanceCover.get(id) ?? null,
       }
     })
     .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")))

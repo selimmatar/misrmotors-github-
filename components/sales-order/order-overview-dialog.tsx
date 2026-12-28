@@ -402,7 +402,7 @@ export function OrderOverviewDialog({
                           <Pill kind={["SUBMITTED_SIGNED", "DELIVERED", "APPROVED"].includes(p.status) ? "good" : "grey"}>{label(`ov.dp-status.${p.status}`, p.status)}</Pill>
                           {p.returned > 0 && <Pill kind="bad">{fill(t("ov.returned-n"), { qty: qty(p.returned) })}</Pill>}
                           {["SUBMITTED_SIGNED", "DELIVERED", "APPROVED"].includes(p.status) && (
-                            <Pill kind={p.invoiced ? "good" : "warn"}>{p.invoiced ? t("ov.invoiced") : t("ov.not-invoiced")}</Pill>
+                            <Pill kind={p.invoiced && p.invoiced !== "part" ? "good" : "warn"}>{p.invoiced === "part" ? t("ov.part-invoiced") : p.invoiced ? t("ov.invoiced") : t("ov.not-invoiced")}</Pill>
                           )}
                         </span>
                       </button>

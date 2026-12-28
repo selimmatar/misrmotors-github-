@@ -153,6 +153,43 @@ test("AI9. a sales-order edit may not lower or reprice a line billed on an advan
   assert.equal((await validateSoEdit(db, 1, { items: items(12) })).ok, true, "raising the quantity is fine")
 })
 
+test("AI9b. a line priced from its total (unit price 0 or empty) can still be edited when its price stays the same", async () => {
+  const db = orderDb()
+  db.tables.sales_order_items.push({ so_item_id: 13, so_id: 1, product_id: null, outsourced_name: "Survey", quantity: 3, unit_price: 0, total: 1000 })
+  assert.equal((await createAdvanceInvoice(db, 1, [{ soItemId: 13, quantity: 3 }])).status, 200)
+  const items = (survey: any) => [
+    { id: 11, productId: 100, productName: "Pump", quantity: 10, unitPrice: 100 },
+    { id: 12, outsourcedName: "Installation", quantity: 1, unitPrice: 500 },
+    { id: 13, outsourcedName: "Survey", quantity: 3, ...survey },
+  ]
+  assert.equal((await validateSoEdit(db, 1, { items: items({ unitPrice: 0, total: 1000 }) })).ok, true, "unit price 0, same total")
+  assert.equal((await validateSoEdit(db, 1, { items: items({ unitPrice: "", total: 1000 }) })).ok, true, "empty unit price, same total")
+  assert.equal((await validateSoEdit(db, 1, { items: items({ unitPrice: 333.33, total: 1000 }) })).ok, true, "the rounded price of the same line")
+  const changed = await validateSoEdit(db, 1, { items: items({ unitPrice: 0, total: 900 }) })
+  assert.equal(changed.ok, false, "a new total is a new price")
+  assert.match((changed as any).error, /price cannot be changed/)
+})
+
+test("AI9c. an order line with neither product nor name can be advance-invoiced, and only up to its quantity", async () => {
+  const db = orderDb()
+  db.tables.sales_order_items.push({ so_item_id: 14, so_id: 1, product_id: null, outsourced_name: null, quantity: 2, unit_price: 200, total: 400 })
+  const res = await createAdvanceInvoice(db, 1, [{ soItemId: 14, quantity: 1 }])
+  assert.equal(res.status, 200, JSON.stringify(res.body))
+  const line = db.tables.ar_invoice_lines.find((l) => l.so_item_id === 14)!
+  assert.deepEqual([line.quantity, line.unit_price, line.product_id], [1, 200, null])
+  // the second one is still there to invoice; a third is not
+  assert.equal((await createAdvanceInvoice(db, 1, [{ soItemId: 14, quantity: 2 }])).status, 409)
+  assert.equal((await createAdvanceInvoice(db, 1, [{ soItemId: 14, quantity: 1 }])).status, 200)
+  // the order can still be edited, and the billed line still may not go below what was billed
+  const items = (qty: number) => [
+    { id: 11, productId: 100, productName: "Pump", quantity: 10, unitPrice: 100 },
+    { id: 12, outsourcedName: "Installation", quantity: 1, unitPrice: 500 },
+    { id: 14, quantity: qty, unitPrice: 200 },
+  ]
+  assert.equal((await validateSoEdit(db, 1, { items: items(2) })).ok, true, JSON.stringify(await validateSoEdit(db, 1, { items: items(2) })))
+  assert.equal((await validateSoEdit(db, 1, { items: items(1) })).ok, false)
+})
+
 test("AI10. the route: accountant posts so_id and lines; bad input is a 400", async () => {
   const db = orderDb()
   useDb(db)
