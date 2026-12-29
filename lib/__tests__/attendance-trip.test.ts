@@ -203,7 +203,7 @@ const seed = () =>
     ]),
     attendance_day_notes: [],
     attendance_holidays: [],
-    attendance_settings: [{ key: "count_from", value: "2026-12-22" }],
+    attendance_settings: [{ key: "count_from", value: "2026-12-22" }, { key: "period_end:2026-11", value: "2026-11-25" }, { key: "period_end:2026-12", value: "2026-12-25" }], // December = 26/11 → 25/12 (closing days set)
     attendance_months: [],
     attendance_leave_opening: [],
     employee_compensation: [

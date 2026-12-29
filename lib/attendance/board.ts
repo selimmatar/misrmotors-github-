@@ -2,7 +2,7 @@
 // device scans, the link presses, CEO fixes and confirmed job cards. Nothing is stored per day.
 import { computeDay, summarisePeriod, type DayNote, type DayPunch, type DayResult, type PeriodSummary } from "./rules"
 import { tripOf, tripRule, type TripRule } from "./trip"
-import { cairoParts, daysBetween, minutesOf, salaryPeriod } from "./time"
+import { cairoParts, daysBetween, minutesOf, PERIOD_END_KEY, periodEndsOf, salaryPeriod, type PeriodEnds } from "./time"
 import { cairoDayRange } from "./link"
 import { isMissingTable } from "./adms"
 
@@ -109,6 +109,21 @@ export async function loadCountFrom(db: any): Promise<string | null> {
   if (error) return null
   const v = String(data?.value ?? "")
   return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null
+}
+
+/**
+ * The days the CEO closed salary months on (attendance_settings "period_end:YYYY-MM"); none = each month closes on its
+ * last day. A failed read throws: guessing the usual dates could count or approve the wrong days.
+ */
+export async function loadPeriodEnds(db: any): Promise<PeriodEnds> {
+  const { data, error } = await db.from("attendance_settings").select("key, value")
+  if (error) throw new Error(`load salary month closing days: ${error.message || error}`)
+  return periodEndsOf(((data ?? []) as any[]).filter((r) => String(r?.key ?? "").startsWith(PERIOD_END_KEY)))
+}
+
+/** A salary month's dates with the closing days the CEO set. */
+export async function periodOf(db: any, month: string) {
+  return salaryPeriod(month, await loadPeriodEnds(db))
 }
 
 const push = <T>(map: Map<number, T[]>, key: number, value: T) => {
@@ -282,13 +297,13 @@ export interface TripDay {
   punches: PunchView[]
 }
 
-/** The salary period (26th → 25th) up to today, every employee's totals, and the trips waiting for the CEO. */
+/** The salary period (1st → the day it closes) up to today, every employee's totals, and the trips waiting for the CEO. */
 export async function periodBoard(
   db: any,
   month: string,
   now: Date,
 ): Promise<{ from: string; to: string; rows: PeriodRow[]; trips: TripDay[] } | null> {
-  const period = salaryPeriod(month)
+  const period = await periodOf(db, month)
   if (!period) return null
   const employees = await loadEmployees(db, period.from)
   const data = await loadRange(db, period.from, period.to)
@@ -306,7 +321,7 @@ export async function periodBoard(
 
 /** One employee's salary period: every day with its outcome, the scans and the notes. */
 export async function employeePeriod(db: any, employeeId: number, month: string, now: Date) {
-  const period = salaryPeriod(month)
+  const period = await periodOf(db, month)
   if (!period) return null
   const employee = (await loadEmployees(db, period.from)).find((e) => e.employeeId === employeeId)
   if (!employee) return null

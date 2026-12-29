@@ -135,6 +135,8 @@ const seed = () =>
     attendance_settings: [
       { key: "count_from", value: "2026-12-20" },
       { key: "perfect_bonus", value: "300" },
+      { key: "period_end:2026-11", value: "2026-11-25" }, // December = 26/11 → 25/12 (closing days set)
+      { key: "period_end:2026-12", value: "2026-12-25" },
     ],
     attendance_months: [],
     attendance_leave_opening: [],

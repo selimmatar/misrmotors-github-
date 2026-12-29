@@ -74,7 +74,10 @@ without CEO approval of the month; anything changing existing tables, invoices o
 - Today board; monthly page per worker (times, map pin + photo for link punches, late/early minutes, absences, leave,
   extra hours, leave balance); unmatched punches list; fixes with reason, all logged.
 ### 5.5 Month close
-- Salary period: 26th of last month → 25th of this month (owner approved); sheet ready on the 26th.
+- Salary period: the 1st → the last day of the month (owner 2026-12-29; was 26th → 25th). The CEO may close a month
+  early (Salaries tab, "closes on"), normally the day before pay; the next month starts the day after. The salary stays
+  full; only the attendance days change. A month's closing day is locked once it or the next month is approved.
+  The month-end reminder e-mail is cancelled (owner 2026-12-29).
 - Draft per worker: basic, deductions by rule with reasons, extra hours, bonus, net. CEO edits/approves.
 - Bank sheet (Excel) from approved drafts: name, national ID, bank, account number, net amount; in FAB's (First Abu
   Dhabi Bank Misr) payroll file format — template to be obtained from the bank.
@@ -130,7 +133,7 @@ device or the link.
 - Lateness/early/missing deductions are capped at 5 days a month; absence days are deducted in full and flagged above
   5 for the CEO (§10.2). Sick days with a report are paid in full on the draft (owner to confirm full or 75 %).
 - Approval freezes the month: the lines are copied into `attendance_months.lines`, and later day fixes do not change
-  it. A month can be approved only once its period is over by the Cairo calendar (after the 25th). Reopen needs a reason, is logged
+  it. A month can be approved only once its period is over by the Cairo calendar (after its closing day). Reopen needs a reason, is logged
   (who/when/why) and never deletes; the frozen lines stay until it is approved again.
 - Approve, approve-all, reopen and the bonus amount: CEO only. Admin can see and adjust, not approve.
 - The CEO adjustment is one +/− amount with a required reason (e.g. night work at 170 %).

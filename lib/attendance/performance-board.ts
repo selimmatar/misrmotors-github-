@@ -1,6 +1,6 @@
 // What the CEO's Performance tab and the workers' printed papers read (spec 2026-12-27): six salary months of every
 // worker's score, the chosen month's days, and that month's money from the salaries (never recomputed here).
-import { employeeDays, loadCountFrom, loadEmployees, loadRange, type Employee } from "./board"
+import { employeeDays, loadCountFrom, loadEmployees, loadPeriodEnds, loadRange, type Employee } from "./board"
 import { summarisePeriod, type DayStatus } from "./rules"
 import { cairoParts, salaryPeriod } from "./time"
 import { monthRows } from "./months"
@@ -69,10 +69,11 @@ async function departmentNames(db: any, ids: number[]): Promise<Map<number, stri
 
 /** Six salary months up to `month` for every worker; null for a month that is not YYYY-MM. */
 export async function performanceBoard(db: any, month: string, now: Date): Promise<PerformanceBoard | null> {
-  const period = salaryPeriod(month)
+  const ends = await loadPeriodEnds(db)
+  const period = salaryPeriod(month, ends)
   if (!/^\d{4}-\d{2}$/.test(month) || !period) return null
   const months = Array.from({ length: PERF_MONTHS }, (_, i) => shiftMonth(month, i - (PERF_MONTHS - 1)))
-  const oldest = salaryPeriod(months[0])!
+  const oldest = salaryPeriod(months[0], ends)!
   const countFrom = await loadCountFrom(db)
   // only the people employed during the chosen period (hired by its end, not left before its start); their six
   // months of history still come with them
@@ -82,7 +83,7 @@ export async function performanceBoard(db: any, month: string, now: Date): Promi
   const scores = new Map<number, (MonthScore | null)[]>(employees.map((e) => [e.employeeId, []]))
   const chosenDays = new Map<number, PerfDay[]>()
   for (const m of months) {
-    const p = salaryPeriod(m)!
+    const p = salaryPeriod(m, ends)!
     // a month that ended before attendance started has nothing to read
     const readable = !!countFrom && p.to >= countFrom && p.from <= today
     const data = readable ? await loadRange(db, p.from, p.to) : null

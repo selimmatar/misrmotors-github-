@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { actorUserId } from "@/lib/auth/actor"
 import { attendanceAllowed, attendanceCeo } from "@/lib/attendance/access"
-import { attendanceReady, employeePeriod, loadCountFrom, loadEmployees, loadTripRule, periodBoard, todayBoard, unmatchedPins } from "@/lib/attendance/board"
+import { attendanceReady, employeePeriod, loadCountFrom, loadEmployees, loadPeriodEnds, loadTripRule, periodBoard, todayBoard, unmatchedPins } from "@/lib/attendance/board"
 import { runAction } from "@/lib/attendance/actions"
 import { employeeLeave, loadSetting, monthCloseReady, monthRows } from "@/lib/attendance/months"
 import { periodOfDay, cairoParts } from "@/lib/attendance/time"
@@ -22,8 +22,9 @@ export async function GET(request: Request) {
   const url = new URL(request.url)
   const view = url.searchParams.get("view") || "today"
   const now = new Date()
-  const month = url.searchParams.get("month") || periodOfDay(cairoParts(now).day)
   try {
+    const ends = await loadPeriodEnds(db)
+    const month = url.searchParams.get("month") || periodOfDay(cairoParts(now).day, ends)
     if (view === "today") return NextResponse.json({ ready: true, ...(await todayBoard(db, now)) })
     if (view === "period") {
       const board = await periodBoard(db, month, now)
@@ -52,7 +53,7 @@ export async function GET(request: Request) {
       for (const r of board.rows)
         if (r.status === "draft") for (const p of r.draft?.lines.find((l) => l.key === "advance")?.parts ?? []) draftParts.set(p.id, p.amount)
       const advances = await advancesView(db, month, draftParts)
-      return NextResponse.json({ ready: true, canApprove: attendanceCeo(request), ...board, advances, firstMonths: firstMonthChoices(now) })
+      return NextResponse.json({ ready: true, canApprove: attendanceCeo(request), ...board, advances, firstMonths: firstMonthChoices(now, ends) })
     }
     if (view === "setup") {
       const [devices, employees, unmatched, holidays, countFrom, perfectBonus, trip] = await Promise.all([

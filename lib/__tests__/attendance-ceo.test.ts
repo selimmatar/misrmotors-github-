@@ -33,7 +33,7 @@ const seed = () =>
     attendance_day_notes: [],
     attendance_holidays: [],
     attendance_raw_requests: [],
-    attendance_settings: [{ key: "count_from", value: "2026-11-26" }],
+    attendance_settings: [{ key: "count_from", value: "2026-11-26" }, { key: "period_end:2026-11", value: "2026-11-25" }, { key: "period_end:2026-12", value: "2026-12-25" }], // December = 26/11 → 25/12 (closing days set)
   })
 const act = (db: FakeDb, body: any) => runAction(db, body, 7, "https://misrmotors.app", NOW)
 const asRoles = (roles: string) => new Request("https://x/api/hr/attendance", { headers: { "x-mm-roles": roles } })

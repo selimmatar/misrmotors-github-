@@ -5,6 +5,7 @@ import { attendanceReady } from "@/lib/attendance/board"
 import { performanceBoard } from "@/lib/attendance/performance-board"
 import { performancePaperHtml } from "@/lib/attendance/paper-html"
 import { cairoParts, periodOfDay } from "@/lib/attendance/time"
+import { loadPeriodEnds } from "@/lib/attendance/board"
 import { loadLogo } from "@/lib/print-logo"
 
 // The workers' monthly performance papers (spec 2026-12-27): A4, one page per worker, or only ?employee_id='s.
@@ -19,7 +20,7 @@ export async function GET(request: Request) {
   if (!(await attendanceReady(db))) return NextResponse.json({ ready: false })
   const url = new URL(request.url)
   const now = new Date()
-  const month = url.searchParams.get("month") || periodOfDay(cairoParts(now).day)
+  const month = url.searchParams.get("month") || periodOfDay(cairoParts(now).day, await loadPeriodEnds(db))
   const rawId = url.searchParams.get("employee_id")
   const employeeId = rawId === null || rawId === "" ? undefined : /^\d{1,9}$/.test(rawId) ? Number(rawId) : NaN
   if (!MONTH.test(month) || Number.isNaN(employeeId)) return NextResponse.json({ error: "month" }, { status: 400 })

@@ -1,8 +1,8 @@
 // The monthly salary close (spec 2026-12-22 §5.5): every worker's draft for a salary period, the CEO's adjustment,
 // approval that freezes the month, and reopening with a reason. Salaries come from HR (employee_compensation).
-import { employeeDays, loadEmployees, loadRange, type Employee } from "./board"
+import { employeeDays, loadEmployees, loadRange, periodOf, type Employee } from "./board"
 import { summarisePeriod } from "./rules"
-import { cairoParts, daysBetween, salaryPeriod } from "./time"
+import { cairoParts, daysBetween, PERIOD_END_KEY, periodEnd, salaryPeriod } from "./time"
 import { draftPay, employedDaysIn, payRecordOf, type Draft, type PayRecord } from "./pay"
 import { leaveBalance } from "./leave"
 import { loadAdvanceDue } from "./advances"
@@ -63,7 +63,7 @@ export async function loadSetting(db: any, key: string): Promise<string | null> 
 
 /** Every worker's month (or only `only`). Approved months are read back frozen; drafts are worked out now. */
 export async function monthRows(db: any, month: string, now: Date, only?: number[]) {
-  const period = salaryPeriod(month)
+  const period = await periodOf(db, month)
   if (!period) return null
   let employees: Employee[] = await loadEmployees(db, period.from)
   // someone hired after the period does not belong to it
@@ -111,16 +111,21 @@ export async function monthRows(db: any, month: string, now: Date, only?: number
 }
 
 type Result = { ok: true; [k: string]: unknown } | { ok: false; status: number; error: string }
+const shiftMonth = (month: string, by: number) => {
+  const [y, m] = month.split("-").map(Number)
+  const i = y * 12 + (m - 1) + by
+  return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`
+}
 const fail = (status: number, error: string): Result => ({ ok: false, status, error })
 const MONTH = /^\d{4}-\d{2}$/
-export const CEO_ONLY_ACTIONS = new Set(["month_approve", "month_approve_all", "month_reopen", "set_perfect_bonus"])
+export const CEO_ONLY_ACTIONS = new Set(["month_approve", "month_approve_all", "month_reopen", "set_perfect_bonus", "set_period_end"])
 
-async function approveRow(db: any, row: MonthRow, month: string, actor: number | null, now: Date): Promise<Result> {
+async function approveRow(db: any, row: MonthRow, month: string, to: string, actor: number | null, now: Date): Promise<Result> {
   const stamp = now.toISOString()
   if (row.status === "approved") return { ok: true, already: true }
   if (row.status === "no_salary" || !row.draft) return fail(400, "no_salary")
   // by the calendar too: days that are not counted yet would otherwise look finished
-  if (row.draft.flags.includes("not_ended") || cairoParts(now).day <= salaryPeriod(month)!.to) return fail(409, "not_ended")
+  if (row.draft.flags.includes("not_ended") || cairoParts(now).day <= to) return fail(409, "not_ended")
   const { error } = await db.from("attendance_months").upsert(
     {
       employee_id: row.employeeId,
@@ -168,6 +173,23 @@ export async function runMonthAction(db: any, body: any, actor: number | null, n
     return error ? fail(500, error.message) : { ok: true }
   }
 
+  if (action === "set_period_end") {
+    // the day a salary month closes (owner 2026-12-29): any day of that month; its last day = the usual close. The
+    // next month starts the day after, so neither month may be approved yet.
+    const day = String(body?.day ?? "")
+    if (!MONTH.test(month) || !salaryPeriod(month)) return fail(400, "month")
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !day.startsWith(`${month}-`) || periodEnd(month, { [month]: day }) !== day) return fail(400, "day")
+    const { data: locked, error: lockError } = await db.from("attendance_months").select("month").in("month", [month, shiftMonth(month, 1)]).eq("status", "approved").limit(1)
+    if (lockError) return fail(500, lockError.message)
+    if (locked?.length) return fail(409, "approved")
+    const key = `${PERIOD_END_KEY}${month}`
+    const { error } =
+      day === periodEnd(month)
+        ? await db.from("attendance_settings").delete().eq("key", key)
+        : await db.from("attendance_settings").upsert({ key, value: day, updated_by: actor, updated_at: stamp }, { onConflict: "key" })
+    return error ? fail(500, error.message) : { ok: true }
+  }
+
   if (!["month_adjust", "month_approve", "month_approve_all", "month_reopen"].includes(action)) return null
   if (!MONTH.test(month) || !salaryPeriod(month)) return fail(400, "month")
 
@@ -183,7 +205,7 @@ export async function runMonthAction(db: any, body: any, actor: number | null, n
         skipped.push({ employeeId: row.employeeId, reason: wait })
         continue
       }
-      const r = await approveRow(db, row, month, actor, now)
+      const r = await approveRow(db, row, month, board!.to, actor, now)
       if (r.ok) approved += 1
       else skipped.push({ employeeId: row.employeeId, reason: r.error })
     }
@@ -216,7 +238,7 @@ export async function runMonthAction(db: any, body: any, actor: number | null, n
     return error ? fail(500, error.message) : { ok: true }
   }
 
-  if (action === "month_approve") return approveRow(db, row, month, actor, now)
+  if (action === "month_approve") return approveRow(db, row, month, board!.to, actor, now)
 
   // month_reopen: back to a live draft, with who, when and why; the frozen lines stay until approved again
   if (row.status !== "approved") return fail(409, "not_approved")

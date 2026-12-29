@@ -23,7 +23,7 @@ const seed = () =>
     attendance_punches: [scan(10, 1, "2026-12-24T07:00:00Z"), scan(11, 1, "2026-12-24T14:00:00Z")],
     attendance_day_notes: [],
     attendance_holidays: [],
-    attendance_settings: [{ key: "count_from", value: "2026-12-24" }],
+    attendance_settings: [{ key: "count_from", value: "2026-12-24" }, { key: "period_end:2026-11", value: "2026-11-25" }, { key: "period_end:2026-12", value: "2026-12-25" }, { key: "period_end:2027-01", value: "2027-01-25" }], // the old 26 → 25 months (closing days set)
     attendance_months: [],
     attendance_leave_opening: [],
     attendance_advances: [],

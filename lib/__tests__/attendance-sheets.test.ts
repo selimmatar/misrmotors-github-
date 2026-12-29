@@ -62,7 +62,7 @@ test("bank sheet: approved months with an account only; the rest are listed with
 
 test("rules sheet: the system's own numbers, the owner's answers, the phone-link notice; names escaped", () => {
   const rules = rulesSheetRules().join("\n")
-  for (const part of ["٩:٠٠", "٤:٠٠", "٩:٢١", "١٠:٠٠", "١٢:٠٠", "٥:٠٠", "١٣٥٪", "٢٠٠٪", "٢١ يوماً", "يوم ٢٦"]) assert.ok(rules.includes(part), part)
+  for (const part of ["٩:٠٠", "٤:٠٠", "٩:٢١", "١٠:٠٠", "١٢:٠٠", "٥:٠٠", "١٣٥٪", "٢٠٠٪", "٢١ يوماً", "من أول يوم في الشهر", "دون أن ينقص الراتب"]) assert.ok(rules.includes(part), part)
   assert.ok(rules.includes("أمر شغل مؤكد")) // job-card time counts as extra (owner, 2026-12-23)
   assert.ok(rules.includes("يبقى اليوم يوم تأخير في حساب مكافأة الانتظام")) // a made-up day still loses the bonus
   assert.ok(rules.includes("ولا يتتبع الموقع"))

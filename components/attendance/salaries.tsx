@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useState } from "react"
+import { Fragment, useEffect, useState } from "react"
 import { ChevronDown, ChevronUp, Download, Printer } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -115,6 +115,7 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
         </Button>
         {skipped && <span className="text-sm font-bold">{skipped}</span>}
       </div>
+      {data.canApprove && <ClosingDay data={data} send={send} L={L} />}
       <p className="text-sm">
         {L(
           `Approved: ${totals.approvedCount} — ${egp(totals.approvedNet)} EGP. Drafts: ${totals.draftCount} — ${egp(totals.draftNet)} EGP.`,
@@ -179,7 +180,7 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
                   </div>
                   {isOpen && row.draft && (
                     <div className="mt-3 border-t pt-3">
-                      <MonthDetail key={`${data.month}-${row.employeeId}-${row.status}`} row={row} month={data.month} canApprove={data.canApprove} send={send} L={L} />
+                      <MonthDetail key={`${data.month}-${row.employeeId}-${row.status}`} row={row} month={data.month} to={data.to} canApprove={data.canApprove} send={send} L={L} />
                     </div>
                   )}
                 </>
@@ -251,7 +252,7 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
                   {isOpen && row.draft && (
                     <tr className="border-t bg-muted/20">
                       <td colSpan={11} className="p-3">
-                        <MonthDetail key={`${data.month}-${row.employeeId}-${row.status}`} row={row} month={data.month} canApprove={data.canApprove} send={send} L={L} />
+                        <MonthDetail key={`${data.month}-${row.employeeId}-${row.status}`} row={row} month={data.month} to={data.to} canApprove={data.canApprove} send={send} L={L} />
                       </td>
                     </tr>
                   )}
@@ -394,9 +395,42 @@ function Advances({ data, send, L }: { data: SalariesPayload; send: Send; L: Say
 }
 
 function salaryPeriodOf(month: string) {
+  // the usual month (1st → last day); the server sends the real dates when the CEO closed a month early
   const [y, m] = month.split("-").map(Number)
-  const before = new Date(Date.UTC(y, m - 2, 26)).toISOString().slice(0, 10)
-  return { from: before, to: `${month}-25` }
+  return { from: `${month}-01`, to: new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10) }
+}
+
+/** The day this salary month closes (owner 2026-12-29): the CEO closes it early on the day before pay. */
+function ClosingDay({ data, send, L }: { data: SalariesPayload; send: Send; L: Say }) {
+  const [day, setDay] = useState(dmyFromDay(data.to))
+  useEffect(() => setDay(dmyFromDay(data.to)), [data.to])
+  const picked = dayFromDmy(day)
+  const locked = data.rows.some((r) => r.status === "approved")
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <span>{L(`This month runs from ${dmyFromDay(data.from)} and closes on`, `هذا الشهر من ${dmyFromDay(data.from)} ويُقفل يوم`)}</span>
+      <Input
+        dir="ltr"
+        value={day}
+        onChange={(e) => setDay(e.target.value)}
+        disabled={locked}
+        className="w-32 tabular-nums"
+        placeholder="dd/mm/yyyy"
+        aria-label={L("Closes on (day/month/year)", "يُقفل يوم (يوم/شهر/سنة)")}
+      />
+      <Button size="sm" variant="outline" disabled={locked || !picked || picked === data.to} onClick={() => void send({ action: "set_period_end", month: data.month, day: picked })}>
+        {L("Save", "حفظ")}
+      </Button>
+      <span className="text-muted-foreground">
+        {locked
+          ? L("Approved: its dates stay as they are.", "معتمد: تبقى تواريخه كما هي.")
+          : L(
+              "Close it on the day before you pay. The days after it count with next month; the salary stays full.",
+              "أقفله في اليوم السابق للصرف. الأيام التالية تُحتسب مع الشهر القادم، والراتب كامل.",
+            )}
+      </span>
+    </div>
+  )
 }
 
 function AdvanceForm({ data, send, L }: { data: SalariesPayload; send: Send; L: Say }) {
@@ -485,7 +519,7 @@ function AdvanceForm({ data, send, L }: { data: SalariesPayload; send: Send; L: 
   )
 }
 
-function MonthDetail({ row, month, canApprove, send, L }: { row: MonthRow; month: string; canApprove: boolean; send: Send; L: Say }) {
+function MonthDetail({ row, month, to, canApprove, send, L }: { row: MonthRow; month: string; to: string; canApprove: boolean; send: Send; L: Say }) {
   const [amount, setAmount] = useState(row.adjust.amount ? String(row.adjust.amount) : "")
   const [reason, setReason] = useState(row.adjust.reason ?? "")
   const draft = row.draft!
@@ -565,7 +599,7 @@ function MonthDetail({ row, month, canApprove, send, L }: { row: MonthRow; month
           </Button>
         </div>
         {row.status === "draft" && draft.flags.includes("not_ended") && (
-          <p className="text-muted-foreground">{L("It can be approved once the period ends on the 25th.", "يمكن اعتماده بعد انتهاء الفترة يوم ٢٥.")}</p>
+          <p className="text-muted-foreground">{L(`It can be approved once the period ends on ${dmyFromDay(to)}.`, `يمكن اعتماده بعد انتهاء الفترة يوم ${dmyFromDay(to)}.`)}</p>
         )}
       </div>
     </div>

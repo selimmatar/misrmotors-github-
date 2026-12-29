@@ -68,7 +68,7 @@ const ERR: Record<string, [string, string]> = {
   formula: ["Trip minutes: 0 to 120, and 0 to 30 per km. Outside Cairo: 10 to 1000 km.", "دقائق الطريق: من ٠ إلى ١٢٠، ومن ٠ إلى ٣٠ لكل كم. خارج القاهرة: من ١٠ إلى ١٠٠٠ كم."],
   decision: ["Choose approve or refuse.", "اختر اعتماد أو رفض."],
   no_salary: ["No salary for this worker in HR › Compensation.", "لا يوجد راتب لهذا الموظف في الموارد البشرية › الأجور."],
-  not_ended: ["The period is not over yet (ends on the 25th).", "الفترة لم تنتهِ بعد (تنتهي يوم ٢٥)."],
+  not_ended: ["The period is not over yet.", "الفترة لم تنتهِ بعد."],
   approved: ["This month is approved. Reopen it first.", "هذا الشهر معتمد. أعد فتحه أولاً."],
   not_approved: ["This month is not approved.", "هذا الشهر غير معتمد."],
   amount: ["Check the amount.", "راجع المبلغ."],
@@ -84,9 +84,9 @@ const ERR: Record<string, [string, string]> = {
 const money = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
 const hours = (min: number) => (min ? `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}` : "—")
 const thisMonth = () => {
+  // this calendar month (a month closed early still opens here until the next one starts: the one being paid)
   const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Africa/Cairo" }))
-  const d = now.getDate() > 25 ? new Date(now.getFullYear(), now.getMonth() + 1, 1) : now
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`
 }
 
 /** Today's date in Cairo, YYYY-MM-DD. */

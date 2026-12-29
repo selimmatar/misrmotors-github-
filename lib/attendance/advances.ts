@@ -2,7 +2,8 @@
 // salary draft takes the installment (the last one smaller) until it is paid back, never below a net of 0. Separate
 // from the job-order cash advances. Never deleted: stopped with a reason, and what approved months took stays taken.
 // Works without its table (SQL not applied yet): no advances, salaries as before.
-import { cairoParts, periodOfDay, salaryPeriod } from "./time"
+import { cairoParts, periodOfDay, salaryPeriod, type PeriodEnds } from "./time"
+import { loadPeriodEnds } from "./board"
 import { MISSING_TABLE_CODES } from "./adms"
 
 export const ADVANCE_ACTIONS = new Set(["advance_add", "advance_cancel"])
@@ -170,7 +171,7 @@ export async function advancesView(db: any, month: string, draftParts?: Map<numb
  * by its end, are left out. Null when the table is not there yet.
  */
 export async function advanceOwedAfter(db: any, month: string, installments: Map<number, number>): Promise<Map<number, number> | null> {
-  const period = salaryPeriod(month)
+  const period = salaryPeriod(month, await loadPeriodEnds(db))
   const advances = await loadAdvances(db)
   if (!advances || !period) return advances ? new Map() : null
   const taken = await loadTaken(db, [...new Set(advances.map((a) => a.employeeId))])
@@ -244,7 +245,7 @@ export async function runAdvanceAction(db: any, body: any, actor: number | null,
 }
 
 /** The salary months the CEO can pick as an advance's first month: this one and the next five. */
-export function firstMonthChoices(now: Date): { month: string; from: string; to: string }[] {
-  const here = periodOfDay(cairoParts(now).day)
-  return Array.from({ length: 6 }, (_, i) => nextMonth(here, i)).map((m) => ({ month: m, ...salaryPeriod(m)! }))
+export function firstMonthChoices(now: Date, ends: PeriodEnds = {}): { month: string; from: string; to: string }[] {
+  const here = periodOfDay(cairoParts(now).day, ends)
+  return Array.from({ length: 6 }, (_, i) => nextMonth(here, i)).map((m) => ({ month: m, ...salaryPeriod(m, ends)! }))
 }

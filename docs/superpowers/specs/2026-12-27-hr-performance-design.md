@@ -24,7 +24,7 @@ score with graphs that "look cool". They also want to print one A4 paper per wor
 ## The score (pure, `lib/attendance/performance.ts`)
 
 The score is worked out from the same day results the salaries use (`employeeDays` → `summarisePeriod`), over the
-salary period (26th → 25th).
+salary period (1st → the day it closes).
 
 - **Counted working days:** the days whose status is one of on_time, late, absent, leave, sick, excused,
   missing_in or missing_out. Days that are off, a holiday, not counted, in the future, waiting or open are left out.

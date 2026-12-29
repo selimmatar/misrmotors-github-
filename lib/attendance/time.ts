@@ -73,23 +73,62 @@ export function daysBetween(from: string, to: string): string[] {
 export const weekday = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay()
 
 /**
- * The salary period named by its month "YYYY-MM": the 26th of the month before to the 25th of that month
- * (owner, 2026-12-22). December 2026 = 2026-11-26 … 2026-12-25.
+ * The day each salary month closes when the CEO moved it ("YYYY-MM" → "YYYY-MM-DD", attendance_settings
+ * "period_end:YYYY-MM"). A month not in it closes on its last day; a date outside its own month is ignored.
  */
-export function salaryPeriod(month: string): { from: string; to: string } | null {
-  const m = /^(\d{4})-(\d{2})$/.exec(month)
+export type PeriodEnds = Record<string, string>
+
+export const PERIOD_END_KEY = "period_end:"
+
+const MONTH_RE = /^(\d{4})-(\d{2})$/
+const addMonths = (y: number, mo: number, by: number) => {
+  const i = y * 12 + (mo - 1) + by
+  return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`
+}
+const lastDayOf = (month: string) => {
+  const [y, mo] = month.split("-").map(Number)
+  return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10)
+}
+const isDay = (v: unknown): v is string =>
+  typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v
+
+/** The day a salary month closes: the day the CEO set within that month, else its last day. */
+export function periodEnd(month: string, ends: PeriodEnds = {}): string {
+  const set = ends[month]
+  return isDay(set) && set.startsWith(`${month}-`) ? set : lastDayOf(month)
+}
+
+/**
+ * The salary period named by its month "YYYY-MM": the day after the month before closed, to the day this month
+ * closes (owner, 2026-12-29: from the 1st to the last day of the month, closed early on the day before pay when the
+ * CEO sets it; was the 26th → 25th). December 2026 closed on the 28th = 2026-12-01 … 2026-12-28, and January 2027
+ * then runs 2026-12-29 … 2027-01-31.
+ */
+export function salaryPeriod(month: string, ends: PeriodEnds = {}): { from: string; to: string } | null {
+  const m = MONTH_RE.exec(month)
   if (!m) return null
   const y = Number(m[1])
   const mo = Number(m[2])
   if (mo < 1 || mo > 12) return null
-  const prev = new Date(Date.UTC(y, mo - 2, 26)).toISOString().slice(0, 10)
-  return { from: prev, to: `${m[1]}-${m[2]}-25` }
+  const before = periodEnd(addMonths(y, mo, -1), ends)
+  const from = new Date(Date.parse(`${before}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+  return { from, to: periodEnd(month, ends) }
 }
 
-/** The salary period month a Cairo day belongs to ("2026-12-26" → "2027-01"). */
-export function periodOfDay(day: string): string {
-  const [y, mo, d] = day.split("-").map(Number)
-  if (d <= 25) return `${y}-${String(mo).padStart(2, "0")}`
-  const next = new Date(Date.UTC(y, mo, 1))
-  return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, "0")}`
+/** The salary month a Cairo day belongs to (December closed on the 28th: "2026-12-29" → "2027-01"). */
+export function periodOfDay(day: string, ends: PeriodEnds = {}): string {
+  const month = day.slice(0, 7)
+  if (day <= periodEnd(month, ends)) return month
+  const [y, mo] = month.split("-").map(Number)
+  return addMonths(y, mo, 1)
+}
+
+/** The closing days the CEO set, from attendance_settings rows {key, value}. */
+export function periodEndsOf(rows: { key?: unknown; value?: unknown }[] | null | undefined): PeriodEnds {
+  const out: PeriodEnds = {}
+  for (const r of rows ?? []) {
+    const key = String(r?.key ?? "")
+    if (key.startsWith(PERIOD_END_KEY) && MONTH_RE.test(key.slice(PERIOD_END_KEY.length)) && isDay(r?.value)) out[key.slice(PERIOD_END_KEY.length)] = String(r.value)
+  }
+  return out
 }

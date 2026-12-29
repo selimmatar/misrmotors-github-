@@ -1,7 +1,7 @@
 // Attendance rules (spec 2026-12-22 §4): Cairo time, the salary period, one day from its scans, and a whole period.
 import test from "node:test"
 import assert from "node:assert/strict"
-import { cairoParts, cairoWallToDate, salaryPeriod, periodOfDay, daysBetween, weekday } from "../attendance/time"
+import { cairoParts, cairoWallToDate, salaryPeriod, periodOfDay, periodEndsOf, daysBetween, weekday } from "../attendance/time"
 import { computeDay, summarisePeriod, type DayPunch, type DayNote, type DayResult } from "../attendance/rules"
 
 const t = (hhmm: string) => {
@@ -23,12 +23,28 @@ test("Cairo time: winter is +2, summer +3, and a device wall time maps back to t
   assert.equal(cairoWallToDate("2026-12-22 24:00:00"), null)
 })
 
-test("salary period: the 26th of the month before to the 25th", () => {
-  assert.deepEqual(salaryPeriod("2026-12"), { from: "2026-11-26", to: "2026-12-25" })
-  assert.deepEqual(salaryPeriod("2027-01"), { from: "2026-12-26", to: "2027-01-25" })
+test("salary period: the 1st to the last day of the month, unless the CEO closed it earlier", () => {
+  assert.deepEqual(salaryPeriod("2026-12"), { from: "2026-12-01", to: "2026-12-31" })
+  assert.deepEqual(salaryPeriod("2027-02"), { from: "2027-02-01", to: "2027-02-28" })
+  assert.deepEqual(salaryPeriod("2028-02"), { from: "2028-02-01", to: "2028-02-29" })
+  assert.deepEqual(salaryPeriod("2027-01"), { from: "2027-01-01", to: "2027-01-31" })
   assert.equal(salaryPeriod("2026-13"), null)
-  assert.equal(periodOfDay("2026-12-25"), "2026-12")
-  assert.equal(periodOfDay("2026-12-26"), "2027-01")
+  assert.equal(periodOfDay("2026-12-31"), "2026-12")
+  assert.equal(periodOfDay("2027-01-01"), "2027-01")
+  // December closed on the 28th (owner 2026-12-29: paid on the 29th): the 29th-31st count with January
+  const ends = periodEndsOf([
+    { key: "period_end:2026-12", value: "2026-12-28" },
+    { key: "count_from", value: "2026-12-23" },
+    { key: "period_end:2027-01", value: "2027-02-03" }, // outside its own month: ignored
+    { key: "period_end:2027-03", value: "2027-03-31x" }, // not a day: ignored
+  ])
+  assert.deepEqual(ends, { "2026-12": "2026-12-28", "2027-01": "2027-02-03" })
+  assert.deepEqual(salaryPeriod("2026-12", ends), { from: "2026-12-01", to: "2026-12-28" })
+  assert.deepEqual(salaryPeriod("2027-01", ends), { from: "2026-12-29", to: "2027-01-31" })
+  assert.deepEqual(salaryPeriod("2027-02", ends), { from: "2027-02-01", to: "2027-02-28" })
+  assert.equal(periodOfDay("2026-12-28", ends), "2026-12")
+  assert.equal(periodOfDay("2026-12-29", ends), "2027-01")
+  assert.equal(periodOfDay("2027-01-31", ends), "2027-01")
   assert.equal(daysBetween("2026-11-26", "2026-12-25").length, 30)
   assert.equal(weekday("2026-12-25"), 5)
 })

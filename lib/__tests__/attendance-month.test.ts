@@ -30,6 +30,8 @@ const seed = () =>
     attendance_settings: [
       { key: "count_from", value: "2026-12-20" },
       { key: "perfect_bonus", value: "300" },
+      { key: "period_end:2026-11", value: "2026-11-25" }, // December = 26/11 → 25/12 (closing days set)
+      { key: "period_end:2026-12", value: "2026-12-25" },
     ],
     attendance_months: [],
     attendance_leave_opening: [],
@@ -207,4 +209,46 @@ test("no early approval by the calendar, even when no day is counted yet; salari
   missing.failOn["attendance_months:select"] = 'relation "attendance_months" does not exist'
   missing.failCode["attendance_months:select"] = "42P01"
   assert.equal(await monthCloseReady(missing), false)
+})
+
+// owner 2026-12-29: a salary month runs from the 1st to its last day; the CEO may close it early (the day before
+// pay) and the next month then starts the day after. Full salary either way; only the attendance days change.
+test("the salary month: 1st → last day; December closed on the 28th is approved on the 29th; January starts on the 29th", async () => {
+  const db = seed()
+  db.tables.attendance_settings = db.tables.attendance_settings.filter((r) => !String(r.key).startsWith("period_end:"))
+  const dec = (await monthRows(db, "2026-12", END))!
+  assert.deepEqual([dec.from, dec.to], ["2026-12-01", "2026-12-31"])
+
+  const dec28 = new Date("2026-12-28T12:00:00Z")
+  assert.deepEqual(await act(db, { action: "set_period_end", month: "2026-12", day: "2026-12-28" }, dec28), { ok: true })
+  assert.deepEqual(db.tables.attendance_settings.filter((r) => r.key === "period_end:2026-12").map((r) => [r.value, r.updated_by]), [["2026-12-28", 7]])
+  const closed = (await monthRows(db, "2026-12", dec28))!
+  assert.deepEqual([closed.from, closed.to], ["2026-12-01", "2026-12-28"])
+  const jan = (await monthRows(db, "2027-01", dec28))!
+  assert.deepEqual([jan.from, jan.to], ["2026-12-29", "2027-01-31"])
+  // the full salary: 28 days is still the whole month for someone employed all of it
+  const one = closed.rows.find((r) => r.employeeId === 1)!
+  assert.equal(one.draft!.lines.find((l) => l.key === "basic")!.amount, 6000)
+  assert.equal(one.draft!.flags.includes("part_period"), false)
+
+  // approved once the 28th is over in Cairo (22:00 UTC on the 28th = midnight)
+  assert.deepEqual(await act(db, { action: "month_approve", employee_id: 1, month: "2026-12" }, dec28), { ok: false, status: 409, error: "not_ended" })
+  assert.deepEqual(await act(db, { action: "month_approve", employee_id: 1, month: "2026-12" }, new Date("2026-12-28T22:30:00Z")), { ok: true })
+  // once a month is approved its closing day stays (and so does the next month's start)
+  assert.deepEqual(await act(db, { action: "set_period_end", month: "2026-12", day: "2026-12-31" }), { ok: false, status: 409, error: "approved" })
+  assert.deepEqual(await act(db, { action: "set_period_end", month: "2026-11", day: "2026-11-25" }), { ok: false, status: 409, error: "approved" })
+  assert.deepEqual(await act(db, { action: "set_period_end", month: "2027-01", day: "2027-01-27" }), { ok: true })
+})
+
+test("closing day: the CEO only, a real day of that same month; its last day = the usual close (the setting goes)", async () => {
+  const db = seed()
+  assert.deepEqual(await act(db, { action: "set_period_end", month: "2027-02", day: "2027-02-26" }, END, false), { ok: false, status: 403, error: "ceo_only" })
+  for (const day of ["2027-03-01", "2027-02-30", "26/02/2027", "", "2027-01-31"]) {
+    assert.deepEqual(await act(db, { action: "set_period_end", month: "2027-02", day }), { ok: false, status: 400, error: "day" }, day)
+  }
+  assert.deepEqual(await act(db, { action: "set_period_end", month: "2027-13", day: "2027-13-01" }), { ok: false, status: 400, error: "month" })
+  assert.deepEqual(await act(db, { action: "set_period_end", month: "2027-02", day: "2027-02-26" }), { ok: true })
+  assert.equal(db.tables.attendance_settings.find((r) => r.key === "period_end:2027-02")!.value, "2027-02-26")
+  assert.deepEqual(await act(db, { action: "set_period_end", month: "2027-02", day: "2027-02-28" }), { ok: true })
+  assert.equal(db.tables.attendance_settings.some((r) => r.key === "period_end:2027-02"), false)
 })
