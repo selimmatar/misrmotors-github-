@@ -156,11 +156,11 @@ test("holiday suggestions never overwrite the CEO's own; casual leave limits are
   assert.equal(db.tables.attendance_holidays.find((h) => h.day === "2027-01-07")!.name, "عيد الميلاد (إجازة الشركة)")
 
   const casual = (day: string) => act(db, { action: "add_note", employee_id: 1, day, kind: "casual" })
-  assert.deepEqual(await casual("2027-03-08"), { ok: true })
-  assert.deepEqual(await casual("2027-03-09"), { ok: true })
+  assert.deepEqual(await casual("2027-03-08"), { ok: true, saved: 1 })
+  assert.deepEqual(await casual("2027-03-09"), { ok: true, saved: 1 })
   assert.deepEqual(await casual("2027-03-10"), { ok: false, status: 400, error: "casual_run" })
   db.tables.attendance_day_notes[1].cancelled_at = "2027-03-09T10:00:00Z" // a cancelled one does not count
-  assert.deepEqual(await casual("2027-03-10"), { ok: true })
+  assert.deepEqual(await casual("2027-03-10"), { ok: true, saved: 1 })
 })
 
 test("the Salaries screen reads the real payload: lines grouped, totals in whole cents, approve only when finished", async () => {
@@ -251,4 +251,29 @@ test("closing day: the CEO only, a real day of that same month; its last day = t
   assert.equal(db.tables.attendance_settings.find((r) => r.key === "period_end:2027-02")!.value, "2027-02-26")
   assert.deepEqual(await act(db, { action: "set_period_end", month: "2027-02", day: "2027-02-28" }), { ok: true })
   assert.equal(db.tables.attendance_settings.some((r) => r.key === "period_end:2027-02"), false)
+})
+
+// owner 2026-12-29: off days are picked on a calendar and saved together
+test("several leave days in one save: one note per day; casual limits still apply, then nothing is saved", async () => {
+  const db = seed()
+  const notes = () => db.tables.attendance_day_notes.filter((n) => n.employee_id === 1).map((n) => [n.day, n.kind]).sort()
+  assert.deepEqual(await act(db, { action: "add_note", employee_id: 1, days: ["2027-01-12", "2027-01-11", "2027-01-11"], kind: "annual", note: "سفر" }), { ok: true, saved: 2 })
+  assert.deepEqual(notes(), [["2027-01-11", "annual"], ["2027-01-12", "annual"]])
+  // three casual days in a row: refused as a whole (at most two in a row)
+  assert.deepEqual(await act(db, { action: "add_note", employee_id: 1, days: ["2027-02-01", "2027-02-02", "2027-02-03"], kind: "casual" }), { ok: false, status: 400, error: "casual_run" })
+  assert.deepEqual(await act(db, { action: "add_note", employee_id: 1, days: ["2027-02-01", "2027-02-03"], kind: "casual" }), { ok: true, saved: 2 })
+  assert.equal(notes().length, 4)
+  const tooMany = Array.from({ length: 63 }, (_, i) => new Date(Date.UTC(2027, 2, 1) + i * 86_400_000).toISOString().slice(0, 10))
+  for (const days of [[], ["2027-02-30"], ["31/01/2027"], tooMany]) {
+    assert.deepEqual(await act(db, { action: "add_note", employee_id: 1, days, kind: "annual" }), { ok: false, status: 400, error: "day" }, String(days.length))
+  }
+})
+
+test("several holidays in one save, with one name; one day still works", async () => {
+  const db = seed()
+  assert.deepEqual(await act(db, { action: "add_holiday", days: ["2027-04-02", "2027-04-01"], name: "عيد الفطر" }), { ok: true, saved: 2 })
+  assert.deepEqual(await act(db, { action: "add_holiday", day: "2027-04-03", name: "عيد الفطر" }), { ok: true, saved: 1 })
+  assert.deepEqual(db.tables.attendance_holidays.map((h) => [h.day, h.name]).sort(), [["2027-04-01", "عيد الفطر"], ["2027-04-02", "عيد الفطر"], ["2027-04-03", "عيد الفطر"]])
+  assert.deepEqual(await act(db, { action: "add_holiday", days: ["2027-04-04", "nope"], name: "x" }), { ok: false, status: 400, error: "day" })
+  assert.equal(db.tables.attendance_holidays.length, 3)
 })

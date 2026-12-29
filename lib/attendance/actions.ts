@@ -16,6 +16,13 @@ const id = (v: unknown) => {
   return Number.isInteger(n) && n > 0 ? n : null
 }
 const DAY = /^\d{4}-\d{2}-\d{2}$/
+const realDay = (d: string) => DAY.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d
+/** `days` (picked on the calendar, owner 2026-12-29: 1 to 62 real days, repeats dropped, in order) or the one `day`. */
+function dayList(body: any): string[] | null {
+  const raw: unknown[] = Array.isArray(body?.days) ? body.days : [body?.day]
+  const days = [...new Set(raw.map((d) => String(d ?? "")))].sort()
+  return days.length >= 1 && days.length <= 62 && days.every(realDay) ? days : null
+}
 const text = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max)
 export const NOTE_KINDS = ["annual", "casual", "sick", "permission", "mission", "excused", "extra"]
 
@@ -142,8 +149,8 @@ export async function runAction(db: any, body: any, actor: number | null, origin
   if (action === "add_note") {
     const employeeId = id(body.employee_id)
     if (!employeeId || !(await employeeExists(db, employeeId))) return fail(400, "employee")
-    const day = String(body.day ?? "")
-    if (!DAY.test(day)) return fail(400, "day")
+    const days = dayList(body)
+    if (!days) return fail(400, "day")
     const kind = String(body.kind ?? "")
     if (!NOTE_KINDS.includes(kind)) return fail(400, "kind")
     const minutes = body.minutes === undefined || body.minutes === null || body.minutes === "" ? null : Number(body.minutes)
@@ -155,16 +162,22 @@ export async function runAction(db: any, body: any, actor: number | null, origin
         .select("day, cancelled_at")
         .eq("employee_id", employeeId)
         .eq("kind", "casual")
-        .gte("day", `${Number(day.slice(0, 4)) - 1}-12-01`)
-        .lte("day", `${day.slice(0, 4)}-12-31`)
+        .gte("day", `${Number(days[0].slice(0, 4)) - 1}-12-01`)
+        .lte("day", `${days[days.length - 1].slice(0, 4)}-12-31`)
       if (casualError) return fail(500, casualError.message)
-      const refused = casualRefusal(day, (casual ?? []).filter((n: any) => !n.cancelled_at).map((n: any) => String(n.day)))
-      if (refused) return fail(400, refused)
+      // each new day is checked with the ones before it: one refused day saves none of them
+      const taken = (casual ?? []).filter((n: any) => !n.cancelled_at).map((n: any) => String(n.day))
+      for (const day of days) {
+        const refused = casualRefusal(day, taken)
+        if (refused) return fail(400, refused)
+        taken.push(day)
+      }
     }
+    const note = text(body.note, 300) || null
     const { error } = await db
       .from("attendance_day_notes")
-      .insert({ employee_id: employeeId, day, kind, minutes, note: text(body.note, 300) || null, made_by: actor })
-    return error ? fail(500, error.message) : { ok: true }
+      .insert(days.map((day) => ({ employee_id: employeeId, day, kind, minutes, note, made_by: actor })))
+    return error ? fail(500, error.message) : { ok: true, saved: days.length }
   }
 
   if (action === "cancel_note") {
@@ -185,16 +198,19 @@ export async function runAction(db: any, body: any, actor: number | null, origin
     return data?.length ? { ok: true } : fail(404, "note")
   }
 
-  if (action === "add_holiday" || action === "remove_holiday") {
-    const day = String(body.day ?? "")
-    if (!DAY.test(day)) return fail(400, "day")
-    if (action === "remove_holiday") {
-      const { error } = await db.from("attendance_holidays").delete().eq("day", day)
-      return error ? fail(500, error.message) : { ok: true }
-    }
+  if (action === "add_holiday") {
+    const days = dayList(body)
+    if (!days) return fail(400, "day")
     const name = text(body.name, 80)
     if (!name) return fail(400, "name")
-    const { error } = await db.from("attendance_holidays").upsert({ day, name, made_by: actor }, { onConflict: "day" })
+    const { error } = await db.from("attendance_holidays").upsert(days.map((day) => ({ day, name, made_by: actor })), { onConflict: "day" })
+    return error ? fail(500, error.message) : { ok: true, saved: days.length }
+  }
+
+  if (action === "remove_holiday") {
+    const day = String(body.day ?? "")
+    if (!DAY.test(day)) return fail(400, "day")
+    const { error } = await db.from("attendance_holidays").delete().eq("day", day)
     return error ? fail(500, error.message) : { ok: true }
   }
 

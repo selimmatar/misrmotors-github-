@@ -13,6 +13,7 @@ import type { DayResult, PeriodSummary } from "@/lib/attendance/rules"
 import { clock24, dayChoices, dayFromDmy, dmyFromDay, lateLabel, monthLines, periodLine, problemsFirst, todayCounts, todayLine, tripWords, type EmployeePayload, type MonthLine, type TodayLine, type Loaded, type PeriodPayload, type SetupPayload, type TodayPayload } from "./view"
 import { Salaries } from "./salaries"
 import { Performance } from "./performance"
+import { DayCalendar, daysFromTo, monthDays, monthTitle, shiftMonth } from "./day-calendar"
 
 // The CEO's attendance (spec 2026-12-22 §5.4): today, the salary period, one employee's month, and the setup.
 // CEO and admin only: the routes refuse everyone else.
@@ -82,6 +83,13 @@ const ERR: Record<string, [string, string]> = {
 }
 
 const money = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2))
+/** The set with `day` added, or taken off when it was in. */
+const toggled = (set: Set<string>, day: string) => {
+  const next = new Set(set)
+  if (next.has(day)) next.delete(day)
+  else next.add(day)
+  return next
+}
 const hours = (min: number) => (min ? `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")}` : "—")
 const thisMonth = () => {
   // this calendar month (a month closed early still opens here until the next one starts: the one being paid)
@@ -586,7 +594,7 @@ function EmployeeMonth({ data, bar, send, L, lang }: { data: EmployeePayload; ba
       {bar}
       <SummaryCards s={data.summary} L={L} />
       <LeaveBox key={`${data.employee.employeeId}-${data.leave.year}`} data={data} send={send} L={L} />
-      <FixForm key={`${data.employee.employeeId}-${data.from}`} employeeId={data.employee.employeeId} from={data.from} to={data.to} send={send} L={L} lang={lang} />
+      <FixForm key={`${data.employee.employeeId}-${data.from}`} employeeId={data.employee.employeeId} from={data.from} to={data.to} notes={data.notes} send={send} L={L} lang={lang} />
       <div className="space-y-2 md:hidden">
         {days.map((d) => (
           <div key={d.day} className="rounded-lg border p-3">
@@ -679,9 +687,27 @@ function SummaryCards({ s, L }: { s: PeriodSummary; L: Say }) {
   )
 }
 
-function FixForm({ employeeId, from, to, send, L, lang }: { employeeId: number; from: string; to: string; send: Send; L: Say; lang: Lang }) {
+function FixForm({
+  employeeId,
+  from,
+  to,
+  notes,
+  send,
+  L,
+  lang,
+}: {
+  employeeId: number
+  from: string
+  to: string
+  notes: EmployeePayload["notes"]
+  send: Send
+  L: Say
+  lang: Lang
+}) {
   const [kind, setKind] = useState("in")
   const [day, setDay] = useState("")
+  // leave and the other notes: days picked on the calendar, saved together (owner 2026-12-29)
+  const [picked, setPicked] = useState<Set<string>>(new Set())
   const [time, setTime] = useState("09:00")
   const days = dayChoices(from, to, cairoDay())
   const clock = clock24(time)
@@ -691,10 +717,11 @@ function FixForm({ employeeId, from, to, send, L, lang }: { employeeId: number; 
   const submit = async () => {
     const body = isScan
       ? { action: "add_punch", employee_id: employeeId, day, time: clock, direction: kind, reason: text }
-      : { action: "add_note", employee_id: employeeId, day, kind, minutes: minutes || null, note: text }
+      : { action: "add_note", employee_id: employeeId, days: [...picked], kind, minutes: minutes || null, note: text }
     if (await send(body)) {
       setText("")
       setMinutes("")
+      setPicked(new Set())
     }
   }
   return (
@@ -712,14 +739,16 @@ function FixForm({ employeeId, from, to, send, L, lang }: { employeeId: number; 
             </option>
           ))}
         </select>
-        <select value={day} onChange={(e) => setDay(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm" aria-label={L("Day", "اليوم")}>
-          <option value="">{L("Choose the day", "اختر اليوم")}</option>
-          {days.map((d) => (
-            <option key={d.day} value={d.day}>
-              {lang === "ar" ? d.ar : d.en}
-            </option>
-          ))}
-        </select>
+        {isScan && (
+          <select value={day} onChange={(e) => setDay(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm" aria-label={L("Day", "اليوم")}>
+            <option value="">{L("Choose the day", "اختر اليوم")}</option>
+            {days.map((d) => (
+              <option key={d.day} value={d.day}>
+                {lang === "ar" ? d.ar : d.en}
+              </option>
+            ))}
+          </select>
+        )}
         {isScan && (
           <Input
             dir="ltr"
@@ -734,9 +763,21 @@ function FixForm({ employeeId, from, to, send, L, lang }: { employeeId: number; 
         )}
         {kind === "extra" && <Input inputMode="numeric" value={minutes} onChange={(e) => setMinutes(e.target.value)} className="w-28" placeholder={L("minutes", "دقائق")} />}
         <Input value={text} onChange={(e) => setText(e.target.value)} className="min-w-48 flex-1" placeholder={isScan ? L("Reason (required)", "السبب (إجباري)") : L("Note", "ملاحظة")} />
-        <Button size="sm" onClick={() => void submit()} disabled={!day || (isScan && !clock)}>
-          {L("Save", "حفظ")}
+        <Button size="sm" onClick={() => void submit()} disabled={isScan ? !day || !clock : !picked.size}>
+          {!isScan && picked.size > 1 ? L(`Save ${picked.size} days`, `حفظ ${picked.size} أيام`) : L("Save", "حفظ")}
         </Button>
+        {!isScan && (
+          <div className="basis-full space-y-1">
+            <p className="text-sm text-muted-foreground">{L("Click the days on the calendar (click again to take one off).", "اضغط على الأيام في التقويم (اضغط مرة أخرى للإلغاء).")}</p>
+            <DayCalendar
+              days={daysFromTo(from, to)}
+              picked={picked}
+              onToggle={(d) => setPicked(toggled(picked, d))}
+              taken={new Map(notes.filter((n) => n.kind === kind).map((n) => [n.day, lang === "ar" ? NOTE[kind]?.[1] ?? kind : NOTE[kind]?.[0] ?? kind]))}
+              lang={lang}
+            />
+          </div>
+        )}
       </CardContent>
     </Card>
   )
@@ -758,10 +799,11 @@ function Setup({
   setNewLink: (v: { name: string; url: string } | null) => void
 }) {
   const [pins, setPins] = useState<Record<number, string>>({})
-  const [holiday, setHoliday] = useState({ day: "", name: "" })
+  const [calMonth, setCalMonth] = useState(cairoDay().slice(0, 7))
+  const [holidayDays, setHolidayDays] = useState<Set<string>>(new Set())
+  const [holidayName, setHolidayName] = useState("")
   const [countFrom, setCountFrom] = useState(dmyFromDay(data.countFrom ?? ""))
   const countDay = dayFromDmy(countFrom)
-  const holidayDay = dayFromDmy(holiday.day)
   const [bonus, setBonus] = useState(String(data.perfectBonus || ""))
   // the boxes show what is saved, also after a reload (approving the device sets the count-from day)
   useEffect(() => setCountFrom(dmyFromDay(data.countFrom ?? "")), [data.countFrom])
@@ -1015,18 +1057,44 @@ function Setup({
               </button>
             </div>
           ))}
-          <div className="flex flex-wrap gap-2">
-            <Input dir="ltr" value={holiday.day} onChange={(e) => setHoliday({ ...holiday, day: e.target.value })} className="w-32 tabular-nums" placeholder="dd/mm/yyyy" aria-label={L("Day (day/month/year)", "اليوم (يوم/شهر/سنة)")} />
-            <Input value={holiday.name} onChange={(e) => setHoliday({ ...holiday, name: e.target.value })} className="w-56" placeholder={L("Holiday name", "اسم العطلة")} />
-            <Button
-              size="sm"
-              disabled={!holidayDay || !holiday.name}
-              onClick={async () => {
-                if (await send({ action: "add_holiday", day: holidayDay, name: holiday.name })) setHoliday({ day: "", name: "" })
-              }}
-            >
-              {L("Add", "إضافة")}
-            </Button>
+          <div className="space-y-2">
+            <p className="text-muted-foreground">{L("Click the days off on the calendar, write the name, then Add.", "اضغط على أيام العطلة في التقويم واكتب الاسم ثم إضافة.")}</p>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => setCalMonth(shiftMonth(calMonth, -1))}>
+                {L("Previous", "السابق")}
+              </Button>
+              <span className="min-w-32 text-center font-medium">{monthTitle(calMonth, lang)}</span>
+              <Button size="sm" variant="outline" onClick={() => setCalMonth(shiftMonth(calMonth, 1))}>
+                {L("Next", "التالي")}
+              </Button>
+            </div>
+            <DayCalendar
+              days={monthDays(calMonth)}
+              picked={holidayDays}
+              onToggle={(d) => setHolidayDays(toggled(holidayDays, d))}
+              taken={new Map(data.holidays.map((h) => [h.day, h.name]))}
+              lang={lang}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <Input value={holidayName} onChange={(e) => setHolidayName(e.target.value)} className="w-56" placeholder={L("Holiday name", "اسم العطلة")} />
+              <Button
+                size="sm"
+                disabled={!holidayDays.size || !holidayName.trim()}
+                onClick={async () => {
+                  if (await send({ action: "add_holiday", days: [...holidayDays], name: holidayName })) {
+                    setHolidayDays(new Set())
+                    setHolidayName("")
+                  }
+                }}
+              >
+                {holidayDays.size > 1 ? L(`Add ${holidayDays.size} days`, `إضافة ${holidayDays.size} أيام`) : L("Add", "إضافة")}
+              </Button>
+              {holidayDays.size > 0 && (
+                <button type="button" className="text-sm underline" onClick={() => setHolidayDays(new Set())}>
+                  {L("Clear", "مسح الاختيار")}
+                </button>
+              )}
+            </div>
           </div>
         </CardContent>
       </Card>
