@@ -67,8 +67,9 @@ async function departmentNames(db: any, ids: number[]): Promise<Map<number, stri
   return out
 }
 
-/** Six salary months up to `month` for every worker; null for a month that is not YYYY-MM. */
-export async function performanceBoard(db: any, month: string, now: Date): Promise<PerformanceBoard | null> {
+/** Six salary months up to `month` for every worker (or only `only`, for one worker's paper); null for a month that
+ *  is not YYYY-MM. */
+export async function performanceBoard(db: any, month: string, now: Date, only?: number): Promise<PerformanceBoard | null> {
   const ends = await loadPeriodEnds(db)
   const period = salaryPeriod(month, ends)
   if (!/^\d{4}-\d{2}$/.test(month) || !period) return null
@@ -77,16 +78,32 @@ export async function performanceBoard(db: any, month: string, now: Date): Promi
   const countFrom = await loadCountFrom(db)
   // only the people employed during the chosen period (hired by its end, not left before its start); their six
   // months of history still come with them
-  const employees = (await loadEmployees(db, oldest.from)).filter((e) => (!e.startDay || e.startDay <= period.to) && (!e.endDay || e.endDay >= period.from))
+  const employees = (await loadEmployees(db, oldest.from)).filter(
+    (e) => (only === undefined || e.employeeId === only) && (!e.startDay || e.startDay <= period.to) && (!e.endDay || e.endDay >= period.from),
+  )
   const today = cairoParts(now).day
+  const ids = employees.map((e) => e.employeeId)
+  const filter = only === undefined ? undefined : ids
+
+  // the six months, the chosen month's salary drafts and the department names are read at the same time
+  const [ranges, pay, departments] = await Promise.all([
+    Promise.all(
+      months.map((m) => {
+        const p = salaryPeriod(m, ends)!
+        // a month that ended before attendance started has nothing to read
+        const readable = !!countFrom && p.to >= countFrom && p.from <= today
+        return readable && ids.length ? loadRange(db, p.from, p.to, filter) : Promise.resolve(null)
+      }),
+    ),
+    ids.length ? monthRows(db, month, now, ids) : Promise.resolve(null),
+    departmentNames(db, ids),
+  ])
 
   const scores = new Map<number, (MonthScore | null)[]>(employees.map((e) => [e.employeeId, []]))
   const chosenDays = new Map<number, PerfDay[]>()
-  for (const m of months) {
+  for (const [k, m] of months.entries()) {
     const p = salaryPeriod(m, ends)!
-    // a month that ended before attendance started has nothing to read
-    const readable = !!countFrom && p.to >= countFrom && p.from <= today
-    const data = readable ? await loadRange(db, p.from, p.to) : null
+    const data = ranges[k]
     for (const e of employees) {
       if (!data) {
         scores.get(e.employeeId)!.push(null)
@@ -104,8 +121,6 @@ export async function performanceBoard(db: any, month: string, now: Date): Promi
     }
   }
 
-  const ids = employees.map((e) => e.employeeId)
-  const [pay, departments] = await Promise.all([monthRows(db, month, now, ids), departmentNames(db, ids)])
   const money = new Map<number, PersonPerformance["money"]>()
   const installments = new Map<number, number>() // advance id → what this month's salary takes (approved or draft)
   for (const r of pay?.rows ?? []) {

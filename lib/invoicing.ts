@@ -236,7 +236,12 @@ const isSoLevelInvoice = (inv: StateInvoice) => inv.permit_ids.length === 0
 /** An advance invoice: made from the sales order for chosen items and quantities, before (or without) delivery. */
 export const isAdvanceInvoice = (inv: StateInvoice) => isSoLevelInvoice(inv) && (inv.lines?.length || 0) > 0
 const isWholeOrderInvoice = (inv: StateInvoice) => isSoLevelInvoice(inv) && !isAdvanceInvoice(inv)
-const advanceKey = (line: AdvanceLine) => lineKey(line.productId, line.name)
+// An advance line counts against the item of its order line (a line with neither product nor name is stored as "#id",
+// which is not how the order keys it); a line whose order line is gone keeps its own product / name.
+const advanceKey = (state: SoInvoicingState, line: AdvanceLine) => {
+  const item = line.soItemId != null ? state.soItems.find((i) => i.so_item_id != null && Number(i.so_item_id) === line.soItemId) : undefined
+  return item ? lineKey(item.product_id, item.outsourced_name) : lineKey(line.productId, line.name)
+}
 const advanceBilledLines = (inv: StateInvoice): BilledEtaLine[] =>
   (inv.lines || []).map((l) => ({ line: { name: l.name, quantity: l.quantity, unitPrice: l.unitPrice }, productId: l.productId }))
 const ownPermitIds = (state: SoInvoicingState) => new Set(state.permits.map((p) => p.permit_id))
@@ -490,7 +495,8 @@ function invoicedQtyByKey(state: SoInvoicingState, invoices: SoInvoicingState["i
   const own = ownPermitIds(state)
   for (const inv of invoices) {
     for (const line of isAdvanceInvoice(inv) ? inv.lines || [] : []) {
-      map.set(advanceKey(line), (map.get(advanceKey(line)) || 0) + (Number(line.quantity) || 0))
+      const key = advanceKey(state, line)
+      map.set(key, (map.get(key) || 0) + (Number(line.quantity) || 0))
     }
     const asOf = invoiceAsOf(inv)
     for (const permitId of inv.permit_ids) {

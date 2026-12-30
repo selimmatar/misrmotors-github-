@@ -310,3 +310,22 @@ test("O14. a PO line lowered below what was received (item went back to the supp
   const waiting = ov.todo.find((t: any) => t.kind === "waiting_supplier" && t.name === "Forklift 5 ton") as any
   assert.equal(waiting.po, "PO-1")
 })
+
+test("O15. an advance invoice marks a permit invoiced only for what it billed: in full, in part, or not at all", async () => {
+  const db = seed()
+  // an advance invoice for 10 of the drills and all 10 socket sets (the drills' permit DP-2 has 20)
+  db.tables.accounts_receivable.push({ invoice_id: 71, invoice_number: "INV-2", so_id: 1, amount: 1710, balance: 1710, created_at: "2026-11-12T12:00:00" })
+  db.tables.ar_invoice_lines = [
+    { invoice_id: 71, line_no: 1, description: "Drill", quantity: 10, unit_price: 100, so_item_id: 1, product_id: 7 },
+    { invoice_id: 71, line_no: 2, description: "Socket set", quantity: 10, unit_price: 50, so_item_id: 3, product_id: null },
+  ]
+  const ov = (await buildSoOverview(db, 1))!
+  assert.deepEqual(ov.permits.map((p) => [p.number, p.invoiced]), [["DP-1", "dp"], ["DP-2", "part"], ["DP-3", "so"]])
+  // a whole-order invoice still covers every permit
+  const whole = seed()
+  whole.tables.accounts_receivable.push({ invoice_id: 72, invoice_number: "INV-3", so_id: 1, amount: 5400, balance: 5400, created_at: "2026-11-12T12:00:00" })
+  assert.deepEqual((await buildSoOverview(whole, 1))!.permits.map((p) => p.invoiced), ["dp", "so", "so"])
+  // the screen says "partly invoiced"
+  const dialog = src("components/sales-order/order-overview-dialog.tsx")
+  assert.match(dialog, /p\.invoiced === "part"/)
+})
