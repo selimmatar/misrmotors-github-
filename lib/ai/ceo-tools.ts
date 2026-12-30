@@ -953,7 +953,7 @@ export const PROPOSAL_TOOLS: Record<string, { description: string; parameters: a
         delivery_date: STRING,
         lines: { type: "array", items: { type: "object", properties: { item: STRING, quantity: NUMBER, unit_cost: NUMBER }, required: ["item", "quantity"] } },
       },
-      required: ["supplier", "lines", "payment_type", "due_date"],
+      required: ["supplier", "lines"],
     },
     run: proposePurchaseOrder,
   },

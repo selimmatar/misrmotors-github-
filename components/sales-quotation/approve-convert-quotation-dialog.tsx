@@ -25,7 +25,7 @@ import { ProductSearchCombobox } from "@/components/product-search-combobox"
 import { DiscountFields, calculateDiscount, type DiscountType } from "@/components/discount"
 import { PaymentTypeSelector, InstallmentFields } from "@/components/payment"
 import type { PaymentType, PaymentDetails, ItemCategory } from "@/lib/types"
-import { normalizeQuotationPaymentDetails } from "@/lib/payment-type"
+import { getPaymentKind, normalizeQuotationPaymentDetails } from "@/lib/payment-type"
 import { isNewQuotationWorkflow } from "@/lib/workflow-switch"
 import { StockShortfallNote } from "@/components/sales-quotation/stock-shortfall-note"
 import { RequestPriceDialog } from "@/components/sales-quotation/request-price-dialog"
@@ -767,6 +767,10 @@ ${renderTotalsBlock(printTotals, { total: "إجمالي العرض" })}
       alert(t("quote-convert.upload-required"))
       return
     }
+    if (!isHybrid && getPaymentKind(paymentType) === "single" && !/^\d{4}-\d{2}-\d{2}$/.test(String((paymentDetails as any).dueDate || ""))) {
+      alert(t("quote-convert.payment-due-date-required"))
+      return
+    }
     if (items.length === 0) {
       alert(t("common.please-add-at-least-one"))
       return
@@ -1109,6 +1113,21 @@ ${renderTotalsBlock(printTotals, { total: "إجمالي العرض" })}
             ) : (
               <>
                 <PaymentTypeSelector value={paymentType} onChange={setPaymentType} />
+                {/* owner 2026-12-30: "when making a sales order a date should be chosen"; the invoices fall due on it */}
+                {getPaymentKind(paymentType) === "single" && (
+                  <div className="space-y-1">
+                    <Label htmlFor="so-payment-due-date">{t("quote-convert.payment-due-date")} *</Label>
+                    <Input
+                      id="so-payment-due-date"
+                      type="date"
+                      value={(paymentDetails as any).dueDate || ""}
+                      onChange={(e) => handlePaymentDetailChange("dueDate", e.target.value)}
+                      disabled={saving}
+                      className="max-w-xs"
+                    />
+                    <p className="text-xs text-muted-foreground">{t("quote-convert.payment-due-date-help")}</p>
+                  </div>
+                )}
                 {paymentType === "installments" && (
                   <InstallmentFields
                     totalAmount={netTotal}

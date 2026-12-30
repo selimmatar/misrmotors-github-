@@ -232,3 +232,14 @@ test("soInvoiceDueDate: the agreed date of a single payment (not before the invo
   assert.equal(soInvoiceDueDate({ payment_type: "installments", payment_start_date: "2027-01-15" }, "2026-12-30"), "2027-01-29", "an installment order keeps the 30 days")
   assert.equal(soInvoiceDueDate(null, "2026-12-30"), "2027-01-29")
 })
+
+test("Approve & Convert: a single-payment order needs its payment due date, saved on the quotation", () => {
+  const { readFileSync: read } = require("node:fs") as typeof import("node:fs")
+  const root = process.env.REPO_ROOT || process.cwd()
+  const src = read(`${root}/components/sales-quotation/approve-convert-quotation-dialog.tsx`, "utf8")
+  assert.match(src, /getPaymentKind\(paymentType\) === "single" && \(\s*<div[\s\S]{0,200}quote-convert\.payment-due-date/)
+  assert.match(src, /handlePaymentDetailChange\("dueDate", e\.target\.value\)/)
+  assert.match(src, /alert\(t\("quote-convert\.payment-due-date-required"\)\)/)
+  // what the window saves keeps the date (it becomes the order's payment_start_date and the invoices' due date)
+  assert.deepEqual(normalizeQuotationPaymentDetails("bank_transfer", { dueDate: "2027-01-15" }), { paymentType: "bank_transfer", dueDate: "2027-01-15" })
+})

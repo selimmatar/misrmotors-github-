@@ -73,7 +73,12 @@ test("C2. lookups: Arabic letter variants match; an order overview; balances; st
 test("C3. proposals only build a card (nothing written); a PO line is linked to the sales-order line by name", async () => {
   const db = seed()
   const before = JSON.stringify(db.tables)
-  const po = await runTool(db, "propose_purchase_order", { supplier: "مصطفى", so_number: "SO-2026-507661", lines: [{ item: "تزجة", quantity: 5 }], payment_type: "bank_transfer", due_date: "2027-01-15" }, ceo)
+  // owner 2026-12-30: the payment type and due date are asked, never assumed; installments go to the screen
+  const poArgs = { supplier: "مصطفى", so_number: "SO-2026-507661", lines: [{ item: "تزجة", quantity: 5 }] }
+  assert.match(((await runTool(db, "propose_purchase_order", poArgs, ceo)).result as any).error, /how this purchase order will be paid/)
+  assert.match(((await runTool(db, "propose_purchase_order", { ...poArgs, payment_type: "cash", due_date: "next week" }, ceo)).result as any).error, /date the payment/)
+  assert.match(((await runTool(db, "propose_purchase_order", { ...poArgs, payment_type: "installments", due_date: "2027-01-15" }, ceo)).result as any).error, /Purchase Orders screen/)
+  const po = await runTool(db, "propose_purchase_order", { ...poArgs, payment_type: "bank_transfer", due_date: "2027-01-15" }, ceo)
   assert.deepEqual(po.proposal, {
     kind: "purchase_order",
     title: "New purchase order to مصطفي ",
