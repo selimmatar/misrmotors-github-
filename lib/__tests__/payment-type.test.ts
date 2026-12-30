@@ -12,6 +12,10 @@ import {
   normalizeQuotationPaymentDetails,
   resolveInstallmentCount,
   toSalesOrderPaymentTerms,
+  checkChatPayment,
+  chatPaymentDetails,
+  isCalendarDay,
+  soInvoiceDueDate,
 } from "../payment-type"
 
 // What a quotation looks like today for ANY payment type: the form's defaults are always present.
@@ -185,4 +189,46 @@ test("cheque as a payment type: no cheque number / bank box on any order screen;
     "components/sales-quotation/approve-convert-quotation-dialog.tsx",
   ]) assert.doesNotMatch(read(`${root}/${f}`, "utf8"), /ChequeFields/, f)
   assert.match(read(`${root}/lib/due-schedule.ts`, "utf8"), /if \(type === "cheque"\) return single\(ymd\(d\.chequeDueDate\) \|\| invoiceDue\)/)
+})
+
+// owner 2026-12-30: "make sure the chatbot asks for the due dates and payment type when creating a PO or SO";
+// "when making a sales order a date should be chosen" and it replaces the invoice's 30 days
+test("checkChatPayment: a single payment type and a real due date are both needed", () => {
+  assert.deepEqual(checkChatPayment({ type: "cash", dueDate: "2027-01-15" }), { ok: true, payment: { type: "cash", dueDate: "2027-01-15" } })
+  assert.deepEqual(checkChatPayment({ type: "Cheque", dueDate: "2027-01-15", chequeNumber: " 77 ", chequeBank: "CIB" }), {
+    ok: true,
+    payment: { type: "cheque", dueDate: "2027-01-15", chequeNumber: "77", chequeBank: "CIB" },
+  })
+  assert.deepEqual(checkChatPayment({ type: "bank_transfer", dueDate: "2027-01-15", chequeNumber: "77" }), { ok: true, payment: { type: "bank_transfer", dueDate: "2027-01-15" } })
+  assert.deepEqual(checkChatPayment({}), { ok: false, error: "type" })
+  assert.deepEqual(checkChatPayment({ type: "barter", dueDate: "2027-01-15" }), { ok: false, error: "type" })
+  assert.deepEqual(checkChatPayment({ type: "installments", dueDate: "2027-01-15" }), { ok: false, error: "plan" })
+  assert.deepEqual(checkChatPayment({ type: "hybrid", dueDate: "2027-01-15" }), { ok: false, error: "plan" })
+  for (const bad of [undefined, "", "15/01/2027", "2027-02-30", "2027-1-5", 20270115])
+    assert.deepEqual(checkChatPayment({ type: "cash", dueDate: bad }), { ok: false, error: "due_date" }, String(bad))
+  assert.equal(isCalendarDay("2028-02-29"), true)
+  assert.equal(isCalendarDay("2027-02-29"), false)
+})
+
+test("the agreed date goes on the quotation and the sales order", () => {
+  assert.deepEqual(chatPaymentDetails({ type: "cash", dueDate: "2027-01-15" }), { paymentType: "cash", dueDate: "2027-01-15" })
+  const cheque = chatPaymentDetails({ type: "cheque", dueDate: "2027-01-20", chequeNumber: "77" })
+  assert.equal(cheque.chequeDueDate, "2027-01-20")
+  assert.equal(cheque.dueDate, "2027-01-20")
+  const so = buildSalesOrderPaymentFields("bank_transfer", chatPaymentDetails({ type: "bank_transfer", dueDate: "2027-01-15" }))
+  assert.deepEqual([so.payment_start_date, so.installments, so.cheque_due_date], ["2027-01-15", 1, null])
+  const soCheque = buildSalesOrderPaymentFields("cheque", { chequeDueDate: "2027-01-20", chequeNumber: "77" })
+  assert.deepEqual([soCheque.cheque_due_date, soCheque.payment_start_date], ["2027-01-20", null], "a screen cheque without the new date is as before")
+  // nothing agreed: as before (no date)
+  assert.equal(buildSalesOrderPaymentFields("cash", {}).payment_start_date, null)
+  assert.deepEqual(normalizeQuotationPaymentDetails("cash", { installmentMonths: 6 }), { paymentType: "cash" })
+})
+
+test("soInvoiceDueDate: the agreed date of a single payment (not before the invoice), else 30 days after the invoice", () => {
+  assert.equal(soInvoiceDueDate({ payment_type: "cash", payment_start_date: "2027-01-15" }, "2027-01-02"), "2027-01-15")
+  assert.equal(soInvoiceDueDate({ payment_type: "bank_transfer", payment_start_date: "2026-12-20" }, "2027-01-02"), "2027-01-02", "never before the invoice")
+  assert.equal(soInvoiceDueDate({ payment_type: "cheque", cheque_due_date: "2027-02-01" }, "2027-01-02"), "2027-02-01")
+  assert.equal(soInvoiceDueDate({ payment_type: "cash" }, "2027-01-02"), "2027-02-01", "no date: 30 days")
+  assert.equal(soInvoiceDueDate({ payment_type: "installments", payment_start_date: "2027-01-15" }, "2026-12-30"), "2027-01-29", "an installment order keeps the 30 days")
+  assert.equal(soInvoiceDueDate(null, "2026-12-30"), "2027-01-29")
 })

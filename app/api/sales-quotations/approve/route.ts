@@ -2,7 +2,7 @@ import { cleanCustomerPo } from "@/lib/eta/customer-po"
 import { isJobQuotation, JOB_QUOTE_LOCKED } from "@/lib/job-orders/quote-actions"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { getConvertedSo, LOCKED_QUOTATION_STATUSES } from "@/lib/sales-quotations/converted"
-import { buildSalesOrderPaymentFields } from "@/lib/payment-type"
+import { buildSalesOrderPaymentFields, chatPaymentDetails, checkChatPayment } from "@/lib/payment-type"
 import { loadAvailability } from "@/lib/stock-hold"
 import { isNewQuotationWorkflow } from "@/lib/workflow-switch"
 import { runApprovalSideEffects } from "@/lib/sales-orders/on-approved"
@@ -26,6 +26,10 @@ export async function POST(request: NextRequest) {
     // Optional: the customer's purchase order number (lib/eta/customer-po.ts); sent to the tax portal when given.
     const customerPo = cleanCustomerPo(body.customerPo)
     if (!customerPo.ok) return NextResponse.json({ error: customerPo.error }, { status: 400 })
+    // Optional (the CEO chat, owner 2026-12-30): the payment type and due date agreed when the order is made. It
+    // replaces what the quotation says, on the quotation too. Single payments only.
+    const agreed = body.payment === undefined || body.payment === null ? null : checkChatPayment(body.payment)
+    if (agreed && !agreed.ok) return NextResponse.json({ error: `Payment not valid (${agreed.error})`, code: "BAD_PAYMENT" }, { status: 400 })
 
     if (!quotation_id) {
       return NextResponse.json({ error: "Quotation ID is required" }, { status: 400 })
@@ -139,9 +143,16 @@ export async function POST(request: NextRequest) {
       return soNumberError ? null : ((soNumberData as string) || null)
     }
 
-    // Payment details come from what is stored on the quotation.
-    const paymentDetails = quotation.payment_details || {}
-    const paymentType = quotation.payment_type || "cash"
+    // Payment details come from what is stored on the quotation, or from the payment agreed now (stored on it first).
+    const paymentDetails = agreed?.ok ? chatPaymentDetails(agreed.payment) : quotation.payment_details || {}
+    const paymentType = agreed?.ok ? agreed.payment.type : quotation.payment_type || "cash"
+    if (agreed?.ok) {
+      const { error: payError } = await supabase.from("sales_quotations").update({ payment_type: paymentType, payment_details: paymentDetails }).eq("id", quotation.id)
+      if (payError) {
+        console.error("Approve quotation: could not save the agreed payment:", payError)
+        return NextResponse.json({ error: "Failed to save the payment on the quotation" }, { status: 500 })
+      }
+    }
 
     // Helper: convert empty strings to null for date columns (Postgres rejects "")
     const safeDate = (value: any): string | null => {

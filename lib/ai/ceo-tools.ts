@@ -20,6 +20,7 @@ import { isJobQuotation } from "../job-orders/quote-actions"
 import { AP_PAYMENT_METHODS } from "../ap-payments"
 import { isPoClosed } from "../po-bill"
 import { reservedCreditTotal } from "../supplier-credit-apply"
+import { checkChatPayment, getPaymentKind, isCalendarDay, type ChatPayment } from "../payment-type"
 
 type Db = any
 const must = (result: any, what: string): any => {
@@ -490,6 +491,10 @@ export type Proposal =
       soNumber: string | null
       lines: { name: string; quantity: number; unitCost: number; sourceSoId: number | null; sourceSoItemId: number | null }[]
       total: number
+      /** how and when the supplier is paid (owner 2026-12-30: always asked) */
+      payment: ChatPayment
+      /** expected delivery date, when the user gave one */
+      deliveryDate: string | null
     }
   | {
       kind: "quotation"
@@ -504,7 +509,21 @@ export type Proposal =
     }
   | { kind: "email"; title: string; docKind: DocKind; id: number; number: string; customer: string; to: string[] }
   /** approve = turn the quotation into a sales order (the screen's "Approve & Convert"); reject needs a reason */
-  | { kind: "quotation_decision"; title: string; id: number; number: string; customer: string; total: number; decision: "approve" | "reject"; reason: string; customerPo: string }
+  | {
+      kind: "quotation_decision"
+      title: string
+      id: number
+      number: string
+      customer: string
+      total: number
+      decision: "approve" | "reject"
+      reason: string
+      customerPo: string
+      /** approve: how and when the customer pays (owner 2026-12-30: always asked); null when rejecting, or when the
+       * quotation already has an installment / down-payment plan, which is kept (keptPlan) */
+      payment: ChatPayment | null
+      keptPlan?: string
+    }
   | { kind: "po_decision"; title: string; id: number; number: string; supplier: string; total: number; decision: "approve" | "reject"; reason: string }
   | {
       kind: "payment"
@@ -578,7 +597,31 @@ async function proposePurchaseOrder(db: Db, args: any): Promise<Proposal | { err
     lines.push({ name: soLine?.outsourced_name || name, quantity, unitCost, sourceSoId: soLine ? soId : null, sourceSoItemId: soLine ? Number(soLine.so_item_id) : null })
   }
   const total = money(lines.reduce((s, l) => s + l.quantity * l.unitCost, 0))
-  return { kind: "purchase_order", title: `New purchase order to ${supplier.supplier_name}`, supplierId: Number(supplier.supplier_id), supplier: supplier.supplier_name, soNumber, lines, total }
+  const paid = askedPayment(args, "purchase order")
+  if ("error" in paid) return paid
+  const deliveryDate = isCalendarDay(args?.delivery_date) ? String(args.delivery_date) : null
+  return {
+    kind: "purchase_order",
+    title: `New purchase order to ${supplier.supplier_name}`,
+    supplierId: Number(supplier.supplier_id),
+    supplier: supplier.supplier_name,
+    soNumber,
+    lines,
+    total,
+    payment: paid.payment,
+    deliveryDate,
+  }
+}
+
+// owner 2026-12-30: "make sure the chatbot asks for the due dates and payment type when creating a PO or SO"
+function askedPayment(args: any, what: "purchase order" | "sales order"): { payment: ChatPayment } | { error: string } {
+  const r = checkChatPayment({ type: args?.payment_type, dueDate: args?.due_date, chequeNumber: args?.cheque_number, chequeBank: args?.cheque_bank })
+  if (r.ok) return { payment: r.payment }
+  const screen = what === "purchase order" ? "Purchase Orders" : "Sales Quotations (Approve & Convert)"
+  if (r.error === "plan") return { error: `Installments or a down payment are not set in the chat: tell the user to make this ${what} on the ${screen} screen.` }
+  if (r.error === "type")
+    return { error: `Ask the user how this ${what} will be paid (cash, bank transfer or cheque) and the date the payment is due; never assume. Then call again with payment_type and due_date.` }
+  return { error: `Ask the user for the date the payment of this ${what} is due (a real date, YYYY-MM-DD), then call again with due_date.` }
 }
 
 async function proposeQuotation(db: Db, args: any): Promise<Proposal | { error: string }> {
@@ -642,13 +685,22 @@ async function proposeQuotationDecision(db: Db, args: any): Promise<Proposal | {
   const reason = String(args?.reason || "").trim().slice(0, 1000)
   if (decision === "reject" && !reason) return { error: "Ask the user for the reason of the rejection" }
   const number = String(args?.number || "").trim()
-  const rows = must(await db.from("sales_quotations").select("id, quotation_number, customer_name, total, status"), "quotations")
+  const rows = must(await db.from("sales_quotations").select("id, quotation_number, customer_name, total, status, payment_type"), "quotations")
   const q = rows.find((r: any) => norm(r.quotation_number) === norm(number)) || rows.find((r: any) => number && norm(r.quotation_number).endsWith(norm(number)))
   if (!q) return { error: `No quotation ${number}` }
   if (await isJobQuotation(db, Number(q.id))) return { error: "This quotation belongs to a maintenance job; it is answered on the job page." }
   const locked = await getQuotationLockReason(db, q)
   if (locked) return { error: locked }
   const customerPo = String(args?.customer_po || "").trim().slice(0, 100)
+  // approving makes the sales order: its payment and due date are asked, unless the quotation has a payment plan
+  const kind = getPaymentKind(q.payment_type)
+  const plan = kind === "installment" ? "installments" : kind === "hybrid" ? "hybrid" : ""
+  let payment: ChatPayment | null = null
+  if (decision === "approve" && !plan) {
+    const paid = askedPayment(args, "sales order")
+    if ("error" in paid) return paid
+    payment = paid.payment
+  }
   return {
     kind: "quotation_decision",
     title: decision === "approve" ? `Approve ${q.quotation_number} and turn it into a sales order` : `Reject ${q.quotation_number}`,
@@ -659,6 +711,8 @@ async function proposeQuotationDecision(db: Db, args: any): Promise<Proposal | {
     decision,
     reason,
     customerPo,
+    payment,
+    ...(decision === "approve" && plan ? { keptPlan: plan } : {}),
   }
 }
 
@@ -886,15 +940,20 @@ export const PROPOSAL_TOOLS: Record<string, { description: string; parameters: a
   },
   propose_purchase_order: {
     description:
-      "Propose a new purchase order (it will be pending approval) to one supplier. When it is for a sales order, give so_number and use the item names of that order's outsourced lines so they are linked. unit_cost is the cost per unit (if left out, the cost written on the sales order line is used). Shown to the user to confirm.",
+      "Propose a new purchase order (it will be pending approval) to one supplier. When it is for a sales order, give so_number and use the item names of that order's outsourced lines so they are linked. unit_cost is the cost per unit (if left out, the cost written on the sales order line is used). payment_type and due_date (YYYY-MM-DD, when we pay; for a cheque, its date) are required: ask the user for both if not given, never assume. cheque_number / cheque_bank optional; delivery_date (expected delivery) only if the user says. Installments or a down payment are made on the Purchase Orders screen. Shown to the user to confirm.",
     parameters: {
       type: "object",
       properties: {
         supplier: STRING,
         so_number: STRING,
+        payment_type: { type: "string", enum: ["cash", "bank_transfer", "cheque"] },
+        due_date: STRING,
+        cheque_number: STRING,
+        cheque_bank: STRING,
+        delivery_date: STRING,
         lines: { type: "array", items: { type: "object", properties: { item: STRING, quantity: NUMBER, unit_cost: NUMBER }, required: ["item", "quantity"] } },
       },
-      required: ["supplier", "lines"],
+      required: ["supplier", "lines", "payment_type", "due_date"],
     },
     run: proposePurchaseOrder,
   },
@@ -917,8 +976,21 @@ export const PROPOSAL_TOOLS: Record<string, { description: string; parameters: a
   },
   propose_quotation_decision: {
     description:
-      "Propose approving a quotation (it becomes a sales order, as 'Approve & Convert' on the screen; customer_po optional) or rejecting it (reason required). Shown to the user to confirm.",
-    parameters: { type: "object", properties: { number: STRING, decision: { type: "string", enum: ["approve", "reject"] }, reason: STRING, customer_po: STRING }, required: ["number", "decision"] },
+      "Propose approving a quotation (it becomes a sales order, as 'Approve & Convert' on the screen; customer_po optional) or rejecting it (reason required). Approving needs payment_type and due_date (YYYY-MM-DD, when the customer pays; for a cheque, its date): ask the user for both if not given, never assume (a quotation with an installment plan keeps it). Installments or a down payment are set on the screen. Shown to the user to confirm.",
+    parameters: {
+      type: "object",
+      properties: {
+        number: STRING,
+        decision: { type: "string", enum: ["approve", "reject"] },
+        reason: STRING,
+        customer_po: STRING,
+        payment_type: { type: "string", enum: ["cash", "bank_transfer", "cheque"] },
+        due_date: STRING,
+        cheque_number: STRING,
+        cheque_bank: STRING,
+      },
+      required: ["number", "decision"],
+    },
     run: proposeQuotationDecision,
   },
   propose_po_decision: {

@@ -11,7 +11,7 @@
 // insert, then re-checked after it with a deterministic rule: among conflicting invoices the one with the
 // LOWEST invoice_id survives; a higher-id invoice rolls itself back. See createSoInvoice/createDpInvoices.
 
-import { resolveInstallmentCount } from "./payment-type"
+import { resolveInstallmentCount, soInvoiceDueDate } from "./payment-type"
 import { excludeReplaced } from "./ar-live"
 import { numberTakenMessage } from "./doc-number"
 import { invoiceCodeForOrders, invoiceYear2, nextCodedNumber, type InvoiceCode } from "./invoice-codes"
@@ -193,6 +193,9 @@ export interface SoInvoicingState {
     payment_terms?: string | null
     installments?: number | null
     status?: string | null
+    /** the agreed payment date of a single-payment order (and a cheque order's cheque date): its invoices fall due then */
+    payment_start_date?: string | null
+    cheque_due_date?: string | null
   }
   soItems: { so_item_id?: number; product_id: number | null; outsourced_name: string | null; quantity: number; unit_price?: number; total?: number | null }[]
   /** every delivery permit of this sales order */
@@ -868,7 +871,7 @@ export async function loadSoInvoicingState(db: Db, soId: number): Promise<SoInvo
   const so = must(
     await db
       .from("sales_orders")
-      .select("so_id, so_number, customer_id, status, total, subtotal, discount_amount, payment_type, payment_terms, installments, so_type, notes")
+      .select("so_id, so_number, customer_id, status, total, subtotal, discount_amount, payment_type, payment_terms, installments, so_type, notes, payment_start_date, cheque_due_date")
       .eq("so_id", soId)
       .maybeSingle(),
     "load sales order",
@@ -1202,7 +1205,7 @@ export async function createSoInvoice(db: Db, soId: number, options: CreateInvoi
       customer_id: state.so.customer_id,
       so_id: state.so.so_id,
       invoice_date: new Date().toISOString().split("T")[0],
-      due_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
+      due_date: soInvoiceDueDate(state.so, new Date().toISOString().split("T")[0]),
       amount: priced.amount, // the order lines less any returned quantity, discount and VAT applied per line
       collected_amount: 0,
       payment_terms: paymentType,
@@ -1326,7 +1329,7 @@ export async function createAdvanceInvoice(
       customer_id: state.so.customer_id,
       so_id: state.so.so_id,
       invoice_date: new Date().toISOString().split("T")[0],
-      due_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
+      due_date: soInvoiceDueDate(state.so, new Date().toISOString().split("T")[0]),
       amount: verdict.newValue,
       collected_amount: 0,
       payment_terms: paymentType,
@@ -1598,7 +1601,7 @@ export async function createDpInvoices(db: Db, permitIds: number[], manualNumber
       // Provenance: a single-DP invoice points at its delivery permit; multi-DP invoices use invoice_delivery_permits.
       source_delivery_permit_id: group.length === 1 ? group[0].permit_id : null,
       invoice_date: new Date().toISOString().split("T")[0],
-      due_date: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
+      due_date: soInvoiceDueDate(firstState.so, new Date().toISOString().split("T")[0]),
       amount,
       collected_amount: 0,
       payment_terms: paymentType,

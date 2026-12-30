@@ -73,7 +73,7 @@ test("C2. lookups: Arabic letter variants match; an order overview; balances; st
 test("C3. proposals only build a card (nothing written); a PO line is linked to the sales-order line by name", async () => {
   const db = seed()
   const before = JSON.stringify(db.tables)
-  const po = await runTool(db, "propose_purchase_order", { supplier: "مصطفى", so_number: "SO-2026-507661", lines: [{ item: "تزجة", quantity: 5 }] }, ceo)
+  const po = await runTool(db, "propose_purchase_order", { supplier: "مصطفى", so_number: "SO-2026-507661", lines: [{ item: "تزجة", quantity: 5 }], payment_type: "bank_transfer", due_date: "2027-01-15" }, ceo)
   assert.deepEqual(po.proposal, {
     kind: "purchase_order",
     title: "New purchase order to مصطفي ",
@@ -82,6 +82,8 @@ test("C3. proposals only build a card (nothing written); a PO line is linked to 
     soNumber: "SO-2026-507661",
     lines: [{ name: "تزجه", quantity: 5, unitCost: 1500, sourceSoId: 4, sourceSoItemId: 60 }],
     total: 7500,
+    payment: { type: "bank_transfer", dueDate: "2027-01-15" },
+    deliveryDate: null,
   })
   const q = await runTool(db, "propose_quotation", { customer: "افاتار", lines: [{ product: "drill", quantity: 2 }, { product: "Gear pump", quantity: 1, unit_price: 800 }] }, ceo)
   assert.equal((q.proposal as any).customerId, 6)
@@ -137,10 +139,19 @@ test("C5. Confirm saves through the normal routes: note, linked pending PO (mark
   assert.equal(note.status, 200, JSON.stringify(note.body))
   assert.equal(db.tables.workflow_events.at(-1)!.notes, "Call them")
 
-  const po = await confirm({ kind: "purchase_order", title: "x", supplierId: 9, supplier: "مصطفي", soNumber: "SO-2026-507661", total: 7500, lines: [{ name: "تزجه", quantity: 5, unitCost: 1500, sourceSoId: 4, sourceSoItemId: 60 }] })
+  const poCard = { kind: "purchase_order", title: "x", supplierId: 9, supplier: "مصطفي", soNumber: "SO-2026-507661", total: 7500, lines: [{ name: "تزجه", quantity: 5, unitCost: 1500, sourceSoId: 4, sourceSoItemId: 60 }] }
+  // owner 2026-12-30: no purchase order from the chat without its payment type and due date
+  assert.equal((await confirm(poCard)).status, 400)
+  assert.equal((await confirm({ ...poCard, payment: { type: "installments", dueDate: "2027-01-15" } })).status, 400)
+  assert.equal((await confirm({ ...poCard, payment: { type: "cash", dueDate: "2027-02-30" } })).status, 400)
+  const po = await confirm({ ...poCard, payment: { type: "cheque", dueDate: "2027-01-20", chequeNumber: "123456", chequeBank: "CIB" }, deliveryDate: "2027-01-10" })
   assert.equal(po.status, 200, JSON.stringify(po.body))
   const created = db.tables.purchase_orders.at(-1)!
   assert.deepEqual([created.po_number, created.status, created.supplier_id], ["PO-AI-1", "pending", 9])
+  assert.deepEqual(
+    [created.payment_type, created.payment_terms, created.payment_start_date, created.cheque_due_date, created.cheque_number, created.cheque_bank_name, created.cheque_amount, created.delivery_date],
+    ["cheque", "cheque", "2027-01-20", "2027-01-20", "123456", "CIB", 7500, "2027-01-10"],
+  )
   const line = db.tables.purchase_order_items.at(-1)!
   assert.deepEqual([line.item_type, line.outsourced_name, line.source_so_item_id, line.quantity, line.unit_price], ["outsourced", "تزجه", 60, 5, 1500])
   assert.ok(db.tables.workflow_events.some((e) => e.entity_type === "PURCHASE_ORDER" && e.entity_id === created.po_id && e.notes === "Created from the CEO chat"))
@@ -274,14 +285,22 @@ test("C9. approve / reject a quotation or a pending PO from a card; the card is 
   const confirm = (proposal: any) => call(confirmRoute.POST as any, "POST", { proposal })
 
   assert.match(((await runTool(db as any, "propose_quotation_decision", { number: "QT-1", decision: "reject" }, ceo)).result as any).error, /reason/)
-  const approve: any = (await runTool(db as any, "propose_quotation_decision", { number: "QT-1", decision: "approve", customer_po: "4500" }, ceo)).proposal
+  // owner 2026-12-30: the sales order's payment type and due date are asked first
+  assert.match(((await runTool(db as any, "propose_quotation_decision", { number: "QT-1", decision: "approve" }, ceo)).result as any).error, /how this sales order will be paid/)
+  assert.match(((await runTool(db as any, "propose_quotation_decision", { number: "QT-1", decision: "approve", payment_type: "cash" }, ceo)).result as any).error, /date the payment/)
+  assert.match(((await runTool(db as any, "propose_quotation_decision", { number: "QT-1", decision: "approve", payment_type: "hybrid", due_date: "2027-01-31" }, ceo)).result as any).error, /screen/)
+  const approve: any = (await runTool(db as any, "propose_quotation_decision", { number: "QT-1", decision: "approve", customer_po: "4500", payment_type: "bank_transfer", due_date: "2027-01-31" }, ceo)).proposal
   assert.deepEqual([approve.kind, approve.id, approve.decision, approve.customerPo], ["quotation_decision", 3, "approve", "4500"])
+  assert.deepEqual(approve.payment, { type: "bank_transfer", dueDate: "2027-01-31" })
+  assert.equal((await confirm({ ...approve, payment: null })).status, 400, "a card without its payment is refused")
   assert.equal((await confirm({ ...approve, number: "QT-OTHER" })).status, 409, "a changed card is refused")
   const done = await confirm(approve)
   assert.equal(done.status, 200, JSON.stringify(done.body))
   const so = db.tables.sales_orders.at(-1)!
   assert.equal(so.so_number, "SO-AI-1")
   assert.match(done.body.message, /SO-AI-1/)
+  assert.deepEqual([so.payment_type, so.payment_terms, so.payment_start_date, so.installments], ["bank_transfer", "prepaid", "2027-01-31", 1])
+  assert.deepEqual([db.tables.sales_quotations[0].payment_type, db.tables.sales_quotations[0].payment_details], ["bank_transfer", { paymentType: "bank_transfer", dueDate: "2027-01-31" }])
   // converted: it cannot be decided again
   assert.ok(((await runTool(db as any, "propose_quotation_decision", { number: "QT-1", decision: "approve" }, ceo)).result as any).error)
 
@@ -428,4 +447,23 @@ test("C12. money cards: customer / supplier payment with a receipt, a PO advance
   assert.deepEqual(due.installments.filter((x: any) => x.invoice === "APINV-8").map((x: any) => x.still_due), [1500, 500])
   assert.equal(due.installments[0].party, "Bostanji ")
   assert.equal(due.installments[0].overdue, true)
+})
+
+// owner 2026-12-30: a quotation that already has an installment plan keeps it; nothing more is asked
+test("C9b. approving a quotation with an installment plan keeps the plan and needs no payment from the chat", async () => {
+  const db = seed()
+  Object.assign(db.tables, {
+    sales_quotations: [{ id: 5, quotation_number: "QT-5", customer_name: "افاتار", status: "sent", customer_id: 6, subtotal: 3000, total: 3420, net_total: 3420, payment_type: "installments", payment_details: { paymentType: "installments", installmentMonths: 3 }, order_date: "2026-12-01", validity_days: 30 }],
+    sales_quotation_items: [{ id: 1, quotation_id: 5, line_no: 1, product_id: 7, product_name: "Drill 20V", quantity: 2, unit_price: 1500, item_type: "inventory" }],
+    po_requests: [],
+    po_request_items: [],
+    job_orders: [],
+  })
+  db.tables.sales_quotations[0].items = db.tables.sales_quotation_items
+  db.rpcHandlers.generate_so_number = () => "SO-AI-5"
+  const card: any = (await runTool(db as any, "propose_quotation_decision", { number: "QT-5", decision: "approve" }, ceo)).proposal
+  assert.deepEqual([card.payment, card.keptPlan], [null, "installments"])
+  const done = await call(confirmRoute.POST as any, "POST", { proposal: card })
+  assert.equal(done.status, 200, JSON.stringify(done.body))
+  assert.deepEqual([db.tables.sales_orders.at(-1)!.payment_type, db.tables.sales_orders.at(-1)!.installments], ["installments", 3])
 })

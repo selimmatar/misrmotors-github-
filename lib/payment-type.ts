@@ -69,7 +69,8 @@ export function buildSalesOrderPaymentFields(paymentType: string, paymentDetails
       ...base,
       installments: 1,
       monthly_amount: null,
-      payment_start_date: null,
+      // the date the single payment is due (owner 2026-12-30), when one was agreed; its invoice falls due then
+      payment_start_date: toNull(d.dueDate),
       down_payment_type: null,
       down_payment_percent: null,
       down_payment_amount: null,
@@ -81,7 +82,7 @@ export function buildSalesOrderPaymentFields(paymentType: string, paymentDetails
       remaining_amount: null,
       cheque_number: isCheque ? d.chequeNumber || null : null,
       cheque_bank_name: isCheque ? d.chequeBankName || null : null,
-      cheque_due_date: isCheque ? toNull(d.chequeDueDate) : null,
+      cheque_due_date: isCheque ? toNull(d.chequeDueDate || d.dueDate) : null,
       cheque_amount: isCheque ? d.chequeAmount || null : null,
       cheque_notes: isCheque ? d.chequeNotes || null : null,
     }
@@ -117,6 +118,7 @@ export function buildSalesOrderPaymentFields(paymentType: string, paymentDetails
 export function normalizeQuotationPaymentDetails(paymentType: string, paymentDetails: any) {
   const d = paymentDetails || {}
   if (getPaymentKind(paymentType) !== "single") return { ...d, paymentType }
+  const due = d.dueDate ? { dueDate: d.dueDate } : {}
   if (paymentType === "cheque") {
     return {
       paymentType,
@@ -125,7 +127,82 @@ export function normalizeQuotationPaymentDetails(paymentType: string, paymentDet
       chequeDueDate: d.chequeDueDate,
       chequeAmount: d.chequeAmount,
       chequeNotes: d.chequeNotes,
+      ...due,
     }
   }
-  return { paymentType }
+  return { paymentType, ...due }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Payment type and due date asked by the CEO chat (owner 2026-12-30: "make sure the chatbot asks for the due dates
+// and payment type when creating a PO or SO"). Single payments only: installments and a down payment are set on the
+// screens ("no need for this in the chat").
+// ---------------------------------------------------------------------------------------------------------------
+
+export const CHAT_PAYMENT_TYPES = ["cash", "bank_transfer", "cheque"] as const
+export type ChatPaymentType = (typeof CHAT_PAYMENT_TYPES)[number]
+export interface ChatPayment {
+  type: ChatPaymentType
+  /** YYYY-MM-DD: when the money is due (for a cheque, the cheque date) */
+  dueDate: string
+  chequeNumber?: string
+  chequeBank?: string
+}
+
+/** A real calendar day written YYYY-MM-DD. */
+export function isCalendarDay(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const d = new Date(`${value}T00:00:00Z`)
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value
+}
+
+const shortText = (value: unknown) => (typeof value === "string" ? value.trim().slice(0, 100) : "")
+
+/**
+ * A payment from the chat, checked. type: what is missing or wrong ("type": no or an unknown type, "plan":
+ * installments / down payment, which the chat does not set, "due_date": no real date).
+ */
+export function checkChatPayment(raw: any): { ok: true; payment: ChatPayment } | { ok: false; error: "type" | "plan" | "due_date" } {
+  const type = String(raw?.type ?? "").trim().toLowerCase()
+  const kind = getPaymentKind(type)
+  if (kind === "installment" || kind === "hybrid") return { ok: false, error: "plan" }
+  if (!(CHAT_PAYMENT_TYPES as readonly string[]).includes(type)) return { ok: false, error: "type" }
+  if (!isCalendarDay(raw?.dueDate)) return { ok: false, error: "due_date" }
+  const payment: ChatPayment = { type: type as ChatPaymentType, dueDate: raw.dueDate }
+  if (type === "cheque") {
+    if (shortText(raw?.chequeNumber)) payment.chequeNumber = shortText(raw.chequeNumber)
+    if (shortText(raw?.chequeBank)) payment.chequeBank = shortText(raw.chequeBank)
+  }
+  return { ok: true, payment }
+}
+
+/** A chat payment as the payment_details JSON of a quotation (and so of the sales order made from it). */
+export function chatPaymentDetails(p: ChatPayment) {
+  return normalizeQuotationPaymentDetails(p.type, {
+    dueDate: p.dueDate,
+    ...(p.type === "cheque" ? { chequeNumber: p.chequeNumber, chequeBankName: p.chequeBank, chequeDueDate: p.dueDate } : {}),
+  })
+}
+
+const plusDays = (day: string, days: number) => {
+  const d = new Date(`${day}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + days)
+  return d.toISOString().slice(0, 10)
+}
+
+/**
+ * When a customer invoice of this sales order falls due. A single-payment order with an agreed date (owner
+ * 2026-12-30: the date chosen on the order replaces the 30 days) is due then, never before the invoice day; any other
+ * order, as before, 30 days after the invoice.
+ */
+export function soInvoiceDueDate(
+  so: { payment_type?: string | null; payment_terms?: string | null; payment_start_date?: string | null; cheque_due_date?: string | null } | null | undefined,
+  invoiceDay: string,
+): string {
+  const type = so?.payment_type || so?.payment_terms || "cash"
+  if (so && isSinglePayment(type)) {
+    const agreed = String((type === "cheque" && so.cheque_due_date) || so.payment_start_date || "").slice(0, 10)
+    if (isCalendarDay(agreed)) return agreed < invoiceDay ? invoiceDay : agreed
+  }
+  return plusDays(invoiceDay, 30)
 }

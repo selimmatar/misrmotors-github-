@@ -15,6 +15,7 @@ import * as quotationRejectRoute from "@/app/api/sales-quotations/reject/route"
 import * as poAdvanceRoute from "@/app/api/purchase-orders/advance/route"
 import { AP_PAYMENT_METHODS } from "@/lib/ap-payments"
 import { reservedCreditTotal } from "@/lib/supplier-credit-apply"
+import { checkChatPayment, getPaymentKind, isCalendarDay } from "@/lib/payment-type"
 import { answer, CARD_KEY, cairoToday, confirmEmail, confirmPayment, markFromChat, pos, recipients, refuse, sameDoc, sameMoney, sameUser, sameUserPut, sendEmail } from "@/lib/ai/confirm-helpers"
 
 export const dynamic = "force-dynamic"
@@ -53,14 +54,25 @@ export async function POST(request: Request) {
         if (!text(l?.name, 300) || !(Number(l?.quantity) > 0) || !amount(l?.unitCost)) return refuse("A line on this card is not valid")
         if ((l.sourceSoItemId != null && !pos(l.sourceSoItemId)) || (l.sourceSoId != null && !pos(l.sourceSoId))) return refuse("A line on this card is not valid")
       }
+      // how and when the supplier is paid, as asked in the chat (owner 2026-12-30); a card without it is refused
+      const paid = checkChatPayment(p.payment)
+      if (!paid.ok) return refuse("This purchase order card has no valid payment type and due date. Ask the chat again.")
+      const pay = paid.payment
+      const poTotal = Math.round(lines.reduce((s: number, l: any) => s + Number(l.quantity) * Number(l.unitCost), 0) * 100) / 100
       const body = {
         supplier_id: Number(p.supplierId),
         order_date: new Date().toISOString().slice(0, 10),
+        ...(isCalendarDay(p.deliveryDate) ? { delivery_date: p.deliveryDate } : {}),
         status: "pending",
         currency: "EGP",
         tax_amount: 0,
-        payment_type: "cash",
-        payment_terms: "prepaid",
+        // as the Purchase Orders screen saves a single payment; the due date is when its bill falls due
+        payment_type: pay.type,
+        payment_terms: pay.type === "cheque" ? "cheque" : "prepaid",
+        payment_start_date: pay.dueDate,
+        ...(pay.type === "cheque"
+          ? { cheque_due_date: pay.dueDate, cheque_amount: poTotal, cheque_number: pay.chequeNumber || null, cheque_bank_name: pay.chequeBank || null }
+          : {}),
         created_by: userId,
         // every line keeps its name; a line for a sales order is linked to that order's line
         items: lines.map((l: any) => ({
@@ -132,6 +144,15 @@ export async function POST(request: Request) {
       }
       const body: any = { quotation_id: q.id }
       if (typeof p.customerPo === "string" && p.customerPo.trim()) body.customerPo = p.customerPo.trim().slice(0, 100)
+      // the sales order's payment and due date, as asked in the chat (owner 2026-12-30); only a quotation with its own
+      // installment / down-payment plan goes without
+      if (p.payment != null) {
+        const paid = checkChatPayment(p.payment)
+        if (!paid.ok) return refuse("The payment on this card is not valid. Ask the chat again.")
+        body.payment = paid.payment
+      } else if (!["installment", "hybrid"].includes(getPaymentKind(q.payment_type))) {
+        return refuse("This card has no payment type and due date. Ask the chat again.")
+      }
       const r = await answer(await quotationApproveRoute.POST(sameUser(request, "/api/sales-quotations/approve", body) as any))
       if (!r.ok) return refuse(r.body?.error || "Could not approve the quotation", r.status)
       const so = r.body?.salesOrder || r.body?.sales_order || r.body?.order || r.body

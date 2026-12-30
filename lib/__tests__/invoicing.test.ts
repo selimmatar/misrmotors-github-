@@ -431,3 +431,18 @@ test("ID5. PDF totals: a correct invoice prints as before; one stored under the 
   // No stored amount: the computed figure.
   assert.deepEqual(dpInvoicePrintTotals(400000, 1000000, 100000, null), { totalWithVat: 410400, subtotalBeforeVat: 360000, vatAmount: 50400 })
 })
+
+// owner 2026-12-30: the date chosen on a cash / bank-transfer sales order replaces the invoice's 30 days
+test("an order's agreed payment date is its invoices' due date; without one, 30 days as before", async () => {
+  const today = new Date().toISOString().slice(0, 10)
+  const in30 = new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86400000).toISOString().slice(0, 10)
+  const agreed = new Date(Date.parse(`${today}T00:00:00Z`) + 10 * 86400000).toISOString().slice(0, 10)
+  const plain = baseDb()
+  assert.equal((await createSoInvoice(plain, 1)).body.due_date, in30)
+  const db = baseDb()
+  db.tables.sales_orders[0].payment_start_date = agreed
+  assert.equal((await createSoInvoice(db, 1)).body.due_date, agreed)
+  const byPermit = baseDb()
+  byPermit.tables.sales_orders[0].payment_start_date = agreed
+  assert.equal((await createDpInvoices(byPermit, [1])).body.invoices[0].due_date, agreed)
+})

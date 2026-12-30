@@ -8,6 +8,7 @@ import { Check, Loader2, StickyNote, ShoppingCart, FileText, Mail, X, ThumbsUp, 
 import { Button } from "@/components/ui/button"
 import { Money } from "@/components/erp/money"
 import { useI18n } from "@/lib/i18n-context"
+import { formatDate } from "@/lib/format"
 import type { Proposal } from "@/lib/ai/ceo-tools"
 import type { CardOutcome } from "@/lib/ai/card-notes"
 import { isReceiptUrl } from "@/lib/ai/attachments"
@@ -121,6 +122,12 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
             </table>
           </div>
           <p className="text-end font-semibold">{t("ceo.card-total")} <Money value={proposal.total} /></p>
+          <PaymentLine payment={proposal.payment} />
+          {proposal.deliveryDate && (
+            <p className="text-xs">
+              {t("ceo.card-delivery")} {formatDate(proposal.deliveryDate, language)}
+            </p>
+          )}
           <p className="text-xs text-muted-foreground">{t("ceo.card-po-help")}</p>
         </>
       )}
@@ -168,6 +175,9 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
             {proposal.kind === "quotation_decision" ? proposal.customer : proposal.supplier} · <Money value={proposal.total} />
           </p>
           {proposal.decision === "approve" && proposal.kind === "quotation_decision" && <p>{t("ceo.card-becomes-so")}</p>}
+          {proposal.decision === "approve" && proposal.kind === "quotation_decision" && (
+            <PaymentLine payment={proposal.payment} keptPlan={proposal.keptPlan} />
+          )}
           {proposal.kind === "quotation_decision" && proposal.customerPo && (
             <p>
               {t("ceo.card-customer-po")} <span dir="ltr">{proposal.customerPo}</span>
@@ -284,5 +294,28 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
         </div>
       )}
     </div>
+  )
+}
+
+/** How and when the money is paid, as asked in the chat (owner 2026-12-30). */
+function PaymentLine({ payment, keptPlan }: { payment?: { type: string; dueDate: string; chequeNumber?: string; chequeBank?: string } | null; keptPlan?: string }) {
+  const { t, language } = useI18n()
+  if (!payment && keptPlan)
+    return (
+      <p className="text-xs font-medium">
+        {t("ceo.card-payment")} {t(`payment.${keptPlan}`)} ({t("ceo.card-plan-kept")})
+      </p>
+    )
+  if (!payment) return null
+  return (
+    <p className="rounded-md bg-primary/10 px-2 py-1 text-xs font-medium">
+      {t("ceo.card-payment")} {t(`payment.${payment.type}`)} · {t("ceo.card-due").replace("{date}", formatDate(payment.dueDate, language))}
+      {payment.chequeNumber && (
+        <>
+          {" "}· {t("ceo.card-cheque-no")} <span dir="ltr">{payment.chequeNumber}</span>
+        </>
+      )}
+      {payment.chequeBank && <> · {payment.chequeBank}</>}
+    </p>
   )
 }
