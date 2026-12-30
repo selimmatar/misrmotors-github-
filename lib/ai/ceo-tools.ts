@@ -21,6 +21,7 @@ import { AP_PAYMENT_METHODS } from "../ap-payments"
 import { isPoClosed } from "../po-bill"
 import { reservedCreditTotal } from "../supplier-credit-apply"
 import { checkChatPayment, getPaymentKind, isCalendarDay, type ChatPayment } from "../payment-type"
+import { checkDpRequest, DP_ORDER_STATUSES, type DpRequestItem } from "@/lib/dp-requests"
 
 type Db = any
 const must = (result: any, what: string): any => {
@@ -525,6 +526,8 @@ export type Proposal =
       keptPlan?: string
     }
   | { kind: "po_decision"; title: string; id: number; number: string; supplier: string; total: number; decision: "approve" | "reject"; reason: string }
+  /** the CEO asks the accountant to make a delivery permit (owner 2026-12-30); saved as a request, never a permit */
+  | { kind: "dp_request"; title: string; soId: number; soNumber: string; customer: string; items: DpRequestItem[]; note: string; wantedDate: string | null }
   | {
       kind: "payment"
       title: string
@@ -575,6 +578,38 @@ async function proposeNote(db: Db, args: any): Promise<Proposal | { error: strin
   const hit = rows.find((r: any) => norm(r[numCol]) === n) || rows.find((r: any) => n && norm(r[numCol]).endsWith(n))
   if (!hit) return { error: `No ${target} ${args?.number}` }
   return { kind: "note", title: `Add a note to ${hit[numCol]}`, target, id: Number(hit[idCol]), number: hit[numCol], text }
+}
+
+async function proposeDpRequest(db: Db, args: any): Promise<Proposal | { error: string }> {
+  const soId = await soIdFrom(db, args?.so_number)
+  if (!soId) return { error: `No sales order ${args?.so_number ?? ""}. Use find_sales_orders first.` }
+  const so = must(await db.from("sales_orders").select("so_id, so_number, status, customer_id").eq("so_id", soId), "SO")[0]
+  if (!so || !DP_ORDER_STATUSES.includes(so.status)) return { error: `${so?.so_number || args?.so_number} is not approved yet: a delivery permit can be asked for only on an approved order` }
+  const rows = must(await db.from("sales_order_items").select("so_item_id, quantity, product_id, outsourced_name, products(product_name)").eq("so_id", soId), "SO lines")
+  type Line = { so_item_id: number; quantity: number; productId: unknown; name: string }
+  const lines: Line[] = rows.map((r: any) => ({ so_item_id: Number(r.so_item_id), quantity: num(r.quantity), productId: r.product_id, name: String(r.products?.product_name || r.outsourced_name || "") }))
+  // what is already on the order's permits (not rejected), by product, else by name; for "everything that is left"
+  const permits = must(await db.from("delivery_permits").select("permit_id, status").eq("sales_order_id", soId), "permits").filter((p: any) => String(p.status || "").toUpperCase() !== "REJECTED")
+  const permitItems = permits.length ? must(await db.from("delivery_permit_items").select("permit_id, product_id, item_name_snapshot, quantity").in("permit_id", permits.map((p: any) => p.permit_id)), "permit lines") : []
+  const planned = (l: Line) =>
+    permitItems.filter((d: any) => (l.productId && d.product_id ? String(d.product_id) === String(l.productId) : !!d.item_name_snapshot && d.item_name_snapshot === l.name)).reduce((s: number, d: any) => s + num(d.quantity), 0)
+  let asked: { soItemId: number; quantity: number }[] = []
+  if (args?.all_left === true) {
+    asked = lines.map((l) => ({ soItemId: l.so_item_id, quantity: Math.max(0, l.quantity - planned(l)) })).filter((a) => a.quantity > 0)
+    if (!asked.length) return { error: `Everything on ${so.so_number} is already on a delivery permit` }
+  } else {
+    for (const w of (Array.isArray(args?.items) ? args.items : []).slice(0, 100)) {
+      const name = String(w?.item || "").trim()
+      const hits = lines.filter((l) => norm(l.name) === norm(name))
+      const found = hits.length ? hits : lines.filter((l) => matches(l.name, name))
+      if (found.length !== 1) return { error: found.length ? `Several lines of ${so.so_number} match "${name}": ${found.map((l) => l.name).join(", ")}` : `No line "${name}" on ${so.so_number}. Its lines: ${lines.map((l) => l.name).join(", ")}` }
+      asked.push({ soItemId: found[0].so_item_id, quantity: Number(w?.quantity) })
+    }
+  }
+  const checked = checkDpRequest({ items: asked, note: args?.note, wantedDate: args?.wanted_date || null }, lines)
+  if (!checked.ok) return { error: checked.error }
+  const customer = so.customer_id ? must(await db.from("customers").select("customer_name").eq("customer_id", so.customer_id), "customer")[0]?.customer_name || "" : ""
+  return { kind: "dp_request", title: `Ask the accountant for a delivery permit for ${so.so_number}`, soId, soNumber: so.so_number, customer, items: checked.items, note: checked.note || "", wantedDate: checked.wantedDate }
 }
 
 async function proposePurchaseOrder(db: Db, args: any): Promise<Proposal | { error: string }> {
@@ -1015,6 +1050,22 @@ export const PROPOSAL_TOOLS: Record<string, { description: string; parameters: a
       "Propose paying the supplier an advance on an open (not closed) purchase order. method: cash, cheque or bank_transfer. Advances on a PO cannot exceed its total. Shown to the user to confirm.",
     parameters: { type: "object", properties: { po_number: STRING, amount: NUMBER, method: { type: "string", enum: ["cash", "cheque", "bank_transfer", "instapay"] }, reference: STRING }, required: ["po_number", "amount", "method"] },
     run: proposePoAdvance,
+  },
+  propose_dp_request: {
+    description:
+      "Propose asking the accountant to make a delivery permit for an approved sales order (the accountant makes the permit; this only sends the request to their home page). items: the order's line names with whole quantities, or all_left true for everything not yet on a permit. note and wanted_date (YYYY-MM-DD) optional. Shown to the user to confirm.",
+    parameters: {
+      type: "object",
+      properties: {
+        so_number: STRING,
+        all_left: { type: "boolean" },
+        items: { type: "array", items: { type: "object", properties: { item: STRING, quantity: NUMBER }, required: ["item", "quantity"] } },
+        note: STRING,
+        wanted_date: STRING,
+      },
+      required: ["so_number"],
+    },
+    run: proposeDpRequest,
   },
   propose_email: {
     description:
