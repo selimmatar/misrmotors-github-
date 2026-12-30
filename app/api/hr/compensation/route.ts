@@ -1,5 +1,6 @@
 import { createServerClient, createAdminClient } from "@/lib/supabase/server"
 import { NextResponse } from "next/server"
+import { isCeoLogin } from "@/lib/auth/ceo-login"
 
 export const dynamic = "force-dynamic"
 
@@ -13,13 +14,7 @@ async function checkCEOAccess(): Promise<{ isCEO: boolean; error?: string }> {
       return { isCEO: false, error: "Unauthorized - Not authenticated" }
     }
     
-    const { data: userData } = await supabase
-      .from("users")
-      .select("role")
-      .eq("id", user.id)
-      .single()
-    
-    if (userData?.role !== "ceo") {
+    if (!(await isCeoLogin(createAdminClient(), user.id))) {
       return { isCEO: false, error: "Forbidden - Only CEO can access compensation data" }
     }
     

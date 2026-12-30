@@ -365,3 +365,41 @@ test("actor: price review records the logged-in person as cost_updated_by", asyn
   assert.equal(r.status, 200, JSON.stringify(r.body))
   assert.equal(String(db.tables.products[0].cost_updated_by), "5")
 })
+
+// owner 2026-12-30: "Forbidden - Only CEO can access compensation data" for the CEO who is also admin. The old check
+// looked for users.id (there is no such column) and the single role column (empty; the roles list holds "ceo").
+import * as compensation from "../../app/api/hr/compensation/route"
+import * as salaryPayments from "../../app/api/hr/salary-payments/route"
+const payBody = { employee_id: 3, effective_date: "2027-01-01", basic_salary: 5000, allowances: 0, insurance: 0, tax: 0, other_deductions: 0 }
+const ceoRow = (over: Record<string, unknown> = {}) => row({ full_name: "Test Owner", roles: ["admin", "ceo"], role: null, ...over })
+
+test("compensation: the CEO who is also admin can save a new salary", async () => {
+  const { db } = setup(ceoRow(), { loggedIn: true })
+  const r = await call(compensation.POST, "POST", payBody)
+  assert.notEqual(r.status, 403, JSON.stringify(r.body))
+  assert.notEqual(r.status, 401)
+  assert.equal(db.tables.employee_compensation?.length, 1)
+})
+
+test("compensation: an accountant, a switched-off CEO and a logged-out visitor cannot", async () => {
+  for (const [seed, loggedIn, status] of [
+    [row(), true, 403],
+    [ceoRow({ is_active: false }), true, 403],
+    [ceoRow(), false, 401],
+  ] as const) {
+    const { db } = setup(seed, { loggedIn })
+    const r = await call(compensation.POST, "POST", payBody)
+    assert.equal(r.status, status)
+    assert.equal(db.tables.employee_compensation?.length ?? 0, 0)
+  }
+})
+
+test("salary payments: the CEO who is also admin gets past the CEO check; an accountant does not", async () => {
+  setup(ceoRow(), { loggedIn: true })
+  const ok = await call(salaryPayments.POST, "POST", { employee_id: 3, payment_month: "2026-12", basic_salary: 5000, net_salary: 5000 })
+  assert.notEqual(ok.status, 403, JSON.stringify(ok.body))
+  assert.notEqual(ok.status, 401)
+  setup(row(), { loggedIn: true })
+  const no = await call(salaryPayments.POST, "POST", { employee_id: 3, payment_month: "2026-12", basic_salary: 5000, net_salary: 5000 })
+  assert.equal(no.status, 403)
+})
