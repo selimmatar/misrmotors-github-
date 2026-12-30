@@ -154,6 +154,8 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
   const [soType, setSoType] = useState("EQUIPMENT")
   const [orderDate, setOrderDate] = useState(new Date().toISOString().split("T")[0])
   const [showMoreDetails, setShowMoreDetails] = useState(false)
+  // the order date the form starts with (today): a different one counts as filled under "More details"
+  const [startOrderDate] = useState(orderDate)
 
   // Payment fields
   const [paymentType, setPaymentType] = useState<PaymentType>("cash")
@@ -1062,7 +1064,6 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
   const { subtotal, tax, total } = calculateTotal()
 
   // how many of the boxes under "More details" hold something other than their start value (shown on the closed button)
-  const today = new Date().toISOString().split("T")[0]
   const moreDetailsFilled = [
     addressedTo.trim(),
     manualNumber.trim(),
@@ -1072,7 +1073,7 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
     deliveryDate,
     validityDays !== 30,
     soType !== "EQUIPMENT",
-    orderDate !== today,
+    orderDate !== startOrderDate,
   ].filter(Boolean).length
 
   const headerActions = (
