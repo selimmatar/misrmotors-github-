@@ -3,7 +3,7 @@ import { parsePositiveId } from "@/lib/parse-id"
 import { cleanCustomerPo, orderPoLocked } from "@/lib/eta/customer-po"
 import { withRetry } from "@/lib/supabase/rate-limit-handler"
 import { NextResponse } from "next/server"
-import { isSinglePayment, resolveInstallmentCount, toSalesOrderPaymentTerms } from "@/lib/payment-type"
+import { isCalendarDay, isSinglePayment, resolveInstallmentCount, toSalesOrderPaymentTerms } from "@/lib/payment-type"
 import { DELIVERED_PERMIT_STATUSES, lineKey, loadReturnLines, returnedByKey, returnedTotalsByPermit } from "@/lib/return-lines"
 import { checkSoStock, loadAvailability } from "@/lib/stock-hold"
 import {
@@ -154,6 +154,8 @@ export async function GET() {
         invoiceFileUrl: order.invoice_file_url,
         approvalDocumentUrl: order.approval_document_url || null,
         customerPo: order.customer_po || null,
+        // a blanket order (owner 2026-12-30): a label and a filter, nothing else
+        isBlanket: order.is_blanket === true,
         createdAt: order.created_at,
         paymentType: order.payment_type || (order.payment_terms === "prepaid" ? "cash" : "installments"),
         scheduleEntries: order.schedule_entries
@@ -182,6 +184,8 @@ export async function GET() {
           downPaymentChequeDueDate: order.down_payment_cheque_due_date,
           downPaymentDueDate: order.down_payment_due_date,
           paymentStartDate: order.payment_start_date,
+          // a single payment's agreed due date (Approve & Convert / the chat): the edit window shows and changes it
+          dueDate: order.payment_start_date || (order.payment_type === "cheque" ? order.cheque_due_date : null) || null,
         },
         returnedQuantity: [...(historyByOrder.get(order.so_id)?.returned.values() || [])].reduce((a: number, b: number) => a + b, 0),
         items: (order.sales_order_items || []).map((item: any, index: number, all: any[]) => {
@@ -765,6 +769,20 @@ export async function PUT(request: Request) {
           )
         dbUpdates.customer_po = po.value || null
       }
+    }
+
+    // Blanket order tick (owner 2026-12-30), from the edit window: a label only
+    const rawBlanket = updates.isBlanket !== undefined ? updates.isBlanket : updates.is_blanket
+    if (rawBlanket !== undefined) dbUpdates.is_blanket = rawBlanket === true
+
+    // The payment due date of a single-payment order (cash / bank transfer / cheque), from the edit window when it was
+    // changed there (its own key, never read from a copy of the order): invoices made later fall due on it
+    // (lib/payment-type.ts soInvoiceDueDate).
+    if (updates.editDueDate !== undefined && isSinglePayment(finalPaymentType)) {
+      const due = updates.editDueDate ? String(updates.editDueDate) : null
+      if (due !== null && !isCalendarDay(due)) return NextResponse.json({ error: "The payment due date is not a real date.", code: "BAD_DUE_DATE" }, { status: 400 })
+      dbUpdates.payment_start_date = due
+      if (finalPaymentType === "cheque") dbUpdates.cheque_due_date = due
     }
 
     // Ensure we have something to update

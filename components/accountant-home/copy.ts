@@ -154,6 +154,18 @@ const text = {
   mInstapay: ["إنستاباي", "InstaPay"],
   handledOverdue: ["تمت متابعة {c} بشأن المتأخرات.", "Followed up with {c} about what they owe."],
   handledInvoice: ["تمت معالجة أمر البيع {so}.", "Handled {so}."],
+  // the CEO asks for a delivery permit (owner 2026-12-30)
+  dprTag: ["طلب من المدير · إذن تسليم", "FROM THE CEO · DELIVERY PERMIT"],
+  dprTitle: ["طلب المدير {n} أذون تسليم", "The CEO asked for {n} delivery permits"],
+  dprTitleOne: ["طلب المدير إذن تسليم", "The CEO asked for a delivery permit"],
+  dprWhy: ["اضغط «عمل الإذن»: تفتح نافذة إذن التسليم لأمر البيع بالأصناف المطلوبة. راجِعها ثم احفظ.", "Press Make the permit: the sales order's permit window opens with the asked items. Check them, then save."],
+  dprMake: ["عمل الإذن", "Make the permit"],
+  dprAlready: ["عُمل بالفعل", "Already made"],
+  dprAlreadyConfirm: ["هل عُمل إذن التسليم لهذا الطلب بطريقة أخرى؟ سيُغلق الطلب.", "Was the permit for this request made another way? The request will be closed."],
+  dprWanted: ["مطلوب قبل {d}", "Wanted by {d}"],
+  dprFrom: ["من {who}", "From {who}"],
+  dprClosed: ["أُغلق طلب إذن التسليم لأمر البيع {so}.", "Closed the delivery permit request for {so}."],
+  dprFailed: ["تعذّر إغلاق الطلب. حاول مرة أخرى.", "Could not close the request. Try again."],
 } as const
 
 type Key = keyof typeof text
@@ -289,12 +301,12 @@ export function writeLater(store: Store | null, day: string, keys: string[]) {
 export const cairoDay = (now = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now)
 
 // ---- what was handled today: survives a reload of the cards and of the page (one list per day)
-export type DoneEntry = { id: string; unit: string; kind: "permit" | "paid" | "overdue" | "invoice"; n?: number; total?: number; name?: string }
+export type DoneEntry = { id: string; unit: string; kind: "permit" | "paid" | "overdue" | "invoice" | "dp-request"; n?: number; total?: number; name?: string }
 export const doneKey = (day: string) => `mm-acct-home-done-${day}`
 export function readDone(store: Store | null, day: string): DoneEntry[] {
   try {
     const v = JSON.parse(store?.getItem(doneKey(day)) || "[]")
-    return Array.isArray(v) ? v.filter((e) => e && typeof e.id === "string" && typeof e.unit === "string" && ["permit", "paid", "overdue", "invoice"].includes(e.kind)) : []
+    return Array.isArray(v) ? v.filter((e) => e && typeof e.id === "string" && typeof e.unit === "string" && ["permit", "paid", "overdue", "invoice", "dp-request"].includes(e.kind)) : []
   } catch {
     return []
   }
@@ -312,6 +324,7 @@ export function doneText(e: DoneEntry, lang: Lang): string {
   if (e.kind === "permit") return fill(c.permitDone, { n: e.name || "" })
   if (e.kind === "paid") return fill(c.paidAll, { w: billsWord(e.n || 0, lang), amount: fmtMoney(e.total || 0, lang, 0) })
   if (e.kind === "overdue") return fill(c.handledOverdue, { c: e.name || "" })
+  if (e.kind === "dp-request") return fill(c.dprClosed, { so: e.name || "" })
   return fill(c.handledInvoice, { so: e.name || "" })
 }
 /** Progress: units handled and no longer open count as done; total = done + still open + parked for later. */
@@ -340,4 +353,13 @@ export function cardTitle(p: any, lang: Lang): string {
     default:
       return String(p?.title ?? "")
   }
+}
+
+// ---- the CEO's delivery permit requests (owner 2026-12-30): those shown today that are no longer open were handled
+export type HomeDpRequest = { requestId: number; soId: number; soNumber: string; customerName: string; items: { soItemId: number; name: string; quantity: number }[]; note: string | null; wantedDate: string | null; requestedBy: string | null }
+export const dprSeenKey = (day: string) => `mm-acct-home-dpr-${day}`
+/** Requests seen open earlier today (kept per day) that are gone now: the permit was saved, or the request closed. */
+export function closedRequests(seen: { id: number; so: string }[], open: HomeDpRequest[]): DoneEntry[] {
+  const still = new Set(open.map((r) => r.requestId))
+  return seen.filter((s) => !still.has(s.id)).map((s) => ({ id: `dpr-${s.id}`, unit: "dp-requests", kind: "dp-request" as const, name: s.so }))
 }

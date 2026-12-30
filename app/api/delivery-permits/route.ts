@@ -26,6 +26,8 @@ import { applySignedChoice, chosenFileIds, planSignedChoice } from "@/lib/dp-sig
 import { badNumberResponse, cleanManualNumber, insertWithNumber, nextDpBookNumber, numberTakenResponse } from "@/lib/doc-number"
 import { openCorrectionsByPermit } from "@/lib/eta/correction"
 import { sortLines } from "@/lib/line-order"
+import { parsePositiveId } from "@/lib/parse-id"
+import { DP_REQUESTS } from "@/lib/dp-requests"
 
 export const dynamic = "force-dynamic"
 
@@ -439,6 +441,19 @@ export async function POST(request: NextRequest) {
           }
         }
       }
+    }
+
+    // Made from the CEO's request (owner 2026-12-30, lib/dp-requests.ts): the request closes with this permit. Only an
+    // open request of this same order; a request that is gone or closed changes nothing, the permit stays.
+    const dpRequestId = parsePositiveId(body.dpRequestId == null ? null : String(body.dpRequestId))
+    if (dpRequestId !== null) {
+      const closed = await supabase
+        .from(DP_REQUESTS)
+        .update({ status: "done", permit_id: permit.permit_id, done_at: new Date().toISOString() })
+        .eq("request_id", dpRequestId)
+        .eq("so_id", Number.parseInt(salesOrderId))
+        .eq("status", "open")
+      if (closed.error) console.error("Delivery permit: could not close its request:", closed.error.message || closed.error)
     }
 
     // Log workflow event

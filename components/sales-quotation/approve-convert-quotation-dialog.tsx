@@ -24,6 +24,7 @@ import { useAppContext } from "@/lib/app-context"
 import { ProductSearchCombobox } from "@/components/product-search-combobox"
 import { DiscountFields, calculateDiscount, type DiscountType } from "@/components/discount"
 import { PaymentTypeSelector, InstallmentFields } from "@/components/payment"
+import { Checkbox } from "@/components/ui/checkbox"
 import type { PaymentType, PaymentDetails, ItemCategory } from "@/lib/types"
 import { getPaymentKind, normalizeQuotationPaymentDetails } from "@/lib/payment-type"
 import { isNewQuotationWorkflow } from "@/lib/workflow-switch"
@@ -188,6 +189,7 @@ export function ApproveConvertQuotationDialog({ quotation, onOpenChange, onAppro
   const [soManualNumber, setSoManualNumber] = useState("")
   // the customer's PO number (optional; sent to the tax portal on the invoice when given)
   const [customerPo, setCustomerPo] = useState("")
+  const [isBlanket, setIsBlanket] = useState(false)
   const [saving, setSaving] = useState(false)
   const [printing, setPrinting] = useState(false)
   const [uploadingDocument, setUploadingDocument] = useState(false)
@@ -815,6 +817,7 @@ ${renderTotalsBlock(printTotals, { total: "إجمالي العرض" })}
           approval_document_url: documentUrl,
           manualNumber: manualNumberValue(soManualNumber),
           customerPo: customerPo.trim() || null,
+          ...(isBlanket ? { isBlanket: true } : {}),
         }),
       })
 
@@ -1149,6 +1152,15 @@ ${renderTotalsBlock(printTotals, { total: "إجمالي العرض" })}
             <Label htmlFor="so-customer-po">{t("so.customer-po")}</Label>
             <Input id="so-customer-po" value={customerPo} maxLength={100} onChange={(e) => setCustomerPo(e.target.value)} disabled={saving} placeholder={t("so.customer-po-placeholder")} />
             <p className="text-xs text-muted-foreground">{t("so.customer-po-help")}</p>
+          </div>
+
+          {/* owner 2026-12-30: label blanket orders (a label and a filter only) */}
+          <div className="flex items-start gap-2">
+            <Checkbox id="so-blanket" checked={isBlanket} onCheckedChange={(v) => setIsBlanket(v === true)} disabled={saving} />
+            <div className="space-y-0.5">
+              <Label htmlFor="so-blanket">{t("so.blanket-order")}</Label>
+              <p className="text-xs text-muted-foreground">{t("so.blanket-help")}</p>
+            </div>
           </div>
 
           {/* Approval document */}

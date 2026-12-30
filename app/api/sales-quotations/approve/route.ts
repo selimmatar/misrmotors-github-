@@ -179,6 +179,8 @@ export async function POST(request: NextRequest) {
         parent_quotation_id: quotation.id,
         approval_document_url: approval_document_url || null,
         ...(customerPo.value ? { customer_po: customerPo.value } : {}),
+        // a blanket order (owner 2026-12-30): a label only; written only when ticked
+        ...(body.isBlanket === true ? { is_blanket: true } : {}),
         // Quotation info
         quotation_request_number: quotation.quotation_request_number,
         department_name: quotation.department_name,

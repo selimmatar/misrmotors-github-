@@ -52,7 +52,8 @@ export function DpRequestDialog(props: { order: any; open: boolean; onOpenChange
       fetch(`/api/delivery-permits?soId=${soId}`).then((x) => (x.ok ? x.json() : [])).catch(() => []),
       fetch(`/api/dp-requests?soId=${soId}`).then((x) => (x.ok ? x.json() : null)).catch(() => null),
     ])
-    setPermits((Array.isArray(p) ? p : []).filter((dp: any) => String(dp.sales_order_id ?? dp.salesOrderId) === String(soId) && isPlannedPermit(dp)))
+    // the same permits the Create delivery permit window counts (sales-order-module.tsx): this order's, not rejected
+    setPermits((Array.isArray(p) ? p : []).filter((dp: any) => (String(dp.sales_order_id) === String(soId) || String(dp.salesOrderId) === String(soId)) && isPlannedPermit(dp)))
     setRequests(r?.requests || [])
     setDbReady(r?.dbReady !== false)
   }

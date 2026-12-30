@@ -225,7 +225,7 @@ test("blanket orders: a label read with the order, ticked or unticked in the edi
   assert.equal(list.status, 200, JSON.stringify(list.body))
   const by = new Map(list.body.map((o: any) => [o.soNumber, o]))
   assert.deepEqual([(by.get("SO-T-1") as any).isBlanket, (by.get("SO-T-2") as any).isBlanket], [true, false], "an order without the column reads as not blanket")
-  assert.equal((await call(soRoute.PUT as any, "PUT", { so_id: 1, isBlanket: false })).status, 200)
+  assert.equal((await call(soRoute.PUT as any, "PUT", { so_id: 1, isBlanket: false })).status, 200) // what the shared save sends for editIsBlanket
   assert.equal(db.tables.sales_orders[0].is_blanket, false)
   assert.equal((await call(soRoute.PUT as any, "PUT", { so_id: 2, isBlanket: true })).status, 200)
   assert.equal(db.tables.sales_orders[1].is_blanket, true)
@@ -255,19 +255,38 @@ test("edit window: a single payment's due date is shown, changed and kept; an ed
   assert.equal((await call(soRoute.PUT as any, "PUT", { so_id: 1, notes: "call first" })).status, 200)
   assert.deepEqual([db.tables.sales_orders[0].payment_start_date, db.tables.sales_orders[0].cheque_due_date], ["2027-01-10", "2027-01-10"])
   // the window changes it: a cheque's date moves with it
-  const moved = await call(soRoute.PUT as any, "PUT", { so_id: 1, paymentType: "cheque", paymentDetails: { paymentType: "cheque", dueDate: "2027-02-01" } })
+  const moved = await call(soRoute.PUT as any, "PUT", { so_id: 1, paymentType: "cheque", paymentDetails: { paymentType: "cheque" }, editDueDate: "2027-02-01" })
   assert.equal(moved.status, 200, JSON.stringify(moved.body))
   assert.deepEqual([db.tables.sales_orders[0].payment_start_date, db.tables.sales_orders[0].cheque_due_date], ["2027-02-01", "2027-02-01"])
   // a cash order: only the due date; a bad date is refused before anything is written
-  assert.equal((await call(soRoute.PUT as any, "PUT", { so_id: 1, paymentType: "cash", paymentDetails: { paymentType: "cash", dueDate: "2027-02-30" } })).status, 400)
+  assert.equal((await call(soRoute.PUT as any, "PUT", { so_id: 1, paymentType: "cash", paymentDetails: { paymentType: "cash" }, editDueDate: "2027-02-30" })).status, 400)
   assert.equal(db.tables.sales_orders[0].payment_type, "cheque")
-  assert.equal((await call(soRoute.PUT as any, "PUT", { so_id: 1, paymentType: "cash", paymentDetails: { paymentType: "cash", dueDate: "2027-03-01" } })).status, 200)
+  assert.equal((await call(soRoute.PUT as any, "PUT", { so_id: 1, paymentType: "cash", paymentDetails: { paymentType: "cash" }, editDueDate: "2027-03-01" })).status, 200)
   assert.deepEqual([db.tables.sales_orders[0].payment_type, db.tables.sales_orders[0].payment_start_date], ["cash", "2027-03-01"])
   // installments keep their own start date: the due date box is for single payments only
   Object.assign(db.tables.sales_orders[1], { payment_type: "installments", payment_start_date: "2027-01-01" })
-  assert.equal((await call(soRoute.PUT as any, "PUT", { so_id: 2, paymentType: "installments", paymentDetails: { paymentType: "installments", dueDate: "2027-09-09", installmentMonths: 6 } })).status, 200)
+  assert.equal((await call(soRoute.PUT as any, "PUT", { so_id: 2, paymentType: "installments", paymentDetails: { paymentType: "installments", installmentMonths: 6 }, editDueDate: "2027-09-09" })).status, 200)
   assert.equal(db.tables.sales_orders[1].payment_start_date, "2027-01-01")
   assert.match(src("components/sales-order/edit-approved-order-dialog.tsx"), /isSinglePayment\(paymentType\) && \(/)
+})
+
+test("a save carrying a copy of the order (a status change) never rewrites the blanket label or the due dates", async () => {
+  const db = seed()
+  Object.assign(db.tables.sales_orders[0], { status: "pending", is_blanket: true, payment_type: "cheque", payment_start_date: "2027-01-10", cheque_due_date: "2027-01-20" })
+  const order = (await call(soRoute.GET as any, "GET")).body.find((o: any) => o.soNumber === "SO-T-1")
+  // what the shared save (lib/app-context.tsx updateSalesOrder) sends for { ...order, status }: no edit keys
+  const res = await call(soRoute.PUT as any, "PUT", { so_id: 1, status: "pending_accountant", notes: order.notes, payment_type: order.paymentType, total: order.total, paymentDetails: order.paymentDetails })
+  assert.equal(res.status, 200, JSON.stringify(res.body))
+  const so = db.tables.sales_orders[0]
+  assert.deepEqual([so.status, so.is_blanket, so.payment_start_date, so.cheque_due_date], ["pending_accountant", true, "2027-01-10", "2027-01-20"])
+  const ctx = src("lib/app-context.tsx")
+  assert.match(ctx, /extended\.editIsBlanket !== undefined\) payload\.isBlanket/)
+  assert.match(ctx, /extended\.editDueDate !== undefined\) payload\.editDueDate/)
+  assert.doesNotMatch(ctx, /extended\.isBlanket/)
+  // the edit window sends them only when changed
+  const dialog = src("components/sales-order/edit-approved-order-dialog.tsx")
+  assert.match(dialog, /isBlanket !== \(order\.isBlanket === true\) \? \{ editIsBlanket: isBlanket \}/)
+  assert.match(dialog, /\{ editDueDate: \(paymentDetails as any\)\.dueDate \|\| null \}/)
 })
 
 test("accountant home: the CEO's requests card; one seen open today and gone now shows in Done today", () => {

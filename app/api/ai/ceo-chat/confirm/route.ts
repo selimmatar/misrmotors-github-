@@ -13,6 +13,7 @@ import * as quotationsRoute from "@/app/api/sales-quotations/route"
 import * as quotationApproveRoute from "@/app/api/sales-quotations/approve/route"
 import * as quotationRejectRoute from "@/app/api/sales-quotations/reject/route"
 import * as poAdvanceRoute from "@/app/api/purchase-orders/advance/route"
+import * as dpRequestsRoute from "@/app/api/dp-requests/route"
 import { AP_PAYMENT_METHODS } from "@/lib/ap-payments"
 import { reservedCreditTotal } from "@/lib/supplier-credit-apply"
 import { checkChatPayment, getPaymentKind, isCalendarDay } from "@/lib/payment-type"
@@ -45,6 +46,21 @@ export async function POST(request: Request) {
       const r = await answer(await notesRoute.POST(sameUser(request, "/api/notes", { type: p.target, id: Number(p.id), text: p.text, userId })))
       if (!r.ok) return refuse(r.body?.error || "Could not save the note", r.status)
       return NextResponse.json({ ok: true, message: `Note added to ${p.number}` })
+    }
+
+    // the CEO asks the accountant for a delivery permit (owner 2026-12-30): saved by the same route as the screen
+    if (p.kind === "dp_request") {
+      const items = Array.isArray(p.items) ? p.items : []
+      if (!pos(p.soId) || items.length === 0 || items.length > 100) return refuse("This delivery permit request card is not valid")
+      const so = await sameDoc(db, "sales_orders", "so_id", "so_number", p.soId, p.soNumber)
+      if (!so) return refuse("This sales order changed since the card was made. Ask the chat again.")
+      const r = await answer(
+        await dpRequestsRoute.POST(
+          sameUser(request, "/api/dp-requests", { soId: Number(p.soId), items: items.map((i: any) => ({ soItemId: i?.soItemId, quantity: i?.quantity })), note: typeof p.note === "string" ? p.note : "", wantedDate: p.wantedDate || null }) as any,
+        ),
+      )
+      if (!r.ok) return refuse(r.body?.error || "Could not send the request", r.status)
+      return NextResponse.json({ ok: true, message: `Sent to the accountant: a delivery permit for ${p.soNumber}` })
     }
 
     if (p.kind === "purchase_order") {

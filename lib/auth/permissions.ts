@@ -65,6 +65,8 @@ export const RULES: Rule[] = [
   rule("/api/goods-receipts", PO_READERS, ["warehouse-rep", "accountant"]),
   // Delivery
   rule("/api/delivery-permits", ALL, ["sales-rep", "accountant", "warehouse-rep", "shipment"]),
+  // the CEO asks the accountant for a delivery permit (owner 2026-12-30); creating and cancelling: CEO / admin, checked in the route
+  rule("/api/dp-requests", ACCOUNTANT, ACCOUNTANT),
   rule("/api/delivery-permits/upload", ALL, ALL),
   // "Correct delivery permit" during correct-and-reissue (spec §6.5a): accountant, CEO, admin only
   rule("/api/delivery-permits/correct", ACCOUNTANT, ACCOUNTANT),

@@ -338,6 +338,7 @@ export interface SalesOrder {
   invoiceFileUrl?: string // Invoice uploaded by accountant
   approvalDocumentUrl?: string | null // Customer approval document uploaded when the quotation was converted
   customerPo?: string | null // The customer's purchase order number (optional; sent to the tax portal on invoices)
+  isBlanket?: boolean // a blanket order (owner 2026-12-30): a label and a filter only
   shippingInvoiceUrl?: string // Shipping invoice uploaded by shipping team
   paymentType?: PaymentType
   paymentDetails?: PaymentDetails

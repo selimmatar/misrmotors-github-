@@ -191,6 +191,22 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
         </div>
       )}
 
+      {proposal.kind === "dp_request" && (
+        <div className="space-y-1 text-xs">
+          {proposal.customer && <p className="text-muted-foreground">{proposal.customer}</p>}
+          <ul className="list-disc ps-4">
+            {proposal.items.map((i) => (
+              <li key={i.soItemId}>
+                {i.name} × <span dir="ltr">{i.quantity}</span>
+              </li>
+            ))}
+          </ul>
+          {proposal.wantedDate && <p>{t("ceo.card-dpr-wanted")} <span dir="ltr">{proposal.wantedDate}</span></p>}
+          {proposal.note && <p className="rounded-md bg-amber-500/15 px-2 py-1 whitespace-pre-wrap">{proposal.note}</p>}
+          <p className="text-muted-foreground">{t("ceo.card-dpr-help")}</p>
+        </div>
+      )}
+
       {proposal.kind === "email" && (
         <p className="text-xs">
           {t("ceo.card-email-to")} <span dir="ltr" className="font-medium">{proposal.to.join(", ")}</span>

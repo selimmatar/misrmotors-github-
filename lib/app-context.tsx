@@ -798,6 +798,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (extended.deliveryContactPhone !== undefined) payload.deliveryContactPhone = extended.deliveryContactPhone
       // only from the Edit dialog (its own key), so a status change carrying an older copy of the order can't overwrite it
       if (extended.editCustomerPo !== undefined) payload.customerPo = extended.editCustomerPo
+      // only from the Edit dialog, and only when changed (own keys, as the PO number): a save carrying a copy of the
+      // order (a status change) never rewrites the blanket label or the payment due date
+      if (extended.editIsBlanket !== undefined) payload.isBlanket = extended.editIsBlanket === true
+      if (extended.editDueDate !== undefined) payload.editDueDate = extended.editDueDate
       if (extended.paymentTerms !== undefined) payload.paymentTerms = extended.paymentTerms
       if (extended.installments !== undefined) payload.installments = extended.installments
       if (extended.subtotal !== undefined) payload.subtotal = extended.subtotal

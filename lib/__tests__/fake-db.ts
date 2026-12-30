@@ -15,6 +15,7 @@ const PK: Record<string, string> = {
   accounts_receivable: "invoice_id",
   sales_order_items: "so_item_id",
   delivery_permits: "permit_id",
+  dp_requests: "request_id",
   delivery_permit_items: "item_id",
   purchase_orders: "po_id",
   purchase_order_items: "po_item_id",

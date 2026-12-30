@@ -38,6 +38,8 @@ import { fill } from "@/lib/i18n-format"
 import { ProductSearchCombobox } from "@/components/product-search-combobox"
 import { DiscountFields, calculateDiscount, type DiscountType } from "@/components/discount"
 import { PaymentTypeSelector, InstallmentFields } from "@/components/payment"
+import { Checkbox } from "@/components/ui/checkbox"
+import { isSinglePayment } from "@/lib/payment-type"
 import type { SalesOrder, PaymentType, PaymentDetails, ItemCategory } from "@/lib/types"
 
 interface EditItem {
@@ -84,6 +86,9 @@ export function EditApprovedOrderDialog({ order, onOpenChange, onSaved }: EditAp
   const [deliveryContactPhone, setDeliveryContactPhone] = useState(order.deliveryContactPhone || "")
   const [notes, setNotes] = useState(order.notes || "")
   const [customerPo, setCustomerPo] = useState(String((order as any).customerPo || ""))
+  const [isBlanket, setIsBlanket] = useState(order.isBlanket === true)
+  // the single payment's due date as the window opened: sent only when changed (or the payment type changed)
+  const [startDueDate] = useState(String((order.paymentDetails as any)?.dueDate || ""))
 
   const [items, setItems] = useState<EditItem[]>(() =>
     (order.items || []).map((item: any) => ({
@@ -345,6 +350,10 @@ export function EditApprovedOrderDialog({ order, onOpenChange, onSaved }: EditAp
         status: order.status,
         notes,
         editCustomerPo: customerPo,
+        ...(isBlanket !== (order.isBlanket === true) ? { editIsBlanket: isBlanket } : {}),
+        ...(isSinglePayment(paymentType) && (String((paymentDetails as any).dueDate || "") !== startDueDate || paymentType !== order.paymentType)
+          ? { editDueDate: (paymentDetails as any).dueDate || null }
+          : {}),
         customerId,
         deliveryAddress,
         deliveryContactName,
@@ -688,6 +697,14 @@ ${renderTotalsBlock(printTotals)}
                 <p className="text-xs text-muted-foreground">{t("so.customer-po-help")}</p>
               </div>
             </div>
+            {/* owner 2026-12-30: label blanket orders (a label and a filter only) */}
+            <div className="flex items-start gap-2">
+              <Checkbox id="so-edit-blanket" checked={isBlanket} onCheckedChange={(v) => setIsBlanket(v === true)} />
+              <div className="space-y-0.5">
+                <Label htmlFor="so-edit-blanket">{t("so.blanket-order")}</Label>
+                <p className="text-xs text-muted-foreground">{t("so.blanket-help")}</p>
+              </div>
+            </div>
             <div className="space-y-2">
               <Label>{t("notes")}</Label>
               <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} />
@@ -909,6 +926,20 @@ ${renderTotalsBlock(printTotals)}
                   value={paymentType}
                   onChange={setPaymentType}
                 />
+                {/* the agreed payment due date of a single payment: the order's invoices fall due on it */}
+                {isSinglePayment(paymentType) && (
+                  <div className="space-y-1">
+                    <Label htmlFor="so-edit-due-date">{t("quote-convert.payment-due-date")}</Label>
+                    <Input
+                      id="so-edit-due-date"
+                      type="date"
+                      className="max-w-xs"
+                      value={(paymentDetails as any).dueDate || ""}
+                      onChange={(e) => handlePaymentDetailChange("dueDate", e.target.value)}
+                    />
+                    <p className="text-xs text-muted-foreground">{t("so-edit.payment-due-date-help")}</p>
+                  </div>
+                )}
                 {paymentType === "installments" && (
                   <InstallmentFields
                     totalAmount={netTotal}

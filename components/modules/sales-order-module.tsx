@@ -80,6 +80,9 @@ import { ProductSearchCombobox } from "@/components/product-search-combobox"
 import { EditApprovedOrderDialog } from "@/components/sales-order/edit-approved-order-dialog"
 import { toSalesOrderPaymentTerms } from "@/lib/payment-type"
 import { isPlannedPermit } from "@/lib/dp-planned"
+import { matchesBlanket } from "@/lib/blanket-order"
+import { DP_REQUEST_HANDOFF_KEY, lineRemaining, requestedStart } from "@/lib/dp-requests"
+import { DpRequestDialog, DpRequestBanner, type DpRequestView } from "@/components/sales-order/dp-request-dialog"
 import { PageHeader } from "@/components/erp/page-header"
 import { KpiGrid, KpiTile } from "@/components/erp/kpi-tile"
 import { ErpTable, NumHead, NumCell, IdCell, ActionsHead, ActionsCell } from "@/components/erp/data-table"
@@ -390,6 +393,36 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
   const [existingDPsForSO, setExistingDPsForSO] = useState<any[]>([])
   const [createDPDialogOpen, setCreateDPDialogOpen] = useState(false)
   const [selectedSOForDP, setSelectedSOForDP] = useState<any>(null) // Use any for now, replace with SalesOrder type later if possible
+  // the CEO's delivery permit request this window was opened from (accountant home card), else null
+  const [dpRequestForDialog, setDpRequestForDialog] = useState<DpRequestView | null>(null)
+  // the CEO asks the accountant for a delivery permit (owner 2026-12-30)
+  const [dpRequestOrder, setDpRequestOrder] = useState<any>(null)
+  // Opened from the accountant's home card "Make the permit" (the CEO's request): open that order's permit window,
+  // filled in with what was asked. Read once.
+  useEffect(() => {
+    if (!salesOrders.length || typeof window === "undefined") return
+    let raw: string | null = null
+    try {
+      raw = window.sessionStorage.getItem(DP_REQUEST_HANDOFF_KEY)
+      if (raw) window.sessionStorage.removeItem(DP_REQUEST_HANDOFF_KEY)
+    } catch {
+      return
+    }
+    if (!raw) return
+    let request: DpRequestView | null = null
+    try {
+      request = JSON.parse(raw)
+    } catch {
+      return
+    }
+    const order = salesOrders.find((o: any) => String(o.so_id || o.id) === String(request?.soId))
+    if (!order || !request) {
+      alert(t("dpr.order-not-found"))
+      return
+    }
+    void handleOpenCreateDpDialog(order, request)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [salesOrders.length])
   const [dpDeliveryInfo, setDpDeliveryInfo] = useState({
     recipientName: "",
     recipientPhone: "",
@@ -1033,6 +1066,8 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
   const [showReportGenerator, setShowReportGenerator] = useState(false)
   // Filter by the status the list shows (owner request, 2026-11-18): "ALL", or one of the statuses present
   const [listStatusFilter, setListStatusFilter] = useState<string>("ALL")
+  // Blanket orders (owner 2026-12-30): All / Blanket only / Not blanket
+  const [blanketFilter, setBlanketFilter] = useState<"ALL" | "BLANKET" | "NOT_BLANKET">("ALL")
   const listStatuses = [...new Set(salesOrders.map((order) => String(getSODeliveryStatus(order))))]
 
   // Filtered orders based on search term and the status filter - this redeclares filteredOrders, fix this linting issue.
@@ -1040,7 +1075,8 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
     (order) =>
       (order.soNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
         getCustomerName(order.customerId).toLowerCase().includes(searchTerm.toLowerCase())) &&
-      (listStatusFilter === "ALL" || String(getSODeliveryStatus(order)) === listStatusFilter),
+      (listStatusFilter === "ALL" || String(getSODeliveryStatus(order)) === listStatusFilter) &&
+      matchesBlanket(order, blanketFilter),
   )
 
   // Helper function to get filtered orders, used for tabs
@@ -1632,7 +1668,8 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
     }
   }
 
-  const handleOpenCreateDpDialog = async (order: SalesOrder) => {
+  const handleOpenCreateDpDialog = async (order: SalesOrder, fromRequest: DpRequestView | null = null) => {
+    setDpRequestForDialog(fromRequest)
 
     // Prevent DP creation for draft orders (unapproved quotations)
     if (order.status === "draft") {
@@ -1758,27 +1795,8 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
       if (inputElement) {
         const quantity = Number.parseInt(inputElement.value) || 0
 
-        // Calculate delivered quantity using same logic as dialog display
-        const deliveredQty = existingDPsForSO.reduce((total, dp) => {
-          if (!dp.items || !Array.isArray(dp.items)) return total
-          
-          const dpItem = dp.items.find((dpI: any) => {
-            if (itemProductId && dpI.productId) {
-              return String(dpI.productId) === String(itemProductId)
-            }
-            const dpItemName = dpI.itemNameSnapshot || dpI.item_name_snapshot || ""
-            return dpItemName === itemName && dpItemName !== ""
-          })
-          
-          // a returned / refused quantity is not delivered: it can go on a new permit
-          return total + (dpItem ? Math.max(0, (Number(dpItem.quantity) || 0) - (Number(dpItem.returnedQuantity) || 0)) : 0)
-        }, 0)
-
-        // Calculate remaining (an outsourced item not fully received: up to what has arrived)
-        const soQuantity = Number(item.quantity) || 0
-        const partlyReceived = isOutsourcedItem && !item.fulfilledAt
-        const deliverable = partlyReceived ? Math.min(soQuantity, Number(item.receivedQuantity) || 0) : soQuantity
-        const remainingQty = Math.max(0, deliverable - deliveredQty)
+        // what is left on this line (the same rule as the window shows, lib/dp-requests.ts)
+        const { remaining: remainingQty, partlyReceived } = lineRemaining(item, existingDPsForSO)
 
         if (quantity > 0) {
           // Fully received outsourced items stay flexible; others (and partly received outsourced ones) are capped
@@ -1830,6 +1848,8 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
           items: newDpItems,
           manualNumber: manualNumberValue(dpManualNumber),
           createdBy: "1", // Replace with actual user ID
+          // made from the CEO's request: saving it closes the request
+          ...(dpRequestForDialog ? { dpRequestId: dpRequestForDialog.requestId } : {}),
         }),
       })
 
@@ -1840,6 +1860,7 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
 
       const data = await response.json()
       alert(fill(t("so.delivery-permit-created-successfully"), { permitNo: data.permitNo }))
+      setDpRequestForDialog(null)
       setCreateDPDialogOpen(false)
       setSelectedSOForDP(null)
       setExistingDPsForSO([]) // Clear existing DPs as they will be re-fetched on next open
@@ -1918,6 +1939,14 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => setAdvanceOrder(order)}>
                   <Receipt className="w-4 h-4 me-2" /> {t("adv.menu")}
+                </DropdownMenuItem>
+              </>
+            )}
+            {canApproveSO && !dpBlocked && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setDpRequestOrder(order)}>
+                  <FileText className="w-4 h-4 me-2" /> {t("dpr.menu")}
                 </DropdownMenuItem>
               </>
             )}
@@ -2055,6 +2084,16 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
                   ))}
                 </SelectContent>
               </Select>
+              <Select value={blanketFilter} onValueChange={(v) => setBlanketFilter(v as typeof blanketFilter)}>
+                <SelectTrigger className="w-40" aria-label={t("so.blanket-filter")}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="ALL">{t("so.blanket-filter-all")}</SelectItem>
+                  <SelectItem value="BLANKET">{t("so.blanket-filter-only")}</SelectItem>
+                  <SelectItem value="NOT_BLANKET">{t("so.blanket-filter-not")}</SelectItem>
+                </SelectContent>
+              </Select>
               <div className="relative w-64">
                 <Search className="absolute start-2 top-2.5 h-4 w-4 text-muted-foreground" />
                 <Input
@@ -2088,7 +2127,10 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
                 <TableBody>
                   {filteredOrdersBySearch.map((order) => (
                     <TableRow key={order.id} className="border-b hover:bg-muted/50">
-                      <IdCell className="p-2">{order.soNumber}</IdCell>
+                      <IdCell className="p-2">
+                        {order.soNumber}
+                        {order.isBlanket && <BlanketBadge label={t("so.blanket-badge")} />}
+                      </IdCell>
                       <TableCell className="p-2">{getCustomerName(order.customerId)}</TableCell>
                       <TableCell className="p-2">{formatDate(order.orderDate, language)}</TableCell>
                       <TableCell className="p-2">{formatDate(order.deliveryDate, language)}</TableCell>
@@ -2108,7 +2150,7 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
             }
             card={(order) => (
               <ListCard
-                id={order.soNumber}
+                id={order.isBlanket ? `${order.soNumber} · ${t("so.blanket-badge")}` : order.soNumber}
                 amount={formatMoney(order.total, language)}
                 party={getCustomerName(order.customerId)}
                 status={
@@ -2124,11 +2166,15 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
         </CardContent>
       </Card>
 
+      {dpRequestOrder && (
+        <DpRequestDialog order={dpRequestOrder} open={!!dpRequestOrder} onOpenChange={(o) => !o && setDpRequestOrder(null)} />
+      )}
+
       {/* Order Details Dialog with Maintenance */}
       <Dialog open={!!selectedOrder} onOpenChange={(open) => !open && setSelectedOrder(null)}>
         <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-hidden flex flex-col">
           <DialogHeader>
-            <DialogTitle>{t("sales-orders.details")}: {selectedOrder?.soNumber}</DialogTitle>
+            <DialogTitle>{t("sales-orders.details")}: {selectedOrder?.soNumber}{selectedOrder?.isBlanket && <BlanketBadge label={t("so.blanket-badge")} />}</DialogTitle>
             {selectedOrder && <ApprovalSteps status={selectedOrder.status} />}
             {selectedOrder && <ChainLine soId={selectedOrder.id} />}
             <DialogDescription className="sr-only">
@@ -2312,6 +2358,7 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
           </DialogHeader>
 
           <div className="space-y-4">
+            {dpRequestForDialog && <DpRequestBanner request={dpRequestForDialog} />}
             {/* Warning banner for excluded unreceived outsourced items */}
             {(selectedSOForDP as any)?._excludedItems?.length > 0 && (
               <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800">
@@ -2369,31 +2416,11 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
               // Determine if item is outsourced (no productId)
               const isOutsourcedItem = !itemProductId
               
-              // Calculate delivered quantity by matching this specific SO item across all existing DPs
-              const deliveredQty = existingDPsForSO.reduce((total, dp) => {
-                if (!dp.items || !Array.isArray(dp.items)) return total
-                
-                // Find matching DP item
-                const dpItem = dp.items.find((dpI: any) => {
-                  // First try to match by productId (most reliable for stock items)
-                  if (itemProductId && dpI.productId) {
-                    return String(dpI.productId) === String(itemProductId)
-                  }
-                  // For outsourced items or fallback, match by item name
-                  const dpItemName = dpI.itemNameSnapshot || dpI.item_name_snapshot || ""
-                  return dpItemName === itemName && dpItemName !== ""
-                })
-                
-                // Parse quantity as number since it may come as string from DB
-                // a returned / refused quantity is not delivered: it can go on a new permit
-                return total + (dpItem ? Math.max(0, (Number(dpItem.quantity) || 0) - (Number(dpItem.returnedQuantity) || 0)) : 0)
-              }, 0)
-
-              // Calculate remaining. An outsourced item not fully received can go out up to what has arrived.
-              const soQuantity = Number(item.quantity) || 0
-              const deliverable = isOutsourcedItem && !item.fulfilledAt ? Math.min(soQuantity, Number(item.receivedQuantity) || 0) : soQuantity
-              const remainingQty = Math.max(0, deliverable - deliveredQty)
+              // what is planned on this order's permits and what is left (lib/dp-requests.ts, also used for the CEO's request)
+              const { planned: deliveredQty, ordered: soQuantity, remaining: remainingQty } = lineRemaining(item, existingDPsForSO)
               const isFullyDelivered = remainingQty <= 0
+              // opened from the CEO's request: start at what was asked (never above what can go now)
+              const asked = requestedStart(dpRequestForDialog, soItemId, remainingQty)
 
               return (
                 <div key={index} className={`border p-4 rounded ${isFullyDelivered ? "opacity-50 bg-gray-50" : ""}`}>
@@ -2420,12 +2447,12 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
                     <div>
                       <label className="text-sm font-medium">{t("so.quantity-for-this-dp")}</label>
                       <Input
-                        key={`${selectedSOForDP?.so_id || selectedSOForDP?.id}-${index}-${deliveredQty}`}
+                        key={`${selectedSOForDP?.so_id || selectedSOForDP?.id}-${index}-${deliveredQty}-${dpRequestForDialog?.requestId || ""}`}
                         type="number"
                         min="0"
                         max={isOutsourcedItem && item.fulfilledAt ? undefined : remainingQty}
                         name={`dp-quantity-${index}`}
-                        defaultValue={isFullyDelivered ? "0" : remainingQty.toString()}
+                        defaultValue={isFullyDelivered ? "0" : String(asked ?? remainingQty)}
                         disabled={isFullyDelivered}
                         className={isFullyDelivered ? "bg-gray-100" : ""}
                       />
@@ -2487,3 +2514,8 @@ export function SalesOrderModule({ userRole, embedded = false }: SalesOrderModul
 }
 
 export default SalesOrderModule
+
+/** "أمر مفتوح" next to a blanket order's number (owner 2026-12-30) */
+function BlanketBadge({ label }: { label: string }) {
+  return <span className="ms-2 inline-block rounded border border-violet-300 bg-violet-50 px-1.5 py-0.5 text-xs font-medium text-violet-800 dark:border-violet-700 dark:bg-violet-950 dark:text-violet-200">{label}</span>
+}

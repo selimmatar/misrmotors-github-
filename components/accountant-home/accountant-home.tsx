@@ -10,7 +10,8 @@ import type { HomeCards } from "@/lib/accountant-home/cards"
 import { AssistantIcon } from "@/components/ai-assistant/assistant-icon"
 import { AskBar, ChatSheet } from "./chat-sheet"
 import { BillsCard, PermitsCard, RecordsCard } from "./cards"
-import { cairoDay, COPY, doneText, fill, fmtMoney, goneEntries, groupSingles, groupTitle, num, progressOf, readDone, readLang, readLater, writeDone, writeLang, writeLater, type DoneEntry, type Lang } from "./copy"
+import { cairoDay, closedRequests, COPY, doneText, dprSeenKey, fill, fmtMoney, goneEntries, groupSingles, groupTitle, num, progressOf, readDone, readLang, readLater, writeDone, writeLang, writeLater, type DoneEntry, type HomeDpRequest, type Lang } from "./copy"
+import { DpRequestsCard } from "./dp-requests-card"
 import { useAccountantChat } from "./use-accountant-chat"
 
 type Props = { userName?: string; onNavigate: (moduleId: string) => void; onOpenMenu?: () => void }
@@ -31,6 +32,8 @@ export function AccountantHome({ userName, onNavigate, onOpenMenu }: Props) {
   const [done, setDone] = useState<DoneEntry[]>([])
   const [shownPermits, setShownPermits] = useState<number[]>([])
   const [cards, setCards] = useState<HomeCards | null>(null)
+  // the CEO's open delivery permit requests (a list of its own: [] when none, or before the database update)
+  const [dpRequests, setDpRequests] = useState<HomeDpRequest[]>([])
   const [failed, setFailed] = useState(false)
   const c = COPY[lang]
   const chat = useAccountantChat(c.chatFailed)
@@ -70,7 +73,34 @@ export function AccountantHome({ userName, onNavigate, onOpenMenu }: Props) {
     } catch {
       setFailed(true)
     }
-  }, [record])
+    // the CEO's requests: one shown earlier today and gone now was handled (its permit saved, or closed)
+    try {
+      const res = await fetch("/api/dp-requests", { cache: "no-store" })
+      const open: HomeDpRequest[] = res.ok ? ((await res.json())?.requests || []) : []
+      const ls = store()
+      const key = dprSeenKey(day)
+      let seen: { id: number; so: string }[] = []
+      try {
+        const v = JSON.parse(ls?.getItem(key) || "[]")
+        if (Array.isArray(v)) seen = v.filter((x) => x && typeof x.id === "number")
+      } catch {
+        /* start a fresh list */
+      }
+      if (res.ok) {
+        const closed = closedRequests(seen, open)
+        if (closed.length) record(closed)
+        const now = open.map((r) => ({ id: r.requestId, so: r.soNumber }))
+        try {
+          ls?.setItem(key, JSON.stringify(now))
+        } catch {
+          /* nothing to do */
+        }
+      }
+      setDpRequests(open)
+    } catch {
+      setDpRequests([])
+    }
+  }, [record, day])
   useEffect(() => {
     load()
   }, [load])
@@ -108,14 +138,15 @@ export function AccountantHome({ userName, onNavigate, onOpenMenu }: Props) {
     const openUnits: string[] = []
     const laterUnits: string[] = []
     const place = (unit: string) => void (later.includes(unit) ? laterUnits : openUnits).push(unit)
+    if (dpRequests.length) place("dp-requests")
     if (permitsOpen) place("permits")
     if (cards.bills.length) place("bills")
     const groups = groupSingles(cards.singles)
     for (const g of groups) place(g.id)
     const progress = progressOf(done.map((d) => d.unit), openUnits, laterUnits)
     const openGroups = groups.filter((g) => !later.includes(g.id))
-    return { permits, permitsOpen: permitsOpen && !later.includes("permits"), billsOpen: cards.bills.length > 0 && !later.includes("bills"), openGroups, progress }
-  }, [cards, done, later, shownPermits])
+    return { permits, permitsOpen: permitsOpen && !later.includes("permits"), billsOpen: cards.bills.length > 0 && !later.includes("bills"), dpRequestsOpen: dpRequests.length > 0 && !later.includes("dp-requests"), openGroups, progress }
+  }, [cards, done, later, shownPermits, dpRequests])
 
   const money = (n: number) => fmtMoney(n, lang, 0)
   const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Cairo", hour: "2-digit", hour12: false }).format(new Date()))
@@ -123,6 +154,7 @@ export function AccountantHome({ userName, onNavigate, onOpenMenu }: Props) {
   const progress = view?.progress
   const laterRows: { id: string; title: string }[] = []
   if (cards) {
+    if (later.includes("dp-requests") && dpRequests.length) laterRows.push({ id: "dp-requests", title: dpRequests.length === 1 ? c.dprTitleOne : fill(c.dprTitle, { n: num(dpRequests.length, lang) }) })
     if (later.includes("permits") && cards.permits.some((p) => !done.some((d) => d.id === `permit-${p.permitId}`))) laterRows.push({ id: "permits", title: cards.permits.length === 1 ? c.permitsTitleOne : fill(c.permitsTitle, { n: num(cards.permits.length, lang) }) })
     if (later.includes("bills") && cards.bills.length) laterRows.push({ id: "bills", title: fill(c.billsTag, { n: num(cards.bills.length, lang) }) })
     for (const g of groupSingles(cards.singles).filter((x) => later.includes(x.id))) laterRows.push({ id: g.id, title: groupTitle(g, lang) })
@@ -177,6 +209,18 @@ export function AccountantHome({ userName, onNavigate, onOpenMenu }: Props) {
             <strong className="block">{c.allDoneT}</strong>
             <span className="text-sm text-muted-foreground">{c.allDoneS}</span>
           </div>
+        )}
+        {view && view.dpRequestsOpen && (
+          <DpRequestsCard
+            requests={dpRequests}
+            lang={lang}
+            onNavigate={onNavigate}
+            onClosed={(r) => {
+              record([{ id: `dpr-${r.requestId}`, unit: "dp-requests", kind: "dp-request", name: r.soNumber }])
+              load()
+            }}
+            onLater={() => park("dp-requests")}
+          />
         )}
         {view && cards && view.permitsOpen && (
           <PermitsCard
