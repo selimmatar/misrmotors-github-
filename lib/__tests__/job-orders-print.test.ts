@@ -35,6 +35,22 @@ test("the slip has the approved rows and no prices", () => {
   assert.equal((html.match(/أسعار/g) || []).length, 0)
 })
 
+// owner 2026-12-30: a wide technicians line, the customer and the site the same width, the two big boxes the same
+// size with the title on top and evenly spaced writing lines
+test("the slip layout: technicians on their own row, customer and site half each, two equal boxes with 5 lines", () => {
+  const html = jobSlipBookletHtml({ from: 1, to: 1, logoDataUri: LOGO })
+  const page = html.split('<section class="a5"')[1]
+  assert.match(page, /<div class="g2">\s*<div class="c"><b>العميل:<\/b><span class="l"><\/span><\/div>\s*<div class="c"><b>الفرع\/الموقع:<\/b>/)
+  assert.match(page, /<\/div>\s*<div class="c"><b>الفنيون:<\/b><span class="l"><\/span><\/div>\s*<div class="c"><b>المنطقة:/) // its own full row
+  for (const box of ["العطل الذي وُجد", "الأعمال التي تمت"]) {
+    const m = new RegExp(`<div class="w w[12]"><b>${box}:</b>((?:<span class="ln"></span>)+)</div>`).exec(page)
+    assert.ok(m, box)
+    assert.equal(m![1].match(/class="ln"/g)!.length, 5, box)
+  }
+  assert.match(html, /\.a5 \.w\{flex:1;/) // both boxes take the same share of the page
+  assert.ok(!/flex:5|flex:8|linear-gradient/.test(html)) // no more uneven boxes or lines drawn under the titles
+})
+
 const make = () => new FakeDb({ company_settings: [{ setting_key: "job_orders_live", setting_value: "true" }] }) as any
 const get = async (qs: string, roles?: string) => {
   const { GET } = await import("../../app/api/job-orders/booklets/print/route")

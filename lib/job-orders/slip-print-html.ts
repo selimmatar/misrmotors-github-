@@ -33,14 +33,18 @@ const STYLE = `
   .a5 .fu{display:flex;align-items:flex-end;gap:1mm;width:50mm;height:8mm;padding:0 1.5mm 1.2mm;border:.3mm solid #111;border-radius:.8mm;white-space:nowrap;justify-self:end}
   .a5 .sn{font:700 13pt Inter,Arial,sans-serif;direction:ltr;color:#0f7a5c;border:.5mm solid #0f7a5c;border-radius:1mm;padding:0 2mm}
   .a5 .g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 3mm;flex:none}
+  .a5 .g2{display:grid;grid-template-columns:1fr 1fr;gap:0 3mm;flex:none}
+  .a5 .hf{display:flex;flex-direction:column;flex:none}
   .a5 .c{display:flex;align-items:flex-end;gap:1mm;height:6.5mm;white-space:nowrap}
   .a5 .c i{font-style:normal;font-family:Inter,Arial,sans-serif;direction:ltr}
   .a5 .s2{grid-column:span 2}
   .a5 .l{flex:1;border-bottom:.25mm dotted #111;height:4mm}
   .a5 .jn{display:inline-flex;flex:1;align-items:flex-end;gap:.5mm;direction:ltr;min-width:0}
   .a5 .x{display:inline-block;width:3mm;height:3mm;border:.3mm solid #111;margin-inline:.8mm 1.8mm;vertical-align:-.4mm}
-  .a5 .w{border:.3mm solid #111;border-radius:.8mm;padding:1mm 1.5mm 0;background-image:linear-gradient(transparent calc(7mm - .25mm),#aaa calc(7mm - .25mm));background-size:100% 7mm;background-position:0 4mm;min-height:0}
-  .a5 .w1{flex:5}.a5 .w2{flex:8}
+  .a5 .w{flex:1;display:flex;flex-direction:column;border:.3mm solid #111;border-radius:.8mm;padding:0 1.5mm;min-height:0}
+  .a5 .w b{flex:none;line-height:5.5mm;padding-top:.5mm}
+  .a5 .w .ln{flex:1;border-bottom:.25mm solid #aaa}
+  .a5 .w .ln:last-child{border-bottom:0}
   .a5 table{border-collapse:collapse;width:100%;flex:none;font-size:7pt}
   .a5 th,.a5 td{border:.25mm solid #111;height:6mm;padding:0 1mm;text-align:center}
   .a5 th{height:4.5mm;background:#f0f1ee;font-weight:600}
@@ -65,25 +69,34 @@ const partsHalf = (from: number) =>
     .join("")}</tbody></table>`
 const PARTS = `<div class="pt">${partsHalf(0)}${partsHalf(5)}</div>`
 
+// the two big boxes (owner 2026-12-30): the same size, the title on top, then evenly spaced writing lines
+const WRITING_LINES = '<span class="ln"></span>'.repeat(5)
+
 const cell = (label: string, extra = "") => `<div class="c${extra}"><b>${label}:</b><span class="l"></span></div>`
 
 const page = (n: number, logo: string, prefix: string) => `<section class="a5">
   <div class="perf">· · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·  خط القطع  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·</div>
   <div class="hd"><div class="br">${logo ? `<img class="logo" src="${logo}" alt="${COMPANY_NAME_AR}">` : ""}<div>${COMPANY_NAME_AR}<small>أمر شغل صيانة</small></div></div><span class="sn">${slipNumber(n, prefix)}</span><div class="fu"><b>متابعة لتقرير رقم:</b><span class="l"></span></div></div>
+  <div class="hf">
   <div class="g3">
     <div class="c"><b>رقم الطلب:</b> <span class="jn" dir="ltr"><i>JOB-</i><span class="l"></span></span></div>
     ${cell("التاريخ")}
     ${cell("أمر البيع")}
-    ${cell("العميل", " s2")}
+  </div>
+  <div class="g2">
+    ${cell("العميل")}
     ${cell("الفرع/الموقع")}
+  </div>
+  <div class="g3">
     ${cell("الماكينة")}
     ${cell("وقت الوصول")}
     ${cell("وقت الانتهاء")}
-    ${cell("الفنيون")}
-    <div class="c s2"><b>المنطقة:</b> قريب<span class="x"></span> متوسط<span class="x"></span> بعيد<span class="x"></span> خارج القاهرة<span class="x"></span></div>
   </div>
-  <div class="w w1"><b>العطل الذي وُجد:</b></div>
-  <div class="w w2"><b>الأعمال التي تمت:</b></div>
+  ${cell("الفنيون")}
+  <div class="c"><b>المنطقة:</b> قريب<span class="x"></span> متوسط<span class="x"></span> بعيد<span class="x"></span> خارج القاهرة<span class="x"></span></div>
+  </div>
+  <div class="w w1"><b>العطل الذي وُجد:</b>${WRITING_LINES}</div>
+  <div class="w w2"><b>الأعمال التي تمت:</b>${WRITING_LINES}</div>
   ${PARTS}
   <div class="rs"><span>النتيجة (مربع واحد):</span><span>تم الإصلاح<span class="x"></span></span><span>يحتاج قطع غيار<span class="x"></span></span><span>يحتاج زيارة أخرى<span class="x"></span></span></div>
   <div class="sg"><div><b>اسم العميل وتوقيعه</b></div><div><b>ختم العميل</b></div><div><b>توقيع الفني</b></div></div>
