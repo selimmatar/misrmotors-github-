@@ -7,6 +7,7 @@ import type { TripRule } from "../../lib/attendance/trip"
 import type { MonthRow } from "../../lib/attendance/months"
 import type { LeaveBalance } from "../../lib/attendance/leave"
 import type { LineKey } from "../../lib/attendance/pay"
+import type { TeamBonus } from "../../lib/attendance/team-bonus"
 import type { PerformancePayload } from "./performance-view"
 
 export type TodayPayload = { day: string; rows: TodayRow[] }
@@ -27,6 +28,8 @@ export type SalariesPayload = {
   from: string
   to: string
   perfectBonus: number
+  /** the bonus for everyone this month (CEO), or null */
+  teamBonus: TeamBonus | null
   canApprove: boolean
   rows: MonthRow[]
   /** salary advances (null: its table is not in the database yet) and the months an advance can start from */
@@ -250,7 +253,7 @@ export function salaryLine(r: MonthRow): SalaryLine {
     pay: sum(r, ["basic", "allowances"]),
     attendance: sum(r, ["absence", "lateness"]),
     extra: sum(r, ["extra_workday", "extra_dayoff"]),
-    bonus: sum(r, ["bonus"]),
+    bonus: sum(r, ["bonus", "team_bonus"]),
     fixed: sum(r, ["insurance", "tax", "other"]),
     adjust: sum(r, ["adjust"]),
     advance: sum(r, ["advance"]),

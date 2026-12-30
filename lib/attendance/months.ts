@@ -6,6 +6,7 @@ import { cairoParts, daysBetween, PERIOD_END_KEY, periodEnd, salaryPeriod } from
 import { draftPay, employedDaysIn, payRecordOf, type Draft, type PayRecord } from "./pay"
 import { leaveBalance } from "./leave"
 import { loadAdvanceDue } from "./advances"
+import { checkTeamBonus, parseTeamBonus, teamBonusFor, TEAM_BONUS_KEY } from "./team-bonus"
 
 export type MonthStatus = "no_salary" | "draft" | "approved"
 export interface MonthRow {
@@ -70,13 +71,15 @@ export async function monthRows(db: any, month: string, now: Date, only?: number
   employees = employees.filter((e) => !e.startDay || e.startDay <= period.to)
   if (only) employees = employees.filter((e) => only.includes(e.employeeId))
   const ids = employees.map((e) => e.employeeId)
-  const [data, pay, storedRows, bonusText, advances] = await Promise.all([
+  const [data, pay, storedRows, bonusText, advances, teamText] = await Promise.all([
     loadRange(db, period.from, period.to, only),
     loadPayRecords(db, ids),
     ids.length ? db.from("attendance_months").select("*").eq("month", month).in("employee_id", ids) : { data: [], error: null },
     loadSetting(db, "perfect_bonus"),
     loadAdvanceDue(db, ids, month),
+    loadSetting(db, `${TEAM_BONUS_KEY}${month}`),
   ])
+  const teamBonus = parseTeamBonus(teamText)
   const stored = new Map<number, any>((must(storedRows) as any[] ?? []).map((r) => [Number(r.employee_id), r]))
   const perfectBonus = Math.max(0, num(bonusText))
   const periodDays = daysBetween(period.from, period.to).length
@@ -101,13 +104,14 @@ export async function monthRows(db: any, month: string, now: Date, only?: number
       pay: p,
       perfectBonus,
       adjust,
+      teamBonus: teamBonusFor(teamBonus, e.employeeId),
       employedDays: employedDaysIn(period.from, period.to, e.startDay, e.endDay),
       periodDays,
       advances: advances.get(e.employeeId),
     })
     return { ...base, status: "draft", draft }
   })
-  return { month, ...period, perfectBonus, rows }
+  return { month, ...period, perfectBonus, teamBonus, rows }
 }
 
 type Result = { ok: true; [k: string]: unknown } | { ok: false; status: number; error: string }
@@ -118,7 +122,7 @@ const shiftMonth = (month: string, by: number) => {
 }
 const fail = (status: number, error: string): Result => ({ ok: false, status, error })
 const MONTH = /^\d{4}-\d{2}$/
-export const CEO_ONLY_ACTIONS = new Set(["month_approve", "month_approve_all", "month_reopen", "set_perfect_bonus", "set_period_end"])
+export const CEO_ONLY_ACTIONS = new Set(["month_approve", "month_approve_all", "month_reopen", "set_perfect_bonus", "set_period_end", "set_team_bonus"])
 
 async function approveRow(db: any, row: MonthRow, month: string, to: string, actor: number | null, now: Date): Promise<Result> {
   const stamp = now.toISOString()
@@ -188,6 +192,22 @@ export async function runMonthAction(db: any, body: any, actor: number | null, n
         ? await db.from("attendance_settings").delete().eq("key", key)
         : await db.from("attendance_settings").upsert({ key, value: day, updated_by: actor, updated_at: stamp }, { onConflict: "key" })
     return error ? fail(500, error.message) : { ok: true }
+  }
+
+  if (action === "set_team_bonus") {
+    // one bonus for everyone in a month (owner 2026-12-30), with the people left out; 0 removes it. Approved months
+    // keep their frozen lines: the answer says how many, so the CEO can reopen them if they should get it too.
+    if (!MONTH.test(month) || !salaryPeriod(month)) return fail(400, "month")
+    const checked = checkTeamBonus(body)
+    if (!checked.ok) return fail(400, checked.error)
+    const key = `${TEAM_BONUS_KEY}${month}`
+    const { error } = checked.bonus
+      ? await db.from("attendance_settings").upsert({ key, value: JSON.stringify(checked.bonus), updated_by: actor, updated_at: stamp }, { onConflict: "key" })
+      : await db.from("attendance_settings").delete().eq("key", key)
+    if (error) return fail(500, error.message)
+    const { data: approved, error: countError } = await db.from("attendance_months").select("employee_id").eq("month", month).eq("status", "approved")
+    if (countError) return fail(500, countError.message)
+    return { ok: true, approved: (approved ?? []).length }
   }
 
   if (!["month_adjust", "month_approve", "month_approve_all", "month_reopen"].includes(action)) return null

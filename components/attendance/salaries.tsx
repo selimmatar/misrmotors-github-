@@ -22,6 +22,7 @@ const LINE: Record<string, [string, string]> = {
   extra_workday: ["Extra time, workdays (135%)", "إضافي أيام العمل (١٣٥٪)"],
   extra_dayoff: ["Extra time, Friday / holiday (200%)", "إضافي الجمعة والعطلات (٢٠٠٪)"],
   bonus: ["Perfect attendance bonus", "مكافأة الانتظام"],
+  team_bonus: ["Bonus for everyone", "مكافأة جماعية"],
   insurance: ["Social insurance", "التأمينات الاجتماعية"],
   tax: ["Income tax", "ضريبة كسب العمل"],
   other: ["Other deductions", "استقطاعات أخرى"],
@@ -121,6 +122,7 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
         {skipped && <span className="text-sm font-bold">{skipped}</span>}
       </div>
       {data.canApprove && <ClosingDay data={data} send={send} L={L} />}
+      {data.canApprove && <TeamBonusCard data={data} send={send} L={L} />}
       <p className="text-sm">
         {L(
           `Approved: ${totals.approvedCount} — ${egp(totals.approvedNet)} EGP. Drafts: ${totals.draftCount} — ${egp(totals.draftNet)} EGP.`,
@@ -435,6 +437,127 @@ function ClosingDay({ data, send, L }: { data: SalariesPayload; send: Send; L: S
             )}
       </span>
     </div>
+  )
+}
+
+/** One bonus for everyone in this month (owner 2026-12-30): a fixed amount or a share of the wage, with a tick list. */
+function TeamBonusCard({ data, send, L }: { data: SalariesPayload; send: Send; L: Say }) {
+  const saved = data.teamBonus
+  const people = data.rows.filter((r) => r.status !== "no_salary")
+  const [kind, setKind] = useState<"amount" | "share">(saved?.kind ?? "amount")
+  const [value, setValue] = useState(saved ? String(saved.value) : "")
+  const [reason, setReason] = useState(saved?.reason ?? "")
+  const [skip, setSkip] = useState<Set<number>>(new Set(saved?.skip ?? []))
+  const [open, setOpen] = useState(!!saved)
+  const [note, setNote] = useState("")
+  useEffect(() => {
+    setKind(saved?.kind ?? "amount")
+    setValue(saved ? String(saved.value) : "")
+    setReason(saved?.reason ?? "")
+    setSkip(new Set(saved?.skip ?? []))
+    setOpen(!!saved)
+    setNote("")
+  }, [data.month, saved?.kind, saved?.value, saved?.reason, saved?.skip.join(",")])
+  const v = Number(value)
+  const max = kind === "share" ? 300 : 1_000_000
+  const valid = Number.isFinite(v) && v > 0 && v <= max && reason.trim().length > 0
+  const approved = people.filter((r) => r.status === "approved")
+  const given = people.filter((r) => r.status === "draft" && !skip.has(r.employeeId)).length
+  const save = async (remove: boolean) => {
+    const r = await send({ action: "set_team_bonus", month: data.month, kind, value: remove ? 0 : v, reason: remove ? "" : reason.trim(), skip: Array.from(skip) })
+    if (r?.ok)
+      setNote(
+        !remove && r.approved
+          ? L(`Saved. ${r.approved} approved salaries stay as they are: reopen one to add the bonus to it.`, `تم الحفظ. ${r.approved} من الرواتب المعتمدة تبقى كما هي: أعِد فتح الراتب لإضافة المكافأة إليه.`)
+          : L("Saved.", "تم الحفظ."),
+      )
+  }
+  if (!open)
+    return (
+      <div>
+        <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+          {L("Bonus for everyone", "مكافأة للجميع")}
+        </Button>
+      </div>
+    )
+  return (
+    <fieldset className="space-y-3 rounded-md border p-3 text-sm">
+      <legend className="px-1 font-bold">{L("Bonus for everyone this month", "مكافأة للجميع عن هذا الشهر")}</legend>
+      <div className="flex flex-wrap items-center gap-4">
+        <label className="flex items-center gap-2">
+          <input type="radio" name="team-bonus-kind" checked={kind === "amount"} onChange={() => setKind("amount")} className="size-4" />
+          {L("Same amount for each person", "مبلغ واحد لكل شخص")}
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="team-bonus-kind" checked={kind === "share"} onChange={() => setKind("share")} className="size-4" />
+          {L("A share of each salary", "نسبة من راتب كل شخص")}
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          dir="ltr"
+          inputMode="decimal"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          className="w-32 tabular-nums"
+          aria-label={kind === "share" ? L("Percent of the salary", "النسبة من الراتب") : L("Amount (EGP)", "المبلغ (جنيه)")}
+        />
+        <span>{kind === "share" ? L("% of the salary (basic + allowances)", "٪ من الراتب (الأساسي + البدلات)") : L("EGP each", "جنيه لكل شخص")}</span>
+        <Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} className="w-64" placeholder={L("Reason, e.g. year-end bonus", "السبب، مثل مكافأة نهاية العام")} aria-label={L("Reason", "السبب")} />
+      </div>
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-bold">{L(`Who gets it (${given} of ${people.length})`, `من يحصل عليها (${given} من ${people.length})`)}</span>
+          <button type="button" className="underline" onClick={() => setSkip(new Set())}>
+            {L("Tick all", "تحديد الكل")}
+          </button>
+          <button type="button" className="underline" onClick={() => setSkip(new Set(people.map((r) => r.employeeId)))}>
+            {L("Untick all", "إلغاء الكل")}
+          </button>
+        </div>
+        <ul className="grid gap-1 sm:grid-cols-2 lg:grid-cols-3">
+          {people.map((r) => {
+            const done = r.status === "approved"
+            return (
+              <li key={r.employeeId}>
+                <label className={`flex min-h-9 items-center gap-2 ${done ? "text-muted-foreground" : ""}`}>
+                  <input
+                    type="checkbox"
+                    className="size-4"
+                    disabled={done}
+                    checked={!skip.has(r.employeeId)}
+                    onChange={() => {
+                      const next = new Set(skip)
+                      if (next.has(r.employeeId)) next.delete(r.employeeId)
+                      else next.add(r.employeeId)
+                      setSkip(next)
+                    }}
+                  />
+                  {r.name}
+                  {done && <span className="text-xs">{L("(approved — reopen to add)", "(معتمد — أعِد فتحه للإضافة)")}</span>}
+                </label>
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" disabled={!valid} onClick={() => void save(false)}>
+          {L("Save bonus", "حفظ المكافأة")}
+        </Button>
+        {saved && (
+          <Button size="sm" variant="outline" onClick={() => void save(true)}>
+            {L("Remove bonus", "إلغاء المكافأة")}
+          </Button>
+        )}
+        {approved.length > 0 && !note && (
+          <span className="text-muted-foreground">
+            {L(`${approved.length} already approved: they keep their salary as it is.`, `${approved.length} معتمد بالفعل: يبقى راتبهم كما هو.`)}
+          </span>
+        )}
+        {note && <span className="font-bold">{note}</span>}
+      </div>
+    </fieldset>
   )
 }
 

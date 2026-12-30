@@ -277,3 +277,63 @@ test("several holidays in one save, with one name; one day still works", async (
   assert.deepEqual(await act(db, { action: "add_holiday", days: ["2027-04-04", "nope"], name: "x" }), { ok: false, status: 400, error: "day" })
   assert.equal(db.tables.attendance_holidays.length, 3)
 })
+
+// owner 2026-12-30: "add bonuses for all employees from one place"; both a fixed amount and a share of the salary,
+// with a tick list; the CEO picks the month
+const line = (r: any, key: string) => r.draft!.lines.find((l: any) => l.key === key)
+test("bonus for everyone: a fixed amount to each except those left out; approved months keep their lines", async () => {
+  const db = seed()
+  const before = (await monthRows(db, "2026-12", END))!.rows.find((r) => r.employeeId === 1)!.draft!.net
+  assert.deepEqual(await act(db, { action: "set_team_bonus", month: "2026-12", kind: "amount", value: 1000, reason: " Year end ", skip: [4] }), { ok: true, approved: 0 })
+  let board = (await monthRows(db, "2026-12", END))!
+  assert.deepEqual(board.teamBonus, { kind: "amount", value: 1000, reason: "Year end", skip: [4] })
+  const one = board.rows.find((r) => r.employeeId === 1)!
+  assert.deepEqual([line(one, "team_bonus").amount, line(one, "team_bonus").note], [1000, "Year end"])
+  assert.equal(one.draft!.net, before + 1000)
+  assert.equal(line(board.rows.find((r) => r.employeeId === 4), "team_bonus"), undefined) // unticked: no line
+  assert.equal(board.rows.find((r) => r.employeeId === 9)!.status, "no_salary")
+  assert.equal(((await monthRows(db, "2027-01", new Date("2027-02-02T10:00:00Z")))!.teamBonus), null) // that month only
+  // approved: frozen; a later change does not touch it, and the answer says how many stay as they are
+  assert.equal((await act(db, { action: "month_approve", month: "2026-12", employee_id: 1 })).ok, true)
+  assert.deepEqual(await act(db, { action: "set_team_bonus", month: "2026-12", kind: "amount", value: 2000, reason: "Year end" }), { ok: true, approved: 1 })
+  board = (await monthRows(db, "2026-12", END))!
+  assert.equal(line(board.rows.find((r) => r.employeeId === 1), "team_bonus").amount, 1000)
+  assert.equal(line(board.rows.find((r) => r.employeeId === 4), "team_bonus").amount, 2000) // ticked again
+})
+
+test("bonus for everyone: a share of each salary (basic + allowances, after part month); 0 removes it", async () => {
+  const db = seed()
+  assert.equal((await act(db, { action: "set_team_bonus", month: "2026-12", kind: "share", value: 10, reason: "Eid" })).ok, true)
+  let board = (await monthRows(db, "2026-12", END))!
+  assert.equal(line(board.rows.find((r) => r.employeeId === 1), "team_bonus").amount, 650) // 10% of 6000 + 500
+  assert.equal(line(board.rows.find((r) => r.employeeId === 4), "team_bonus").amount, 150) // 10% of 4500 × 10/30
+  assert.deepEqual(await act(db, { action: "set_team_bonus", month: "2026-12", kind: "share", value: 0 }), { ok: true, approved: 0 })
+  assert.equal(db.tables.attendance_settings.some((s: any) => s.key === "team_bonus:2026-12"), false)
+  board = (await monthRows(db, "2026-12", END))!
+  assert.equal(board.teamBonus, null)
+  assert.equal(line(board.rows.find((r) => r.employeeId === 1), "team_bonus"), undefined)
+})
+
+test("bonus for everyone: CEO only, and every field is checked", async () => {
+  const db = seed()
+  const ok = { action: "set_team_bonus", month: "2026-12", kind: "amount", value: 500, reason: "x" }
+  assert.deepEqual(await act(db, ok, END, false), { ok: false, status: 403, error: "ceo_only" })
+  for (const [change, error] of [
+    [{ month: "2026-13" }, "month"],
+    [{ kind: "percent" }, "kind"],
+    [{ value: -1 }, "value"],
+    [{ value: "abc" }, "value"],
+    [{ value: 1_000_001 }, "value"],
+    [{ kind: "share", value: 301 }, "value"],
+    [{ reason: "  " }, "reason"],
+    [{ skip: ["x"] }, "skip"],
+  ] as const) assert.deepEqual(await act(db, { ...ok, ...change }), { ok: false, status: 400, error }, JSON.stringify(change))
+  assert.equal(db.tables.attendance_settings.some((s: any) => s.key.startsWith("team_bonus:")), false) // nothing saved
+  // the same person twice is kept once
+  assert.equal((await act(db, { ...ok, skip: [4, 4] })).ok, true)
+  assert.deepEqual((await monthRows(db, "2026-12", END))!.teamBonus!.skip, [4])
+  db.tables.attendance_settings = db.tables.attendance_settings.filter((s: any) => !s.key.startsWith("team_bonus:"))
+  // a broken stored value is ignored, not paid
+  db.tables.attendance_settings.push({ key: "team_bonus:2026-12", value: '{"kind":"amount","value":"lots"}' })
+  assert.equal((await monthRows(db, "2026-12", END))!.teamBonus, null)
+})

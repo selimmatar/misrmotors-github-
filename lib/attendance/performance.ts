@@ -96,7 +96,7 @@ const GROUPS: { key: string; ar: string; en: string; lines: LineKey[]; always?: 
   { key: "basic", ar: "الراتب الأساسي", en: "Basic salary", lines: ["basic"], always: true },
   { key: "allowances", ar: "البدلات", en: "Allowances", lines: ["allowances"] },
   { key: "overtime", ar: "العمل الإضافي", en: "Overtime", lines: ["extra_workday", "extra_dayoff"] },
-  { key: "bonus", ar: "المكافأة", en: "Bonus", lines: ["bonus"] },
+  { key: "bonus", ar: "المكافأة", en: "Bonus", lines: ["bonus", "team_bonus"] },
   { key: "attendance", ar: "خصم الغياب والتأخير", en: "Absence and lateness", lines: ["absence", "lateness"] },
   { key: "insurance_tax", ar: "التأمينات والضرائب", en: "Insurance and tax", lines: ["insurance", "tax"] },
   { key: "other", ar: "أخرى", en: "Other", lines: ["other"] },

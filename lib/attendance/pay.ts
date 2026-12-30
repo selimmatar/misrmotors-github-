@@ -26,6 +26,7 @@ export type LineKey =
   | "extra_workday"
   | "extra_dayoff"
   | "bonus"
+  | "team_bonus" // the bonus for everyone (Salaries tab): a fixed amount or a share of the wage
   | "insurance"
   | "tax"
   | "other"
@@ -68,6 +69,8 @@ export interface DraftInput {
   pay: PayRecord
   perfectBonus: number
   adjust: { amount: number; reason: string | null }
+  /** the bonus for everyone this month, when this worker is not left out */
+  teamBonus?: { kind: "amount" | "share"; value: number; reason: string } | null
   /** calendar days of the period the person was employed (hire → leaving), and the period's length */
   employedDays: number
   periodDays: number
@@ -77,6 +80,13 @@ export interface DraftInput {
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 const safe = (n: unknown) => (Number.isFinite(Number(n)) ? Number(n) : 0)
+
+/** A fixed amount as it is; a share is that percent of this month's wage (basic + allowances, after part-month). */
+function teamBonusLine(t: NonNullable<DraftInput["teamBonus"]>, wage: number): PayLine {
+  const value = Math.max(0, safe(t.value))
+  const amount = t.kind === "share" ? r2((wage * value) / 100) : r2(value)
+  return { key: "team_bonus", amount, note: amount ? t.reason : null }
+}
 
 /** The draft. Every line is rounded to piasters first, so the lines always add up to the net exactly. */
 export function draftPay(input: DraftInput): Draft {
@@ -98,6 +108,8 @@ export function draftPay(input: DraftInput): Draft {
     { key: "extra_workday", amount: r2((extraWorkday / 60) * hourRate * PAY.extraWorkday), minutes: extraWorkday },
     { key: "extra_dayoff", amount: r2((extraDayOff / 60) * hourRate * PAY.extraDayOff), minutes: extraDayOff },
     { key: "bonus", amount: summary.perfect ? r2(Math.max(0, safe(input.perfectBonus))) : 0 },
+    // only when there is one this month, so a month without it reads exactly as before
+    ...(input.teamBonus ? [teamBonusLine(input.teamBonus, r2(basicFull * share) + r2(Math.max(0, safe(pay.allowances)) * share))] : []),
     { key: "insurance", amount: -r2(Math.max(0, safe(pay.insurance))) },
     { key: "tax", amount: -r2(Math.max(0, safe(pay.tax))) },
     { key: "other", amount: -r2(Math.max(0, safe(pay.otherDeductions))) },

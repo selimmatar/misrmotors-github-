@@ -23,7 +23,7 @@ export interface ReportLine {
   net: number | null
 }
 
-const BONUS: LineKey[] = ["bonus"]
+const BONUS: LineKey[] = ["bonus", "team_bonus"]
 const DEDUCTIONS: LineKey[] = ["absence", "lateness", "insurance", "tax", "other"]
 
 const cents = (n: number) => Math.round(n * 100)
