@@ -8,6 +8,7 @@ import * as XLSX from "xlsx"
 import { bankSplit, bankWorkbook, BANK_COLUMNS } from "../attendance/bank"
 import { rulesSheetHtml, rulesSheetRules } from "../attendance/rules-sheet"
 import { cashLines, cashListHtml } from "../attendance/cash-list"
+import { reportLines, salaryReportHtml } from "../attendance/salary-report"
 import type { MonthRow } from "../attendance/months"
 
 const REPO = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
@@ -129,4 +130,50 @@ test("cash list route and button: CEO/admin only, same months as the bank sheet"
   assert.match(bankRoute, /loadPayout\(/)
   const ui = fs.readFileSync(path.join(REPO, "components/attendance/salaries.tsx"), "utf8")
   assert.match(ui, /\/api\/hr\/attendance\/cash\?month=/)
+})
+
+// owner 2026-12-30: the full salaries report shows the base salary, the bonus, the deductions and the dates
+test("salaries report: every worker with basic, bonus, deductions, net and dates; totals for those with a salary", () => {
+  const lines = (l: [string, number][]) => l.map(([key, amount]) => ({ key, amount })) as any
+  const a = row(1, "approved", 5150)
+  a.draft!.lines = lines([["basic", 5000], ["allowances", 500], ["absence", -166.67], ["lateness", 0], ["extra_workday", 150], ["bonus", 300], ["insurance", -400], ["tax", -100], ["other", 0], ["adjust", 200], ["advance", -333.33]])
+  a.approvedAt = "2026-12-28T22:30:00Z" // 29/12 in Cairo
+  const b = row(2, "draft", 2000)
+  b.draft!.lines = lines([["basic", 2000], ["adjust", -50], ["bonus", 50]])
+  b.draft!.flags = ["part_period"]
+  b.draft!.employedDays = 12
+  b.name = "عامل <ثان>"
+  const c = row(3, "no_salary", null)
+  const r = reportLines([a, b, c])
+  assert.deepEqual(
+    r.map((l) => [l.basic, l.allowances, l.extra, l.bonus, l.deductions, l.advance, l.adjust, l.net, l.approvedOn, l.partDays]),
+    [
+      [5000, 500, 150, 300, 666.67, 333.33, 200, 5150, "2026-12-29", null],
+      [2000, 0, 0, 50, 0, 0, -50, 2000, null, 12],
+      [0, 0, 0, 0, 0, 0, 0, null, null, null],
+    ],
+  )
+  const html = salaryReportHtml({ month: "2026-12", from: "2026-12-01", to: "2026-12-28", rows: [a, b, c], logoUrl: "https://x/images/image.png", today: "2026-12-30" })
+  assert.match(html, /<html lang="ar" dir="rtl">/)
+  assert.match(html, /كشف الرواتب الشامل/)
+  for (const h of ["الراتب الأساسي", "البدلات", "المكافأة", "الخصومات", "أقساط السلف", "صافي الراتب", "الحالة"]) assert.ok(html.includes(`<th>${h}</th>`), h)
+  assert.match(html, /عن الفترة من ٠١\/١٢\/٢٠٢٦ إلى ٢٨\/١٢\/٢٠٢٦/) // the period
+  assert.match(html, /معتمد<div class="sub">في ٢٩\/١٢\/٢٠٢٦<\/div>/) // the approval day
+  assert.match(html, /عن ١٢ يوماً/) // part month
+  assert.match(html, /مسودة لم تُعتمد/)
+  assert.match(html, /لا يوجد راتب مسجل/)
+  assert.match(html, /تاريخ الطباعة:<\/span><span>٣٠\/١٢\/٢٠٢٦/)
+  assert.match(html, /عامل &lt;ثان&gt;/)
+  assert.doesNotMatch(html, /<ثان>/)
+  assert.match(html, /<td class="n">٧٬٠٠٠٫٠٠<\/td>/) // total basic 5,000 + 2,000
+  assert.match(html, /<td class="n net">٧٬١٥٠٫٠٠<\/td>/) // total net
+  assert.match(html, /يوجد ١ من الرواتب لم تُعتمد بعد/)
+})
+
+test("salaries report route and button: CEO/admin only, every worker of the month", () => {
+  const route = fs.readFileSync(path.join(REPO, "app/api/hr/attendance/report/route.ts"), "utf8")
+  assert.match(route, /attendanceAllowed\(request\)/)
+  assert.match(route, /monthRows\(db, month/)
+  const ui = fs.readFileSync(path.join(REPO, "components/attendance/salaries.tsx"), "utf8")
+  assert.match(ui, /\/api\/hr\/attendance\/report\?month=/)
 })

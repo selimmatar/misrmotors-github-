@@ -104,6 +104,11 @@ function SalaryTable({ data, bar, send, L }: { data: SalariesPayload; bar: React
           </a>
         </Button>
         <Button size="sm" variant="outline" asChild>
+          <a href={`/api/hr/attendance/report?month=${data.month}`} target="_blank" rel="noreferrer">
+            <Printer className="size-4" aria-hidden="true" /> {L("Salaries report (print)", "كشف الرواتب الشامل (طباعة)")}
+          </a>
+        </Button>
+        <Button size="sm" variant="outline" asChild>
           <a href={`/api/hr/attendance/cash?month=${data.month}`} target="_blank" rel="noreferrer">
             <Printer className="size-4" aria-hidden="true" /> {L("Cash pay list (print)", "كشف الصرف النقدي (طباعة)")}
           </a>
