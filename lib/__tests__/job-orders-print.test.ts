@@ -35,20 +35,19 @@ test("the slip has the approved rows and no prices", () => {
   assert.equal((html.match(/أسعار/g) || []).length, 0)
 })
 
-// owner 2026-12-30: a wide technicians line, the customer and the site the same width, the two big boxes the same
-// size with the title on top and evenly spaced writing lines
-test("the slip layout: technicians on their own row, customer and site half each, two equal boxes with 5 lines", () => {
+// owner 2026-12-30: the layout stays as it was; the technicians line takes the space the area boxes leave, the
+// customer and the site are the same width, and the two big boxes are the same size with lines right under the titles
+test("the slip layout: wider technicians line beside the area, customer and site half each, two equal lined boxes", () => {
   const html = jobSlipBookletHtml({ from: 1, to: 1, logoDataUri: LOGO })
   const page = html.split('<section class="a5"')[1]
   assert.match(page, /<div class="g2">\s*<div class="c"><b>العميل:<\/b><span class="l"><\/span><\/div>\s*<div class="c"><b>الفرع\/الموقع:<\/b>/)
-  assert.match(page, /<\/div>\s*<div class="c"><b>الفنيون:<\/b><span class="l"><\/span><\/div>\s*<div class="c"><b>المنطقة:/) // its own full row
-  for (const box of ["العطل الذي وُجد", "الأعمال التي تمت"]) {
-    const m = new RegExp(`<div class="w w[12]"><b>${box}:</b>((?:<span class="ln"></span>)+)</div>`).exec(page)
-    assert.ok(m, box)
-    assert.equal(m![1].match(/class="ln"/g)!.length, 5, box)
-  }
-  assert.match(html, /\.a5 \.w\{flex:1;/) // both boxes take the same share of the page
-  assert.ok(!/flex:5|flex:8|linear-gradient/.test(html)) // no more uneven boxes or lines drawn under the titles
+  assert.match(page, /<div class="tr">\s*<div class="c"><b>الفنيون:<\/b><span class="l"><\/span><\/div>\s*<div class="c"><b>المنطقة:/) // same row
+  assert.match(html, /\.a5 \.tr \.c:first-child\{flex:1;/) // the technicians line stretches
+  assert.match(html, /\.a5 \.tr \.c:last-child\{flex:none\}/) // the area boxes keep their own width
+  assert.match(page, /<div class="w w1"><b>العطل الذي وُجد:<\/b><\/div>\s*<div class="w w2"><b>الأعمال التي تمت:<\/b><\/div>/)
+  assert.match(html, /\.a5 \.w\{flex:1;[^}]*background-position:0 6\.5mm\}/) // equal boxes; the first line sits under the title
+  assert.match(html, /\.a5 \.w b\{display:block;height:6\.5mm;/)
+  assert.ok(!/flex:5|flex:8/.test(html))
 })
 
 const make = () => new FakeDb({ company_settings: [{ setting_key: "job_orders_live", setting_value: "true" }] }) as any
