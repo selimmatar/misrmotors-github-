@@ -5,6 +5,8 @@ import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { useI18n } from "@/lib/i18n-context"
+import { useAppContext } from "@/lib/app-context"
+import { linkedSalesOrderLabels } from "@/lib/po-linked-so"
 import { fill } from "@/lib/i18n-format"
 import { formatDate } from "@/lib/format"
 import { PageHeader } from "@/components/erp/page-header"
@@ -35,6 +37,12 @@ interface GoodsReceipt {
 
 export function GoodsReceiptTrackingModule() {
   const { t, language } = useI18n()
+  const { purchaseOrders, salesOrders } = useAppContext()
+  // the sales order(s) and customer(s) the receipt's purchase order was raised for (owner 2026-12-30)
+  const soOf = (poId: string | undefined) => {
+    const po = purchaseOrders.find((p: any) => String(p.id ?? p.po_id) === String(poId))
+    return po ? linkedSalesOrderLabels(po, salesOrders).join(", ") : ""
+  }
   const [receipts, setReceipts] = useState<GoodsReceipt[]>([])
   const [loading, setLoading] = useState(true)
   const [selectedReceipt, setSelectedReceipt] = useState<GoodsReceipt | null>(null)
@@ -128,6 +136,11 @@ export function GoodsReceiptTrackingModule() {
                     )}
                   </div>
 
+                  {soOf(receipt.poId) && (
+                    <p className="text-sm font-medium text-blue-800 dark:text-blue-300 mb-2">
+                      {t("po.for-sales-order")}: {soOf(receipt.poId)}
+                    </p>
+                  )}
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm mb-3">
                     <div>
                       <span className="text-muted-foreground">{t("po-number")}</span>

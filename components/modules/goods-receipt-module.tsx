@@ -485,7 +485,7 @@ export function GoodsReceiptModule() {
                       </p>
                       {linkedSalesOrderLabels(po, salesOrders).length > 0 && (
                         <p className="text-sm font-medium text-blue-800 dark:text-blue-300">
-                          {t("po.for-sales-order")}: {linkedSalesOrderLabels(po, salesOrders).join("، ")}
+                          {t("po.for-sales-order")}: {linkedSalesOrderLabels(po, salesOrders).join(", ")}
                         </p>
                       )}
                       <p className="text-sm text-muted-foreground">
@@ -645,7 +645,7 @@ export function GoodsReceiptModule() {
             </DialogTitle>
             {selectedPOForPhotos && linkedSalesOrderLabels(selectedPOForPhotos, salesOrders).length > 0 && (
               <p className="text-sm font-medium text-blue-800 dark:text-blue-300">
-                {t("po.for-sales-order")}: {linkedSalesOrderLabels(selectedPOForPhotos, salesOrders).join("، ")}
+                {t("po.for-sales-order")}: {linkedSalesOrderLabels(selectedPOForPhotos, salesOrders).join(", ")}
               </p>
             )}
           </DialogHeader>

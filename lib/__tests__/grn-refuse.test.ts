@@ -80,6 +80,9 @@ test("GR5. the goods receipt screen shows no prices, and names the sales order a
   assert.ok(!/<Money\b/.test(src), "no money amounts")
   assert.ok(!/po\.total|item\.total|gr\.egp-per|common\.egp/.test(src), "no PO total, line total or price per unit")
   assert.equal((src.match(/linkedSalesOrderLabels\((po|selectedPOForPhotos), salesOrders\)/g) || []).length >= 2, true, "on the card and in the receive window")
+  const tracking = readFileSync(join(REPO, "components/modules/goods-receipt-tracking-module.tsx"), "utf8")
+  assert.match(tracking, /linkedSalesOrderLabels\(po, salesOrders\)/, "and on each received GRN")
+  assert.ok(!/<Money\b|unitCost/.test(tracking), "the tracking list shows no prices either")
 })
 
 test("GR6. linkedSalesOrderLabels: each sales order once, with its customer; from the lines or the price request", () => {
