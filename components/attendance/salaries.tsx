@@ -448,6 +448,8 @@ function TeamBonusCard({ data, send, L }: { data: SalariesPayload; send: Send; L
   const [value, setValue] = useState(saved ? String(saved.value) : "")
   const [reason, setReason] = useState(saved?.reason ?? "")
   const [skip, setSkip] = useState<Set<number>>(new Set(saved?.skip ?? []))
+  const ownOf = () => Object.fromEntries(Object.entries(saved?.amounts ?? {}).map(([k, v]) => [k, String(v)]))
+  const [own, setOwn] = useState<Record<string, string>>(ownOf())
   const [open, setOpen] = useState(!!saved)
   const [note, setNote] = useState("")
   useEffect(() => {
@@ -455,16 +457,20 @@ function TeamBonusCard({ data, send, L }: { data: SalariesPayload; send: Send; L
     setValue(saved ? String(saved.value) : "")
     setReason(saved?.reason ?? "")
     setSkip(new Set(saved?.skip ?? []))
+    setOwn(ownOf())
     setOpen(!!saved)
     setNote("")
-  }, [data.month, saved?.kind, saved?.value, saved?.reason, saved?.skip.join(",")])
+  }, [data.month, saved?.kind, saved?.value, saved?.reason, saved?.skip.join(","), JSON.stringify(saved?.amounts ?? {})])
   const v = Number(value)
   const max = kind === "share" ? 300 : 1_000_000
-  const valid = Number.isFinite(v) && v > 0 && v <= max && reason.trim().length > 0
+  // each person's own amount, when one is typed (left empty: the amount above)
+  const amounts = Object.fromEntries(Object.entries(own).filter(([, x]) => x.trim() !== "").map(([k, x]) => [k, Number(x)]))
+  const ownValid = Object.values(amounts).every((n) => Number.isFinite(n) && n > 0 && n <= max)
+  const valid = Number.isFinite(v) && v > 0 && v <= max && reason.trim().length > 0 && ownValid
   const approved = people.filter((r) => r.status === "approved")
   const given = people.filter((r) => r.status === "draft" && !skip.has(r.employeeId)).length
   const save = async (remove: boolean) => {
-    const r = await send({ action: "set_team_bonus", month: data.month, kind, value: remove ? 0 : v, reason: remove ? "" : reason.trim(), skip: Array.from(skip) })
+    const r = await send({ action: "set_team_bonus", month: data.month, kind, value: remove ? 0 : v, reason: remove ? "" : reason.trim(), skip: Array.from(skip), amounts: remove ? {} : amounts })
     if (r?.ok)
       setNote(
         !remove && r.approved
@@ -508,6 +514,7 @@ function TeamBonusCard({ data, send, L }: { data: SalariesPayload; send: Send; L
       <div className="space-y-1">
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-bold">{L(`Who gets it (${given} of ${people.length})`, `من يحصل عليها (${given} من ${people.length})`)}</span>
+          <span className="text-muted-foreground">{L("A different amount for someone: type it in their box.", "مبلغ مختلف لشخص: اكتبه في الخانة بجوار اسمه.")}</span>
           <button type="button" className="underline" onClick={() => setSkip(new Set())}>
             {L("Tick all", "تحديد الكل")}
           </button>
@@ -535,6 +542,17 @@ function TeamBonusCard({ data, send, L }: { data: SalariesPayload; send: Send; L
                   />
                   {r.name}
                   {done && <span className="text-xs">{L("(approved — reopen to add)", "(معتمد — أعِد فتحه للإضافة)")}</span>}
+                  {!done && !skip.has(r.employeeId) && (
+                    <Input
+                      dir="ltr"
+                      inputMode="decimal"
+                      value={own[String(r.employeeId)] ?? ""}
+                      onChange={(e) => setOwn({ ...own, [String(r.employeeId)]: e.target.value })}
+                      placeholder={value || "—"}
+                      className="ms-auto h-8 w-24 tabular-nums"
+                      aria-label={L(`Own ${kind === "share" ? "share (%)" : "amount (EGP)"} for ${r.name}`, `${kind === "share" ? "نسبة" : "مبلغ"} خاص بـ ${r.name}`)}
+                    />
+                  )}
                 </label>
               </li>
             )

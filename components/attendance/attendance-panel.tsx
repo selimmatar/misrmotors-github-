@@ -76,6 +76,7 @@ const ERR: Record<string, [string, string]> = {
   value: ["Check the bonus: an amount up to 1,000,000 EGP or a share up to 300%.", "راجع المكافأة: مبلغ حتى ١٬٠٠٠٬٠٠٠ جنيه أو نسبة حتى ٣٠٠٪."],
   kind: ["Choose a fixed amount or a share of the salary.", "اختر مبلغاً ثابتاً أو نسبة من الراتب."],
   skip: ["Check the list of people.", "راجع قائمة الأشخاص."],
+  amounts: ["Check the amounts typed next to the names.", "راجع المبالغ المكتوبة بجوار الأسماء."],
   days: ["Days: a whole or half number.", "الأيام: عدد صحيح أو نصف."],
   year: ["Check the year.", "راجع السنة."],
   casual_year: ["Casual leave: 7 days a year are used up.", "الإجازة العارضة: انتهت الأيام السبعة لهذه السنة."],
