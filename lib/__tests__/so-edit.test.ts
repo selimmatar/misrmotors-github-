@@ -255,7 +255,9 @@ test("R4. screens: the edit dialog frees a fully returned line; the new-DP scree
   assert.match(dialog, /item\.itemType === "stock" && fixedItem \?/)
   assert.equal((dialog.match(/disabled=\{fixedItem\}/g) || []).length, 2)
   const so = src("components/modules/sales-order-module.tsx")
-  assert.equal((so.match(/\(Number\(dpItem\.quantity\) \|\| 0\) - \(Number\(dpItem\.returnedQuantity\) \|\| 0\)/g) || []).length, 2)
+  // the window and its save share one rule (lib/dp-requests.ts lineRemaining, 2026-12-30): a returned quantity is free again
+  assert.equal((so.match(/lineRemaining\(item, existingDPsForSO\)/g) || []).length, 2)
+  assert.match(src("lib/dp-requests.ts"), /Math\.max\(0, num\(dpItem\.quantity\) - num\(dpItem\.returnedQuantity\)\)/)
   assert.match(so, /"out_for_delivery", "shipped"\]/)
   const route = src("app/api/sales-orders/route.ts")
   assert.match(route, /if \(permit\.status === "REJECTED"\) continue/)
