@@ -91,12 +91,14 @@ export const ROLE_MODULES: Record<UserRole, NavItem[]> = {
     { id: "system-health", label: "module.system-health", icon: Activity },
   ],
   // Accountant (owner request, 2026-11-14): no dashboard, analytics, balance, pricing review, costing settings,
-  // payment schedule or maintenance invoices.
+  // payment schedule or maintenance invoices. Goods receipt added (owner 2026-12-30: "accountant should see the goods
+  // receipt tab and should be able to take action").
   accountant: [
     { id: "accountant-home", label: "module.accountant-home", icon: Home },
     { id: "approve-sales-orders", label: "module.approve-sales-orders", icon: CheckSquare },
     { id: "sales-orders", label: "module.sales-orders", icon: TrendingUp },
     { id: "purchase-orders", label: "module.purchase-orders", icon: ShoppingCart },
+    { id: "goods-receipt", label: "module.goods-receipt", icon: Package },
     { id: "accounts-payable", label: "module.accounts-payable", icon: CreditCard },
     { id: "accounts-receivable", label: "module.accounts-receivable", icon: DollarSign },
     { id: "customers", label: "module.customers", icon: Users },

@@ -8,12 +8,12 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { useAppContext } from "@/lib/app-context"
+import { linkedSalesOrderLabels } from "@/lib/po-linked-so"
 import { useI18n } from "@/lib/i18n-context"
 import { fill } from "@/lib/i18n-format"
 import { formatDate } from "@/lib/format"
 import { PageHeader } from "@/components/erp/page-header"
 import { StatusBadge } from "@/components/erp/status-badge"
-import { Money } from "@/components/erp/money"
 import { DocNumberField, manualNumberValue } from "@/components/erp/doc-number-field"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
@@ -95,7 +95,7 @@ async function loadReceivedByItem(poId: string): Promise<Record<string, number>>
 
 export function GoodsReceiptModule() {
   const { t, formatNumber, language } = useI18n()
-  const { purchaseOrders, updatePurchaseOrder, products, suppliers, loadData, user, warehouses: warehousesFromContext } = useAppContext()
+  const { purchaseOrders, updatePurchaseOrder, products, suppliers, salesOrders, loadData, user, warehouses: warehousesFromContext } = useAppContext()
 
   const [showRejectModal, setShowRejectModal] = useState(false)
   const [selectedPOForRejection, setSelectedPOForRejection] = useState<any>(null)
@@ -483,6 +483,11 @@ export function GoodsReceiptModule() {
                       <p className="text-sm text-muted-foreground mt-1">
                         {t("gr.supplier")}: {getSupplierName(po.supplierId)}
                       </p>
+                      {linkedSalesOrderLabels(po, salesOrders).length > 0 && (
+                        <p className="text-sm font-medium text-blue-800 dark:text-blue-300">
+                          {t("po.for-sales-order")}: {linkedSalesOrderLabels(po, salesOrders).join("، ")}
+                        </p>
+                      )}
                       <p className="text-sm text-muted-foreground">
                         {t("gr.order-date")}: {po.orderDate} | {t("gr.expected")}: {po.deliveryDate || t("gr.tbd")}
                       </p>
@@ -511,12 +516,7 @@ export function GoodsReceiptModule() {
                       </div>
                     </div>
                     <div className="text-end">
-                      <p className="text-2xl font-bold">
-                        <Money value={po.total} /> {t("common.egp-2")}
-                      </p>
-                      <div className="mt-1">
-                        <StatusBadge status={po.status} label={t(`po.status.${po.status}`)} />
-                      </div>
+                      <StatusBadge status={po.status} label={t(`po.status.${po.status}`)} />
                     </div>
                   </div>
                 </CardHeader>
@@ -536,8 +536,7 @@ export function GoodsReceiptModule() {
                               <div>
                                 <p className="font-medium text-sm">{item.productName}</p>
                                 <p className="text-xs text-muted-foreground">
-                                  {t("field.quantity")}: {formatNumber(left)} {t("gr.units")} @{" "}
-                                  <Money value={item.unitPrice} /> {t("gr.egp-per")}{t("gr.unit")}
+                                  {t("field.quantity")}: {formatNumber(left)} {t("gr.units")}
                                 </p>
                                 {received > 0 && (
                                   <p className="text-xs text-amber-800 dark:text-amber-300">
@@ -545,9 +544,6 @@ export function GoodsReceiptModule() {
                                   </p>
                                 )}
                               </div>
-                              <p className="font-semibold text-sm">
-                                <Money value={received > 0 ? Math.round(left * (Number(item.unitPrice) || 0) * 100) / 100 : item.total} /> {t("common.egp-2")}
-                              </p>
                             </div>
                           )
                         })}
@@ -647,6 +643,11 @@ export function GoodsReceiptModule() {
               <Package className="w-5 h-5" />
               {t("gr.receive-po")} - {selectedPOForPhotos?.poNumber}
             </DialogTitle>
+            {selectedPOForPhotos && linkedSalesOrderLabels(selectedPOForPhotos, salesOrders).length > 0 && (
+              <p className="text-sm font-medium text-blue-800 dark:text-blue-300">
+                {t("po.for-sales-order")}: {linkedSalesOrderLabels(selectedPOForPhotos, salesOrders).join("، ")}
+              </p>
+            )}
           </DialogHeader>
           <div className="space-y-4 py-4">
             <p className="text-sm text-muted-foreground">{t("gr.receive-po-description")}</p>

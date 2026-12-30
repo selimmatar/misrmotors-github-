@@ -61,7 +61,8 @@ export const RULES: Rule[] = [
   rule("/api/po-requests", ALL, ["sales-rep", "po-rep", "accountant"]),
   rule("/api/po-requests/read-prices", PURCHASING, PURCHASING),
   rule("/api/purchase-orders", PO_READERS, PURCHASING),
-  rule("/api/goods-receipts", PO_READERS, ["warehouse-rep"]),
+  // the accountant receives and refuses deliveries too (owner 2026-12-30)
+  rule("/api/goods-receipts", PO_READERS, ["warehouse-rep", "accountant"]),
   // Delivery
   rule("/api/delivery-permits", ALL, ["sales-rep", "accountant", "warehouse-rep", "shipment"]),
   rule("/api/delivery-permits/upload", ALL, ALL),

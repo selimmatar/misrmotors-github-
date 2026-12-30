@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { FakeDb } from "./fake-db"
 import { allows, ruleFor } from "../auth/permissions"
+import { linkedSalesOrderLabels } from "../po-linked-so"
 import * as refuseRoute from "../../app/api/goods-receipts/refuse/route"
 
 const REPO = process.env.REPO_ROOT || process.cwd()
@@ -57,6 +58,10 @@ test("GR3. the warehouse may refuse (goods-receipts rule); sales may not", () =>
   const rule = ruleFor("/api/goods-receipts/refuse")!
   assert.equal(allows(rule, "POST", ["warehouse-rep"] as any), true)
   assert.equal(allows(rule, "POST", ["sales-rep"] as any), false)
+  // owner 2026-12-30: the accountant sees the goods receipt tab and may receive and refuse
+  assert.equal(allows(rule, "POST", ["accountant"] as any), true)
+  assert.equal(allows(ruleFor("/api/goods-receipts")!, "POST", ["accountant"] as any), true)
+  assert.equal(allows(ruleFor("/api/goods-receipts")!, "POST", ["po-rep"] as any), false)
 })
 
 test("GR4. the screen calls the refuse route and reports failures; the card shows only what is still to come", () => {
@@ -66,4 +71,25 @@ test("GR4. the screen calls the refuse route and reports failures; the card show
   assert.match(src, /if \(!res\.ok\) \{\s*alert\(fill\(t\("gr\.refuse-failed"\)/)
   assert.match(src, /const left = Math\.max\(0, ordered - received\)\s*if \(received > 0 && left <= 0\) return null/)
   assert.match(src, /setReceivedVersion\(\(v\) => v \+ 1\)/, "refreshed after receiving")
+})
+
+// owner 2026-12-30: "prices should be removed from goods receipt, and if this grn was made for a certain sales order,
+// the sales order and customer name should be mentioned"
+test("GR5. the goods receipt screen shows no prices, and names the sales order and customer", () => {
+  const src = readFileSync(join(REPO, "components/modules/goods-receipt-module.tsx"), "utf8")
+  assert.ok(!/<Money\b/.test(src), "no money amounts")
+  assert.ok(!/po\.total|item\.total|gr\.egp-per|common\.egp/.test(src), "no PO total, line total or price per unit")
+  assert.equal((src.match(/linkedSalesOrderLabels\((po|selectedPOForPhotos), salesOrders\)/g) || []).length >= 2, true, "on the card and in the receive window")
+})
+
+test("GR6. linkedSalesOrderLabels: each sales order once, with its customer; from the lines or the price request", () => {
+  const sos = [
+    { id: "5", soNumber: "SO-0005", customerName: "Customer A" },
+    { id: "9", soNumber: "SO-0009", customerName: "" },
+  ]
+  assert.deepEqual(linkedSalesOrderLabels({ items: [{ sourceSoId: "5" }, { sourceSoId: "5" }, { sourceSoId: "" }] }, sos), ["SO-0005 · Customer A"])
+  assert.deepEqual(linkedSalesOrderLabels({ items: [{ source_so_id: 9 }], poRequestSoId: "5" }, sos), ["SO-0009", "SO-0005 · Customer A"])
+  assert.deepEqual(linkedSalesOrderLabels({ items: [{ sourceSoId: "77" }] }, sos), [], "an order not in the list is left out")
+  assert.deepEqual(linkedSalesOrderLabels({ items: [] }, sos), [])
+  assert.deepEqual(linkedSalesOrderLabels(undefined, sos), [])
 })

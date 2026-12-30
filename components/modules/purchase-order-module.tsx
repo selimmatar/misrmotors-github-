@@ -41,6 +41,7 @@ import {
   Pencil,
 } from "lucide-react"
 import type { PurchaseOrder, UserRole, PaymentDetails, PaymentType } from "@/lib/types"
+import { linkedSalesOrderLabels } from "@/lib/po-linked-so"
 import { useAppContext } from "@/lib/app-context"
 import { takeDocumentFor } from "@/lib/open-document"
 import { PoLineStatusBadge, usePoLineStatuses } from "@/components/purchase-order/po-line-status"
@@ -259,18 +260,7 @@ export function PurchaseOrderModule({ userRole = "accountant" }: PurchaseOrderMo
   }
 
   // Internal only: which sales order(s) and customer(s) this PO was raised for
-  const getLinkedSalesOrders = (order: any): string => {
-    // Lines raised from Missing Items carry their SO; a PO made from a price request gets it from the PR.
-    const ids = [...new Set([...(order.items || []).map((i: any) => i.sourceSoId ?? i.source_so_id), order.poRequestSoId].filter(Boolean).map(String))]
-    return ids
-      .map((id) => {
-        const so = (salesOrders || []).find((s: any) => s.id?.toString() === id || s.soId?.toString() === id)
-        if (!so) return ""
-        return [so.soNumber || so.so_number, so.customerName].filter(Boolean).join(" · ")
-      })
-      .filter(Boolean)
-      .join(", ")
-  }
+  const getLinkedSalesOrders = (order: any): string => linkedSalesOrderLabels(order, salesOrders).join(", ")
 
   const getProductName = (productId: string) => {
     return products.find((p) => p.id === productId)?.productName || "Unknown"
