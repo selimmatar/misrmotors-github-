@@ -387,3 +387,22 @@ test("reads are ordered; screens have drag, up / down buttons and the search box
   assert.match(sql, /drop trigger if exists/)
   assert.doesNotMatch(sql, /\bdrop (table|column)\b/i)
 })
+
+// owner 2026-12-30: "when creating a new sales order i see manyyyyyy fields i want to minimize them": the boxes almost
+// never filled in (of 46 quotations) sit under a closed "More details"; nothing is removed and the paper prints as before
+test("the quotation form keeps the rarely used boxes under a closed More details", () => {
+  const { readFileSync } = require("node:fs") as typeof import("node:fs")
+  const root = process.env.REPO_ROOT || process.cwd()
+  const src = readFileSync(`${root}/components/modules/sales-quotation-module.tsx`, "utf8")
+  const start = src.indexOf("{showMoreDetails && (")
+  assert.ok(start > 0, "the More details section")
+  assert.match(src, /const \[showMoreDetails, setShowMoreDetails\] = useState\(false\)/)
+  const hidden = src.slice(start, src.indexOf("{/* Quotation Items Card */}"))
+  const before = src.slice(0, start)
+  for (const id of ["addressedTo", "validityDays", "sq-manual-number", "quotationRequestNumber", "departmentName", "receiverName", "soType", "orderDate", "deliveryDate"]) {
+    assert.ok(hidden.includes(`"${id}"`), `${id} is under More details`)
+    assert.ok(!before.includes(`id="${id}"`), `${id} is not shown before it`)
+  }
+  for (const id of ["customerName", "customerPhone", "customerEmail", "customerAddress", "deliveryAddress", "deliveryContactName", "deliveryContactPhone"])
+    assert.ok(before.includes(`id="${id}"`), `${id} stays in view`)
+})

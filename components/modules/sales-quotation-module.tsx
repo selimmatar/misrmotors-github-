@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
-import { Trash2, FileText, Printer, Package, Upload, UserPlus, FileClock, Plus, Camera } from "lucide-react"
+import { Trash2, FileText, Printer, Package, Upload, UserPlus, FileClock, Plus, Camera, ChevronDown } from "lucide-react"
 import { useAppContext } from "@/lib/app-context"
 import { cn } from "@/lib/utils"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -153,6 +153,7 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
   const [deliveryContactPhone, setDeliveryContactPhone] = useState("")
   const [soType, setSoType] = useState("EQUIPMENT")
   const [orderDate, setOrderDate] = useState(new Date().toISOString().split("T")[0])
+  const [showMoreDetails, setShowMoreDetails] = useState(false)
 
   // Payment fields
   const [paymentType, setPaymentType] = useState<PaymentType>("cash")
@@ -1060,6 +1061,20 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
 
   const { subtotal, tax, total } = calculateTotal()
 
+  // how many of the boxes under "More details" hold something other than their start value (shown on the closed button)
+  const today = new Date().toISOString().split("T")[0]
+  const moreDetailsFilled = [
+    addressedTo.trim(),
+    manualNumber.trim(),
+    quotationRequestNumber.trim(),
+    departmentName.trim(),
+    receiverName.trim(),
+    deliveryDate,
+    validityDays !== 30,
+    soType !== "EQUIPMENT",
+    orderDate !== today,
+  ].filter(Boolean).length
+
   const headerActions = (
     <>
       {activeDraftId && (
@@ -1178,17 +1193,6 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="addressedTo">{t("sq.addressed-to")}</Label>
-              <Input
-                id="addressedTo"
-                placeholder={t("sq.addressed-to-placeholder")}
-                value={addressedTo}
-                maxLength={200}
-                onChange={(e) => setAddressedTo(e.target.value)}
-              />
-              <p className="text-xs text-muted-foreground">{t("sq.addressed-to-help")}</p>
-            </div>
-            <div className="space-y-2">
               <Label htmlFor="customerPhone">{t("sq.phone-number")}</Label>
               <Input
                 id="customerPhone"
@@ -1216,81 +1220,11 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
                 onChange={(e) => setCustomerAddress(e.target.value)}
               />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="validityDays">{t("quote.validity-days")}</Label>
-              <Input
-                id="validityDays"
-                type="number"
-                min="1"
-                value={validityDays}
-                onChange={(e) => setValidityDays(Number(e.target.value))}
-              />
-            </div>
-            <DocNumberField id="sq-manual-number" value={manualNumber} onChange={setManualNumber} />
-            <div className="space-y-2">
-              <Label htmlFor="quotationRequestNumber">{t("sq.quotation-request-number")}</Label>
-              <Input
-                id="quotationRequestNumber"
-                placeholder={t("sq.customer-s-quotation-request-reference")}
-                value={quotationRequestNumber}
-                onChange={(e) => setQuotationRequestNumber(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="departmentName">{t("hr.department-name")}</Label>
-              <Input
-                id="departmentName"
-                placeholder={t("sq.department-receiving-the-order")}
-                value={departmentName}
-                onChange={(e) => setDepartmentName(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="receiverName">{t("sq.receiver-name")}</Label>
-              <Input
-                id="receiverName"
-                placeholder={t("sq.person-who-will-receive-the")}
-                value={receiverName}
-                onChange={(e) => setReceiverName(e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="soType">{t("sq.quotation-type")}</Label>
-              <Select value={soType} onValueChange={setSoType}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="EQUIPMENT">{t("so-type.equipment")}</SelectItem>
-                  <SelectItem value="MAINTENANCE" disabled={!isMaintenanceLive()}>{t("common.maintenance")}</SelectItem>
-                  <SelectItem value="SPARE_PARTS">{t("sq.spare-parts")}</SelectItem>
-                  <SelectItem value="SERVICE">{t("sq.service")}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="orderDate">{t("order-date")}</Label>
-              <Input
-                id="orderDate"
-                type="date"
-                value={orderDate}
-                onChange={(e) => setOrderDate(e.target.value)}
-              />
-            </div>
           </div>
 
           <div className="pt-2 border-t">
             <h4 className="text-sm font-medium text-muted-foreground mb-3 mt-3">{t("sq.delivery-details")}</h4>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="deliveryDate">{t("so.delivery-date")}</Label>
-                <Input
-                  id="deliveryDate"
-                  type="date"
-                  value={deliveryDate}
-                  onChange={(e) => setDeliveryDate(e.target.value)}
-                />
-              </div>
               <div className="space-y-2">
                 <Label htmlFor="deliveryAddress">{t("so.delivery-address")}</Label>
                 <Input
@@ -1319,6 +1253,101 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
                 />
               </div>
             </div>
+          </div>
+
+          {/* owner 2026-12-30: "i want to minimize them": boxes almost never filled in (of 46 quotations) stay here, closed;
+              what is filled in still prints as before */}
+          <div className="pt-2 border-t">
+            <Button type="button" variant="ghost" size="sm" className="mt-2 gap-1 px-2" aria-expanded={showMoreDetails} onClick={() => setShowMoreDetails((v) => !v)}>
+              <ChevronDown className={`h-4 w-4 transition-transform ${showMoreDetails ? "rotate-180" : ""}`} />
+              {t("sq.more-details")}
+              {moreDetailsFilled > 0 && <span className="text-xs text-muted-foreground">({fill(t("sq.more-details-filled"), { n: moreDetailsFilled })})</span>}
+            </Button>
+            {showMoreDetails && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-3">
+              <div className="space-y-2">
+                <Label htmlFor="addressedTo">{t("sq.addressed-to")}</Label>
+                <Input
+                  id="addressedTo"
+                  placeholder={t("sq.addressed-to-placeholder")}
+                  value={addressedTo}
+                  maxLength={200}
+                  onChange={(e) => setAddressedTo(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">{t("sq.addressed-to-help")}</p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="validityDays">{t("quote.validity-days")}</Label>
+                <Input
+                  id="validityDays"
+                  type="number"
+                  min="1"
+                  value={validityDays}
+                  onChange={(e) => setValidityDays(Number(e.target.value))}
+                />
+              </div>
+              <DocNumberField id="sq-manual-number" value={manualNumber} onChange={setManualNumber} />
+              <div className="space-y-2">
+                <Label htmlFor="quotationRequestNumber">{t("sq.quotation-request-number")}</Label>
+                <Input
+                  id="quotationRequestNumber"
+                  placeholder={t("sq.customer-s-quotation-request-reference")}
+                  value={quotationRequestNumber}
+                  onChange={(e) => setQuotationRequestNumber(e.target.value)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="departmentName">{t("hr.department-name")}</Label>
+                <Input
+                  id="departmentName"
+                  placeholder={t("sq.department-receiving-the-order")}
+                  value={departmentName}
+                  onChange={(e) => setDepartmentName(e.target.value)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="receiverName">{t("sq.receiver-name")}</Label>
+                <Input
+                  id="receiverName"
+                  placeholder={t("sq.person-who-will-receive-the")}
+                  value={receiverName}
+                  onChange={(e) => setReceiverName(e.target.value)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="soType">{t("sq.quotation-type")}</Label>
+                <Select value={soType} onValueChange={setSoType}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="EQUIPMENT">{t("so-type.equipment")}</SelectItem>
+                    <SelectItem value="MAINTENANCE" disabled={!isMaintenanceLive()}>{t("common.maintenance")}</SelectItem>
+                    <SelectItem value="SPARE_PARTS">{t("sq.spare-parts")}</SelectItem>
+                    <SelectItem value="SERVICE">{t("sq.service")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="orderDate">{t("order-date")}</Label>
+                <Input
+                  id="orderDate"
+                  type="date"
+                  value={orderDate}
+                  onChange={(e) => setOrderDate(e.target.value)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="deliveryDate">{t("so.delivery-date")}</Label>
+                <Input
+                  id="deliveryDate"
+                  type="date"
+                  value={deliveryDate}
+                  onChange={(e) => setDeliveryDate(e.target.value)}
+                />
+              </div>
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>
