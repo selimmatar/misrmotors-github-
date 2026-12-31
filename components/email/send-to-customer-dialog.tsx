@@ -3,6 +3,8 @@
 // "Send to customer" (owner request 2026-11-27): the window behind the Send button of a quotation or a sales order.
 // Shows who the e-mail will go to (the customer's purchasing contact and main e-mail, editable) and earlier sends.
 // Nothing is sent until the person presses Send. The document goes as a PDF (POST /api/document-email).
+// A sales order also offers "Everything for this order" (2026-12-31): the order, its invoices, their e-invoices and the
+// signed delivery permits in one e-mail (/api/document-email/everything), with the list of what goes shown first.
 import { useEffect, useState } from "react"
 import { Mail, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -13,6 +15,7 @@ import { useI18n } from "@/lib/i18n-context"
 import { fill } from "@/lib/i18n-format"
 import { formatDateTime } from "@/lib/format"
 import type { DocEmailView, DocKind } from "@/lib/email/document-email"
+import type { OrderPackView } from "@/lib/email/order-pack"
 
 export function SendToCustomerButton(props: { kind: DocKind; id: number | string; size?: "sm" | "default"; className?: string }) {
   const { t } = useI18n()
@@ -30,7 +33,9 @@ export function SendToCustomerButton(props: { kind: DocKind; id: number | string
 
 export function SendToCustomerDialog(props: { kind: DocKind; id: number | string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t, language } = useI18n()
-  const [view, setView] = useState<DocEmailView | null>(null)
+  const [view, setView] = useState<(DocEmailView & Partial<Pick<OrderPackView, "invoices" | "permits">>) | null>(null)
+  const [mode, setMode] = useState<"one" | "all">("one")
+  const all = props.kind === "sales-order" && mode === "all"
   const [to, setTo] = useState("")
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
@@ -42,12 +47,14 @@ export function SendToCustomerDialog(props: { kind: DocKind; id: number | string
     let live = true
     setLoading(true)
     setMessage(null)
-    fetch(`/api/document-email?kind=${props.kind}&id=${encodeURIComponent(String(props.id))}`)
+    setView(null)
+    const id = encodeURIComponent(String(props.id))
+    fetch(all ? `/api/document-email/everything?id=${id}` : `/api/document-email?kind=${props.kind}&id=${id}`)
       .then(async (r) => {
         const body = await r.json().catch(() => null)
         if (!live) return
         if (!r.ok || !body) {
-          setMessage({ text: t("send.load-failed"), ok: false })
+          setMessage({ text: r.status === 403 && all ? t("send.all-not-allowed") : t("send.load-failed"), ok: false })
           return
         }
         setView(body)
@@ -58,7 +65,7 @@ export function SendToCustomerDialog(props: { kind: DocKind; id: number | string
     return () => {
       live = false
     }
-  }, [props.open, props.kind, props.id, t])
+  }, [props.open, props.kind, props.id, all, t])
 
   const sentBefore = (view?.history || []).some((h) => h.status === "sent")
 
@@ -71,14 +78,15 @@ export function SendToCustomerDialog(props: { kind: DocKind; id: number | string
     setSending(true)
     setMessage(null)
     try {
-      const r = await fetch("/api/document-email", {
+      const r = await fetch(all ? "/api/document-email/everything" : "/api/document-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind: props.kind, id: Number(props.id), to }),
+        body: JSON.stringify(all ? { id: Number(props.id), to } : { kind: props.kind, id: Number(props.id), to }),
       })
       const body = await r.json().catch(() => null)
       if (body?.email) setView(body.email)
-      if (r.ok && body?.status === "sent") setMessage({ text: fill(t("send.sent"), { to: (body.to || []).join(", ") }), ok: true })
+      const linked = Array.isArray(body?.linked) && body.linked.length ? ` ${fill(t("send.all-linked"), { n: body.linked.length })}` : ""
+      if (r.ok && body?.status === "sent") setMessage({ text: fill(t("send.sent"), { to: (body.to || []).join(", ") }) + linked, ok: true })
       else setMessage({ text: (ar ? body?.errorAr : body?.error) || body?.error || t("send.failed"), ok: false })
     } catch {
       setMessage({ text: t("send.failed"), ok: false })
@@ -87,14 +95,24 @@ export function SendToCustomerDialog(props: { kind: DocKind; id: number | string
     }
   }
 
-  const title = props.kind === "quotation" ? t("send.title-quotation") : t("send.title-sales-order")
+  const title = props.kind === "quotation" ? t("send.title-quotation") : all ? t("send.title-all") : t("send.title-sales-order")
+  const description = all ? "send.all-description" : "send.description"
   return (
     <Dialog open={props.open} onOpenChange={(o) => !sending && props.onOpenChange(o)}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{view ? `${title} ${view.number}` : title}</DialogTitle>
-          <DialogDescription>{view?.customerName ? fill(t("send.description"), { customer: view.customerName }) : t("send.description-plain")}</DialogDescription>
+          <DialogDescription>{view?.customerName ? fill(t(description), { customer: view.customerName }) : t("send.description-plain")}</DialogDescription>
         </DialogHeader>
+        {props.kind === "sales-order" && (
+          <div className="flex flex-wrap gap-2" role="group" aria-label={t("send.title-sales-order")}>
+            {(["one", "all"] as const).map((m) => (
+              <Button key={m} type="button" size="sm" variant={mode === m ? "default" : "outline"} aria-pressed={mode === m} disabled={sending} onClick={() => setMode(m)}>
+                {t(m === "one" ? "send.mode-one" : "send.mode-all")}
+              </Button>
+            ))}
+          </div>
+        )}
         {loading ? (
           <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin" /></div>
         ) : (
@@ -104,9 +122,9 @@ export function SendToCustomerDialog(props: { kind: DocKind; id: number | string
             <div className="space-y-1">
               <Label htmlFor="send-to">{t("send.to")}</Label>
               <Input id="send-to" dir="ltr" value={to} onChange={(e) => setTo(e.target.value)} placeholder="purchasing@example.com, info@example.com" />
-              <p className="text-xs text-muted-foreground">{view && !view.suggested.length ? t("send.no-suggested") : t("send.to-hint")}</p>
+              <p className="text-xs text-muted-foreground">{view && !view.suggested.length ? t("send.no-suggested") : t(all ? "send.all-to-hint" : "send.to-hint")}</p>
             </div>
-            <p className="text-xs text-muted-foreground">{t("send.pdf-note")}</p>
+            {all && view ? <PackContents view={view} /> : <p className="text-xs text-muted-foreground">{t("send.pdf-note")}</p>}
             {view && view.history.length > 0 && (
               <div className="space-y-1">
                 <p className="text-sm font-medium">{t("send.history")}</p>
@@ -137,5 +155,32 @@ export function SendToCustomerDialog(props: { kind: DocKind; id: number | string
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** "Everything for this order": what goes, and what is left out (and why), before Send is pressed. */
+function PackContents({ view }: { view: { number: string } & Partial<Pick<OrderPackView, "invoices" | "permits">> }) {
+  const { t } = useI18n()
+  const muted = "text-muted-foreground"
+  const invoices = view.invoices || []
+  return (
+    <div className="space-y-1">
+      <p className="text-sm font-medium">{t("send.all-contents")}</p>
+      <ul className="text-xs space-y-1 max-h-40 overflow-y-auto">
+        <li>{fill(t("send.all-so"), { no: view.number })}</li>
+        {invoices.map((i) => (
+          <li key={`i-${i.number}`} className={i.eInvoice === "reversed" ? muted : ""}>
+            {fill(t(i.eInvoice === "issued" ? "send.all-inv-issued" : i.eInvoice === "reversed" ? "send.all-inv-reversed" : "send.all-inv-not-issued"), { no: i.number })}
+          </li>
+        ))}
+        {!invoices.length && <li className={muted}>{t("send.all-no-invoices")}</li>}
+        {(view.permits || []).map((p) => (
+          <li key={`p-${p.number}`} className={p.signed ? "" : muted}>
+            {fill(t(p.signed ? "send.all-dp-signed" : "send.all-dp-unsigned"), { no: p.number })}
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs text-muted-foreground">{t("send.all-note")}</p>
+    </div>
   )
 }

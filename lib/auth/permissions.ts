@@ -52,6 +52,8 @@ export const RULES: Rule[] = [
   rule("/api/quotations", ALL, SALES),
   // "Send to customer" for quotations and sales orders (owner request 2026-11-27): sales send, everyone sees the history
   rule("/api/document-email", ALL, SALES),
+  // "Send everything" of a sales order carries its invoices and e-invoices: the people who e-mail invoices (2026-12-31)
+  rule("/api/document-email/everything", ACCOUNTANT, ACCOUNTANT),
   rule("/api/notes", ALL, ALL),
   rule("/api/sales-orders", ALL, SALES),
   rule("/api/sales-orders/overview/profit", ONLY_TOP, ONLY_TOP),

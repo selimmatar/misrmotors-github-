@@ -34,6 +34,33 @@ export const urlToPdf: UrlToPdf = async (url) => {
   }
 }
 
+/**
+ * Several pages with ONE browser (the sales order's "Send everything", 2026-12-31): starting Chromium for each PDF
+ * would use up the time a send may take. The browser opens on the first page; close() ends it (safe to call twice).
+ */
+export function pdfSession(): { toPdf: UrlToPdf; close: () => Promise<void> } {
+  let browser: any = null
+  return {
+    toPdf: async (url) => {
+      browser = browser || (await launch())
+      const page = await browser.newPage()
+      try {
+        const res = await page.goto(url, { waitUntil: "networkidle0", timeout: 45_000 })
+        if (!res || !res.ok()) throw new Error(`The document page did not open (${res ? res.status() : "no answer"})`)
+        await page.evaluate(() => (document as any).fonts?.ready)
+        return Buffer.from(await page.pdf({ format: "A4", printBackground: true, preferCSSPageSize: true }))
+      } finally {
+        await page.close().catch(() => undefined)
+      }
+    },
+    close: async () => {
+      const b = browser
+      browser = null
+      if (b) await b.close().catch(() => undefined)
+    },
+  }
+}
+
 /** A ready HTML page (built by the app, never by a user) as an A4 PDF: the chat's "Download PDF" (2026-12-04). */
 export async function htmlToPdf(html: string): Promise<Buffer> {
   const browser = await launch()
