@@ -1,33 +1,7 @@
-import { createServerClient, createAdminClient } from "@/lib/supabase/server"
+import { createAdminClient } from "@/lib/supabase/server"
 import { NextResponse } from "next/server"
 
 export const dynamic = "force-dynamic"
-
-// Helper function to check if user is CEO
-async function checkCEOAccess(): Promise<{ isCEO: boolean; userId?: string; error?: string }> {
-  try {
-    const supabase = await createServerClient()
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-    
-    if (authError || !user) {
-      return { isCEO: false, error: "Unauthorized - Not authenticated" }
-    }
-    
-    const { data: userData } = await supabase
-      .from("users")
-      .select("role")
-      .eq("id", user.id)
-      .single()
-    
-    if (userData?.role !== "ceo") {
-      return { isCEO: false, error: "Forbidden - Only CEO can manage maintenance" }
-    }
-    
-    return { isCEO: true, userId: user.id }
-  } catch (error) {
-    return { isCEO: false, error: "Authentication error" }
-  }
-}
 
 export async function GET(request: Request) {
   try {

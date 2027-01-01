@@ -215,3 +215,11 @@ test("PT9 no printed paper leaves room for the browser's own header and footer l
   }
   assert.deepEqual(bad, [], "each @page keeps its top and bottom margin at 0 (use pageCss)")
 })
+
+test("PT10 no service keeps the old one-column CEO check (it read users.id and the single role; lib/auth/ceo-login.ts is the right one)", () => {
+  const root = process.env.REPO_ROOT || process.cwd()
+  for (const f of ["app/api/maintenance/work-orders/route.ts", "app/api/maintenance/reports/route.ts", "app/api/hr/compensation/route.ts", "app/api/hr/salary-payments/route.ts"]) {
+    const src = fs.readFileSync(path.join(root, f), "utf8")
+    assert.doesNotMatch(src, /userData\?\.role !== "ceo"/, f)
+  }
+})
