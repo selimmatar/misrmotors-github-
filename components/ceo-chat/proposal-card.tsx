@@ -140,7 +140,7 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
           {sureParty && !changingParty ? (
             <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
               <span>
-                {t(proposal.kind === "quotation" ? "ceo.pick-found-customer" : "ceo.pick-found-supplier")} <span className="font-semibold text-foreground">{partyName}</span>
+                {t(proposal.kind === "quotation" ? "ceo.pick-found-customer" : "ceo.pick-found-supplier")} <bdi className="font-semibold text-foreground">{partyName}</bdi>
               </span>
               {state.kind === "open" || state.kind === "failed" ? (
                 <button type="button" className="text-link underline underline-offset-2 max-md:min-h-11" onClick={() => setChangingParty(true)}>

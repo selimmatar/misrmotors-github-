@@ -92,7 +92,7 @@ export function PartyPicker({
           disabled={disabled}
           className={cn("w-full justify-between font-normal max-md:min-h-11", !value && "border-amber-600 text-amber-800 dark:text-amber-300")}
         >
-          <span className="truncate">{label}</span>
+          <bdi className="truncate">{label}</bdi>
           <ChevronsUpDown className="ms-2 size-4 shrink-0 opacity-60" aria-hidden="true" />
         </Button>
       </PopoverTrigger>
@@ -134,7 +134,7 @@ function Item({ party, on, onPick }: { party: Party; on: boolean; onPick: () => 
   return (
     <CommandItem value={String(party.id)} onSelect={onPick} className="max-md:min-h-11">
       <Check className={cn("size-4", on ? "opacity-100" : "opacity-0")} aria-hidden="true" />
-      <span className="truncate">{party.name}</span>
+      <bdi className="truncate">{party.name}</bdi>
     </CommandItem>
   )
 }
