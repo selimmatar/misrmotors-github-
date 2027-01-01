@@ -30,7 +30,11 @@ async function withOrders(db: any, rows: any[]) {
   const permitIds = [...new Set(rows.map((r) => Number(r.permit_id)).filter(Boolean))]
   const permits = permitIds.length ? (await db.from("delivery_permits").select("permit_id, permit_no").in("permit_id", permitIds)).data || [] : []
   // what each asked item is waiting for, so the accountant is not sent to make a permit that cannot be made yet
-  const readiness = await lineReadiness(db, rows.flatMap((r) => (Array.isArray(r.items) ? r.items.map((i: any) => Number(i?.soItemId)) : [])))
+  // a hint only: if it cannot be read, the items show as before (the permit window still checks)
+  const readiness = await lineReadiness(db, rows.flatMap((r) => (Array.isArray(r.items) ? r.items.map((i: any) => Number(i?.soItemId)) : []))).catch((e) => {
+    console.error("Delivery permit requests: could not read what the items wait for:", e?.message || e)
+    return new Map()
+  })
   const userName = (id: unknown) => {
     const u = users.find((x: any) => Number(x.user_id) === Number(id))
     return u ? String(u.full_name || u.username || "") : null

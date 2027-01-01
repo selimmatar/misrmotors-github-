@@ -168,7 +168,7 @@ const text = {
   dprClosed: ["أُغلق طلب إذن التسليم لأمر البيع {so}.", "Closed the delivery permit request for {so}."],
   dprFailed: ["تعذّر إغلاق الطلب. حاول مرة أخرى.", "Could not close the request. Try again."],
   dprNoPo: ["لا يوجد أمر شراء لهذا الصنف بعد", "Not on a purchase order yet"],
-  dprOnPo: ["في انتظار الاستلام من {po}", "Waiting to be received on {po}"],
+  dprOnPo: ["في انتظار الاستلام من", "Waiting to be received on"],
   dprNothingYet: ["لا يمكن عمل الإذن قبل وصول البضاعة. سيُفعَّل الزر عند استلامها.", "The permit can be made once the goods arrive. The button turns on when they are received."],
 } as const
 

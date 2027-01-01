@@ -37,6 +37,14 @@ export function parseHistory(messages: unknown): Msg[] | null {
       return files.length ? { role, text, files } : { role, text }
     })
     .filter((m) => m.text)
+    // two answers in a row (a card, then the chat's own follow-up question) go to the model as one turn
+    .reduce((out: Msg[], m) => {
+      const last = out[out.length - 1]
+      if (!last || last.role !== m.role) return [...out, m]
+      const files = [...(last.files || []), ...(m.files || [])]
+      out[out.length - 1] = files.length ? { role: m.role, text: `${last.text}\n\n${m.text}`, files } : { role: m.role, text: `${last.text}\n\n${m.text}` }
+      return out
+    }, [])
     .slice(-20)
   // Claude needs the conversation to start with the person, not the assistant.
   while (history.length && history[0].role !== "user") history.shift()

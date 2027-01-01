@@ -290,9 +290,9 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
             <div className="rounded-md border border-amber-600/40 bg-amber-500/10 px-2 py-1 text-amber-900 dark:text-amber-200">
               <p className="font-semibold">{t("ceo.card-dpr-waiting")}</p>
               <ul className="list-disc ps-4">
-                {proposal.waiting.map((w) => (
-                  <li key={w.name}>
-                    {w.name}: {w.pos.length ? fill(t("ceo.card-dpr-on-po"), { po: w.pos.join(", ") }) : t("ceo.card-dpr-no-po")}
+                {proposal.waiting.map((w, i) => (
+                  <li key={i}>
+                    <bdi>{w.name}</bdi>: {w.pos.length ? <>{t("ceo.card-dpr-on-po")} <bdi dir="ltr">{w.pos.join(", ")}</bdi></> : t("ceo.card-dpr-no-po")}
                   </li>
                 ))}
               </ul>

@@ -47,7 +47,13 @@ function RequestRow({ r, lang, onMake, onClosed }: { r: HomeDpRequest; lang: Lan
             {i.name} × <span dir="ltr">{num(i.quantity, lang)}</span>
             {i.ready === false && (
               <span className="block text-xs text-amber-700 dark:text-amber-400">
-                {i.waitingOnPos?.length ? fill(c.dprOnPo, { po: i.waitingOnPos.join("، ") }) : c.dprNoPo}
+                {i.waitingOnPos?.length ? (
+                  <>
+                    {c.dprOnPo} <bdi dir="ltr">{i.waitingOnPos.join(", ")}</bdi>
+                  </>
+                ) : (
+                  c.dprNoPo
+                )}
               </span>
             )}
           </li>

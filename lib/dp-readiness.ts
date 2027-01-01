@@ -2,6 +2,7 @@
 // permits whose items had not arrived, and only found out from an error). A stock line can; an outsourced line can
 // once some of it has been received (owner rule, 2026-11-12). Otherwise it waits for its purchase order, or has none.
 import { receivedByItem } from "./po-edit"
+import { buildSoOverview } from "./so-overview"
 
 export type LineReadiness = { ready: boolean; received: number; pos: string[] }
 
@@ -32,16 +33,13 @@ export async function lineReadiness(db: any, soItemIds: number[]): Promise<Map<n
   return out
 }
 
-/** "2 × Car Lift" for each outsourced line of the order that is on no purchase order yet (owner, 2027-01-02). */
+/**
+ * "2 × Car Lift" for each part of the order that is on no purchase order yet (owner, 2027-01-02). The same rule as the
+ * order overview's "is not on any purchase order" line (lib/so-overview.ts), so the chat and the screen always agree.
+ */
 export async function needsPurchaseOrder(db: any, soId: number): Promise<string[]> {
-  const { data, error } = await db.from("sales_order_items").select("so_item_id, product_id, quantity, outsourced_name").eq("so_id", soId)
-  if (error) throw error
-  const outsourced = (data || []).filter((l: any) => !l.product_id)
-  const ready = await lineReadiness(db, outsourced.map((l: any) => Number(l.so_item_id)))
-  return outsourced
-    .filter((l: any) => {
-      const r = ready.get(Number(l.so_item_id))
-      return !!r && !r.ready && r.pos.length === 0
-    })
-    .map((l: any) => `${Number(l.quantity) || 0} × ${l.outsourced_name || "item"}`)
+  const overview = await buildSoOverview(db, soId)
+  return (overview?.todo || [])
+    .filter((t: any) => t.kind === "no_po")
+    .map((t: any) => `${Number(t.quantity) || 0} × ${t.name || "item"}`)
 }

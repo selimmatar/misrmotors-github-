@@ -498,3 +498,32 @@ test("C9c. a sales order made from the chat with an item to buy on no PO: Confir
   assert.deepEqual(done.body.needsPo, { soNumber: "SO-AI-7", items: ["2 × Car Lift"] })
   assert.match(done.body.message, /SO-AI-7 created\. Needs a purchase order: 2 × Car Lift$/)
 })
+
+test("C9d. after the chat asks for the PO, the user's answer reaches the model with the card line and the question as one answer", async () => {
+  process.env.CLAUDE_API_KEY = "test-key"
+  for (const name of ["grokAPI", "GROQ_API_KEY", "XAI_API_KEY"]) delete process.env[name]
+  seed()
+  const { withCardNotes, askForPo } = await import("../ai/card-notes")
+  const card: any = { kind: "quotation_decision", title: "Approve QT-7" }
+  const needsPo = { soNumber: "SO-AI-7", items: ["2 × Car Lift"] }
+  const history = [
+    { role: "user", content: "approve QT-7, cash, due end of January" },
+    { role: "assistant", content: withCardNotes("Here is the card.", [card], [{ state: "confirmed", message: "Quotation QT-7 approved: sales order SO-AI-7 created. Needs a purchase order: 2 × Car Lift", needsPo }]) },
+    { role: "assistant", content: askForPo(needsPo, "en") },
+    { role: "user", content: "From AMA at 900 each, bank transfer by 15 Jan" },
+  ]
+  const g = fakeClaude([say("Here is the purchase order card.")])
+  try {
+    const r = await chatRoute.POST(new Request("http://test.local/api/ai/ceo-chat", { method: "POST", headers: { "x-mm-roles": "ceo" }, body: JSON.stringify({ messages: history }) }))
+    assert.equal(r.status, 200)
+    assert.match(await r.text(), /purchase order card/)
+    const sent = g.sent[0].messages
+    assert.deepEqual(sent.map((m: any) => m.role), ["user", "assistant", "user"], "roles take turns")
+    const answer = JSON.stringify(sent[1])
+    assert.match(answer, /CONFIRMED by the user and done: .*Needs a purchase order: 2 × Car Lift/)
+    assert.match(answer, /SO-AI-7 needs a purchase order for: 2 × Car Lift\. Which supplier/)
+    assert.match(g.sent[0].system, /you have already asked the user which supplier and at what cost/)
+  } finally {
+    g.restore()
+  }
+})

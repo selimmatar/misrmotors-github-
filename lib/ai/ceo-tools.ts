@@ -630,7 +630,7 @@ async function proposeDpRequest(db: Db, args: any): Promise<Proposal | { error: 
   if (!checked.ok) return { error: checked.error }
   const customer = so.customer_id ? must(await db.from("customers").select("customer_name").eq("customer_id", so.customer_id), "customer")[0]?.customer_name || "" : ""
   // items that cannot go out yet (not received, or on no purchase order): the card and the chat say so before sending
-  const ready = await lineReadiness(db, checked.items.map((i) => i.soItemId))
+  const ready = await lineReadiness(db, checked.items.map((i) => i.soItemId)).catch(() => new Map<number, { ready: boolean; pos: string[] }>())
   const waiting = checked.items.filter((i) => ready.get(i.soItemId)?.ready === false).map((i) => ({ name: i.name, pos: ready.get(i.soItemId)?.pos || [] }))
   return {
     kind: "dp_request",

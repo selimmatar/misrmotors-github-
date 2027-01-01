@@ -347,6 +347,6 @@ test("items not arrived yet (owner 2027-01-02): the accountant's card says what 
   // a sales order made in the chat with items on no PO: the chat asks for the PO at once, in the chat's language
   assert.match(src("app/api/ai/ceo-chat/confirm/route.ts"), /needsPo: \{ soNumber, items: toBuy \}/)
   assert.match(src("components/modules/ceo-chat-assistant.tsx"), /askForPo\(o\.needsPo/)
-  assert.equal(askForPo({ soNumber: "SO-T-1", items: ["2 × Car Lift"] }, "en"), "SO-T-1 needs a purchase order for: 2 × Car Lift. Which supplier, and at what cost? I'll prepare the PO for you to confirm.")
+  assert.equal(askForPo({ soNumber: "SO-T-1", items: ["2 × Car Lift"] }, "en"), "SO-T-1 needs a purchase order for: 2 × Car Lift. Which supplier, and at what cost? And how will we pay (cash, bank transfer, cheque…) and by when? I'll prepare the PO for you to confirm.")
   assert.match(askForPo({ soNumber: "SO-T-1", items: ["2 × Car Lift", "1 × Jack"] }, "ar"), /أمر شراء لـ: 2 × Car Lift، 1 × Jack\. من أي مورد/)
 })

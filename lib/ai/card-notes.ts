@@ -12,8 +12,8 @@ export type NeedsPo = { soNumber: string; items: string[] }
 export function askForPo(n: NeedsPo, lang: "ar" | "en"): string {
   const list = n.items.join(lang === "ar" ? "، " : ", ")
   return lang === "ar"
-    ? `أمر البيع ${n.soNumber} يحتاج أمر شراء لـ: ${list}. من أي مورد، وبأي تكلفة؟ سأجهّز أمر الشراء لتؤكده.`
-    : `${n.soNumber} needs a purchase order for: ${list}. Which supplier, and at what cost? I'll prepare the PO for you to confirm.`
+    ? `أمر البيع ${n.soNumber} يحتاج أمر شراء لـ: ${list}. من أي مورد، وبأي تكلفة؟ وكيف سندفع (نقدًا، تحويل بنكي، شيك…) ومتى؟ سأجهّز أمر الشراء لتؤكده.`
+    : `${n.soNumber} needs a purchase order for: ${list}. Which supplier, and at what cost? And how will we pay (cash, bank transfer, cheque…) and by when? I'll prepare the PO for you to confirm.`
 }
 
 export function withCardNotes(content: string, proposals: Proposal[] | undefined, outcomes: (CardOutcome | undefined)[] | undefined): string {
