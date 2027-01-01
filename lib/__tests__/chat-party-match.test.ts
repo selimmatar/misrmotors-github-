@@ -128,6 +128,50 @@ test("PM5. Confirm: no quotation or purchase order without a picked customer / s
   assert.equal(db.tables.purchase_orders.length, 0)
 })
 
+test("PM5b. a customer changed on the card gets its own saved address, never the first one's; the 24-hour check uses the customer picked", async () => {
+  const db = seed()
+  db.tables.customers.find((c: any) => c.customer_id === 1)!.email = "info@nile.example"
+  db.tables.customers.find((c: any) => c.customer_id === 5)!.email = "sales@ghareeb.example"
+  const card: any = (await runTool(db as any, "propose_quotation", { customer: "Nile Pumps", email_to_customer: true, lines: line }, ceo)).proposal
+  assert.deepEqual([card.customerId, card.sendTo, card.emailPicked], [1, ["info@nile.example"], true])
+  const confirm = (proposal: any) => call(confirmRoute.POST as any, "POST", { proposal })
+  // the person changes the customer to one with no saved address: refused, nothing saved, nothing sent to the first one
+  const none = await confirm({ ...card, customerId: 4, customer: "منصور" })
+  assert.equal(none.status, 400)
+  assert.match(none.body.error, /No e-mail address is saved/)
+  assert.equal(db.tables.sales_quotations.length, 0)
+  // and to a new customer: refused too
+  assert.equal((await confirm({ ...card, customerId: null, customer: "Sphinx Water", newCustomer: true })).status, 400)
+  assert.equal(db.tables.sales_quotations.length, 0)
+  // the 24-hour check runs again for the customer picked on the card
+  db.tables.sales_quotations.push({ id: 90, quotation_number: "QT-2026-000090", customer_id: 5, customer_name: "Ghareeb Trading", subtotal: 1500, created_at: new Date().toISOString() })
+  const dup = await confirm({ ...card, customerId: 5, customer: "Ghareeb Trading" })
+  assert.equal(dup.status, 400)
+  assert.match(dup.body.error, /QT-2026-000090/)
+  assert.equal(db.tables.sales_quotations.length, 1)
+  // changed to a customer with a saved address (and no same offer): saved under it and e-mailed to its own address
+  db.tables.sales_quotations.length = 0
+  db.tables.document_email_log = []
+  db.tables.sales_quotation_items = []
+  const sent: any[] = []
+  const { docEmailDefaults } = await import("../email/document-email")
+  Object.assign(docEmailDefaults, {
+    env: { EMAIL_SMTP_USER: "erp@example.com", EMAIL_SMTP_PASS: "abcd efgh ijkl mnop", DOC_LINK_SECRET: "s".repeat(32), APP_BASE_URL: "https://erp.example.com" },
+    transport: { send: async (m: any) => (sent.push(m), { messageId: "<m@t>" }) },
+    toPdf: async () => Buffer.from("%PDF"),
+    loadLogo: async () => null,
+  })
+  try {
+    const ok = await confirm({ ...card, customerId: 5, customer: "Ghareeb", sendTo: ["info@nile.example"] })
+    assert.equal(ok.status, 200, JSON.stringify(ok.body))
+    assert.match(ok.body.message, /sales@ghareeb\.example/)
+    assert.doesNotMatch(JSON.stringify(sent), /nile\.example/)
+    assert.deepEqual([db.tables.sales_quotations.at(-1)!.customer_id, db.tables.sales_quotations.at(-1)!.customer_name], [5, "Ghareeb Trading"])
+  } finally {
+    for (const k of Object.keys(docEmailDefaults)) delete (docEmailDefaults as any)[k]
+  }
+})
+
 test("PM6. questions (not cards) in both chats: the one party meant, or the closest names to ask about", async () => {
   const db = seed()
   assert.deepEqual(await oneParty(db as any, "customer", ["نايل بمبس"]), { id: 1, name: "Nile Pumps Co." })

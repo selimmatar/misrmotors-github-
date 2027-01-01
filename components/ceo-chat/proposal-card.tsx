@@ -52,6 +52,7 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
   const [changingParty, setChangingParty] = useState(false)
   const typedParty = proposal.kind === "quotation" ? proposal.customer : proposal.kind === "purchase_order" ? proposal.supplier : ""
   const partyName = party && "id" in party ? party.name : party && "newName" in party ? party.newName : typedParty
+  const samePartyAsChat = !!sureParty && !!party && "id" in party && "id" in sureParty && party.id === sureParty.id
   const Icon =
     proposal.kind === "payment" || proposal.kind === "po_advance"
       ? Banknote
@@ -150,7 +151,7 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
             </p>
           ) : (
             <>
-              {!sureParty && (
+              {!sureParty && !party && (
                 <p className="text-xs text-amber-800 dark:text-amber-300">
                   {fill(t(proposal.kind === "quotation" ? "ceo.pick-not-sure-customer" : "ceo.pick-not-sure-supplier"), { name: typedParty })}
                 </p>
@@ -237,12 +238,12 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
           </div>
           <p className="text-end font-semibold">{t("ceo.card-subtotal")} <Money value={proposal.total} /></p>
           {proposal.notes && <p className="text-xs text-muted-foreground whitespace-pre-wrap">{proposal.notes}</p>}
-          {!!proposal.sendTo?.length && (
+          {!!proposal.sendTo?.length && !(proposal.emailPicked && !samePartyAsChat) && (
             <p className="flex items-start gap-1 text-xs">
               <Mail className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" /> {t("ceo.card-then-email")} <span dir="ltr">{proposal.sendTo.join(", ")}</span>
             </p>
           )}
-          {!proposal.sendTo?.length && proposal.emailPicked && (
+          {proposal.emailPicked && (!proposal.sendTo?.length || !samePartyAsChat) && (
             <p className="flex items-start gap-1 text-xs">
               <Mail className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" /> {t("ceo.card-email-picked")}
             </p>

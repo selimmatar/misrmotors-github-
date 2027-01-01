@@ -25,7 +25,7 @@ import { isPoClosed } from "../po-bill"
 import { reservedCreditTotal } from "../supplier-credit-apply"
 import { checkChatPayment, getPaymentKind, isCalendarDay, type ChatPayment } from "../payment-type"
 import { checkDpRequest, DP_ORDER_STATUSES, type DpRequestItem } from "@/lib/dp-requests"
-import { lookupParty, typedNames, unclearParty } from "./party-lookup"
+import { lookupParty, savedCustomerEmails, typedNames, unclearParty } from "./party-lookup"
 import { nameScore } from "../party-match"
 
 type Db = any
@@ -517,8 +517,10 @@ export type Proposal =
       customerOptions?: { id: number; name: string }[]
       /** the person chose to keep the typed name (a customer not saved yet) */
       newCustomer?: boolean
-      /** e-mail it to the saved address of the customer the person picks on the card */
+      /** e-mail it to the saved address of the customer finally picked (read again at Confirm; sendTo only shows it) */
       emailPicked?: boolean
+      /** the user said to make it even though the same offer was made in the last 24 hours */
+      allowDuplicate?: boolean
       lines: { productId: number | null; name: string; quantity: number; unitPrice: number; itemType: "inventory" | "outsourced"; supplier?: string | null }[]
       notes: string
       total: number
@@ -702,28 +704,24 @@ async function proposeQuotation(db: Db, args: any): Promise<Proposal | { error: 
   const total = money(lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0))
   // the same offer made again by mistake (owner report, 2026-12-04: three identical quotations in one chat)
   if (!args?.allow_duplicate) {
-    const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
-    const recent = must(await db.from("sales_quotations").select("quotation_number, customer_id, customer_name, subtotal, created_at").gte("created_at", since), "recent quotations")
-    const same = recent.find(
-      (r: any) =>
-        (customer ? Number(r.customer_id) === Number(customer.customer_id) : norm(r.customer_name) === norm(customerName)) && Math.abs(num(r.subtotal) - total) < 0.01,
-    )
+    const same = await sameRecentQuotation(db, customer ? Number(customer.customer_id) : null, customerName, total)
     if (same)
       return {
         error: `Quotation ${same.quotation_number} for this customer with the same amount was already made in the last 24 hours. Tell the user and ask whether they really want another one; only then call again with allow_duplicate true. To e-mail the existing one, use propose_email.`,
       }
   }
   let sendTo: string[] = []
+  // to the customer's saved address: Confirm reads it again for the customer finally picked on the card, so a customer
+  // changed on the card never gets the first one's address
   let emailPicked = false
   if (args?.email_to || args?.email_to_customer) {
     sendTo = emailList(args?.email_to || "")
-    if (!sendTo.length && customer) {
-      const row = must(await db.from("customers").select("*").eq("customer_id", customer.customer_id), "customer")[0]
-      sendTo = emailList([row?.salesperson_email, row?.email].filter(Boolean).join(","))
+    if (!sendTo.length && args?.email_to) return { error: "The e-mail address given is not valid. Ask the user for it again." }
+    if (!sendTo.length) {
+      emailPicked = true
+      if (customer) sendTo = await savedCustomerEmails(db, Number(customer.customer_id))
     }
-    // not sure yet which customer: the address is read from the customer the person picks on the card
-    if (!sendTo.length && !customer && !args?.email_to) emailPicked = true
-    else if (!sendTo.length) return { error: "No e-mail address is saved for this customer. Ask the user which address to send it to (email_to)." }
+    if (!sendTo.length && !(emailPicked && !customer)) return { error: "No e-mail address is saved for this customer. Ask the user which address to send it to (email_to)." }
     if (sendTo.length > MAX_RECIPIENTS) return { error: `At most ${MAX_RECIPIENTS} addresses` }
   }
   return {
@@ -737,7 +735,19 @@ async function proposeQuotation(db: Db, args: any): Promise<Proposal | { error: 
     total,
     sendTo,
     ...(emailPicked ? { emailPicked: true } : {}),
+    ...(args?.allow_duplicate ? { allowDuplicate: true } : {}),
   }
+}
+
+/** A quotation for the same customer and amount made in the last 24 hours (checked again at Confirm for the customer picked). */
+export async function sameRecentQuotation(db: Db, customerId: number | null, customerName: string, total: number): Promise<{ quotation_number: string } | null> {
+  const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
+  const recent = must(await db.from("sales_quotations").select("quotation_number, customer_id, customer_name, subtotal, created_at").gte("created_at", since), "recent quotations")
+  return (
+    recent.find(
+      (r: any) => (customerId != null ? Number(r.customer_id) === customerId : norm(r.customer_name) === norm(customerName)) && Math.abs(num(r.subtotal) - total) < 0.01,
+    ) || null
+  )
 }
 
 async function proposeQuotationDecision(db: Db, args: any): Promise<Proposal | { error: string }> {

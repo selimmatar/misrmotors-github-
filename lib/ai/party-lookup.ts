@@ -4,6 +4,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { readAll } from "../reports/views"
 import { matchParty, type PartyMatch } from "../party-match"
+import { emailList } from "../eta/invoice-email"
 
 type Db = SupabaseClient<any, any, any>
 export type PartySide = "customer" | "supplier"
@@ -41,4 +42,12 @@ export async function oneParty(db: Db, side: PartySide, typed: string[]): Promis
   if (!typed.length) return { error: `Which ${side}?` }
   const m = await lookupParty(db, side, typed)
   return m.sure ?? { error: unclearParty(side, typed, m) }
+}
+
+/** The addresses saved on a customer (the salesperson's first), as the quotation e-mail uses them. */
+export async function savedCustomerEmails(db: Db, customerId: number): Promise<string[]> {
+  const { data, error } = await db.from("customers").select("*").eq("customer_id", customerId)
+  if (error) throw new Error(error.message || String(error))
+  const row = data?.[0]
+  return row ? emailList([row.salesperson_email, row.email].filter(Boolean).join(",")) : []
 }

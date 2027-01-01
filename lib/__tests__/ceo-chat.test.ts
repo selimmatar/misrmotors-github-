@@ -244,7 +244,9 @@ test("C7. a new offer at the last price with its supplier, e-mailed after Confir
     for (const to of [["not-an-address"], [], Array.from({ length: 11 }, (_, i) => `a${i}@x.com`)]) {
       assert.equal((await call(confirmRoute.POST as any, "POST", { proposal: { ...card, to } })).status, 400)
     }
-    assert.equal((await call(confirmRoute.POST as any, "POST", { proposal: { ...p, sendTo: ["bad"] } })).status, 400)
+    // a card carrying its own addresses (email_to) must carry good ones; one to the saved address reads it again at Confirm
+    assert.equal(p.emailPicked, true)
+    assert.equal((await call(confirmRoute.POST as any, "POST", { proposal: { ...p, emailPicked: undefined, sendTo: ["bad"] } })).status, 400)
     assert.equal(sent.length, 2, "nothing sent for bad cards")
   } finally {
     for (const k of Object.keys(docEmailDefaults)) delete (docEmailDefaults as any)[k]

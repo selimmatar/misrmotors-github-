@@ -17,7 +17,8 @@ import * as dpRequestsRoute from "@/app/api/dp-requests/route"
 import { AP_PAYMENT_METHODS } from "@/lib/ap-payments"
 import { reservedCreditTotal } from "@/lib/supplier-credit-apply"
 import { checkChatPayment, getPaymentKind, isCalendarDay } from "@/lib/payment-type"
-import { emailList } from "@/lib/eta/invoice-email"
+import { savedCustomerEmails } from "@/lib/ai/party-lookup"
+import { sameRecentQuotation } from "@/lib/ai/ceo-tools"
 import { answer, CARD_KEY, cairoToday, confirmEmail, confirmPayment, markFromChat, pos, recipients, refuse, sameDoc, sameMoney, sameUser, sameUserPut, sendEmail } from "@/lib/ai/confirm-helpers"
 
 export const dynamic = "force-dynamic"
@@ -132,13 +133,19 @@ export async function POST(request: Request) {
         if (!found?.length) return refuse("The customer on this card is no longer saved. Pick it again.")
         customerName = String(found[0].customer_name ?? "").trim() || customerName
       }
-      let sendTo = Array.isArray(p.sendTo) && p.sendTo.length ? recipients(p.sendTo) : []
+      // to the customer's saved address: read again here for the customer finally picked (never the card's list)
+      let sendTo: string[] | null
+      if (p.emailPicked === true) {
+        if (p.customerId == null) return refuse("A new customer has no saved e-mail address. Ask the chat to send it to an address you give.")
+        const saved = await savedCustomerEmails(db, Number(p.customerId))
+        if (!saved.length) return refuse("No e-mail address is saved for this customer. Ask the chat to send it to an address you give.")
+        sendTo = recipients(saved)
+      } else sendTo = Array.isArray(p.sendTo) && p.sendTo.length ? recipients(p.sendTo) : []
       if (!sendTo) return refuse("The e-mail addresses on this card are not valid")
-      if (!sendTo.length && p.emailPicked === true && p.customerId == null) return refuse("A new customer has no saved e-mail address. Ask the chat to send it to an address you give.")
-      if (!sendTo.length && p.emailPicked === true && p.customerId != null) {
-        const { data: row } = await db.from("customers").select("*").eq("customer_id", Number(p.customerId))
-        sendTo = recipients(emailList([row?.[0]?.salesperson_email, row?.[0]?.email].filter(Boolean).join(","))) || []
-        if (!sendTo.length) return refuse("No e-mail address is saved for this customer. Ask the chat to send it to an address you give.")
+      // the same offer made again by mistake, for the customer finally picked (owner report, 2026-12-04)
+      if (p.allowDuplicate !== true) {
+        const same = await sameRecentQuotation(db, p.customerId != null ? Number(p.customerId) : null, customerName, Math.round(lines.reduce((t: number, l: any) => t + Number(l.quantity) * Number(l.unitPrice), 0) * 100) / 100)
+        if (same) return refuse(`Quotation ${same.quotation_number} for this customer with the same amount was made in the last 24 hours. Ask the chat again if you really want another one.`)
       }
       const body = {
         customer_id: p.customerId ?? null,
