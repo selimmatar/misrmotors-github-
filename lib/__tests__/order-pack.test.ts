@@ -146,6 +146,27 @@ test("OP1. what goes: accountant e-mail suggested; issued / not issued / cancell
   assert.equal(await orderPackPlan(db, 404), null)
 })
 
+test("OP1b. reversed as 'Correct and reissue' reads it: rejected or cancelled on the portal too; a test-portal credit note changes nothing", async () => {
+  const db = orderDb()
+  db.tables.accounts_receivable.push(
+    { invoice_id: 36, invoice_number: "INV-36", so_id: 9, amount: 10, created_at: "2026-11-30T10:00:00Z", status: "pending" },
+    { invoice_id: 37, invoice_number: "INV-37", so_id: 9, amount: 10, created_at: "2026-11-30T11:00:00Z", status: "pending" },
+  )
+  db.tables.eta_documents.push(
+    { doc_id: 6, invoice_id: 36, document_type: "I", environment: "real", version: 1, status: "rejected", eta_uuid: "UUID-36", document: "{}" },
+    { doc_id: 7, invoice_id: 37, document_type: "I", environment: "real", version: 1, status: "cancelled", eta_uuid: "UUID-37", document: "{}" },
+    { doc_id: 8, invoice_id: 31, document_type: "C", environment: "test", version: 1, status: "valid", eta_uuid: "UUID-31T", document: "{}" },
+  )
+  const plan = (await orderPackPlan(db, 9, "real"))!
+  assert.deepEqual(
+    plan.invoices.map((i) => [i.number, i.eInvoice]),
+    [["INV-31", "issued"], ["INV-32", "not_issued"], ["INV-33", "reversed"], ["INV-36", "reversed"], ["INV-37", "reversed"]],
+  )
+  const mail = fakeMail()
+  assert.equal((await sendOrderPack(db, 9, { to: "a@b.com", environment: "real" }, packDeps(mail).d)).status, "sent")
+  for (const no of ["INV-36", "INV-37"]) assert.ok(!mail.sent[0].text.includes(no), `${no} is not sent or promised`)
+})
+
 test("OP2. Send: one e-mail with the e-invoice, the order, every invoice print and the signed permit; the cancelled invoice never goes", async () => {
   const db = orderDb()
   const mail = fakeMail()

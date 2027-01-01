@@ -45,7 +45,8 @@ export function pdfSession(): { toPdf: UrlToPdf; close: () => Promise<void> } {
       browser = browser || (await launch())
       const page = await browser.newPage()
       try {
-        const res = await page.goto(url, { waitUntil: "networkidle0", timeout: 45_000 })
+        // shorter than a single print's 45 s: a slow page becomes a link instead of using up the send's time
+        const res = await page.goto(url, { waitUntil: "networkidle0", timeout: 30_000 })
         if (!res || !res.ok()) throw new Error(`The document page did not open (${res ? res.status() : "no answer"})`)
         await page.evaluate(() => (document as any).fonts?.ready)
         return Buffer.from(await page.pdf({ format: "A4", printBackground: true, preferCSSPageSize: true }))

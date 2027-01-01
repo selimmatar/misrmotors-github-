@@ -36,7 +36,7 @@ import { DOC_EMAIL_LOG, docFacts, type DocFacts, type DocEmailOutcome } from "./
 type Db = any
 export const PACK_KIND = "sales-order-all"
 /** After this long, no new PDF or signed copy is started: the rest is linked (the route may run 120 s). */
-export const PACK_ATTACH_UNTIL_MS = 80_000
+export const PACK_ATTACH_UNTIL_MS = 60_000
 /** The e-invoices must all be attached: past this, the send stops with a clear reason instead of being cut off. */
 export const PACK_EINVOICE_UNTIL_MS = 70_000
 
@@ -102,10 +102,16 @@ export async function orderPackPlan(db: Db, soId: number, environment?: EtaEnv):
   const invoices: PackInvoice[] = []
   for (const r of rows) {
     const id = Number(r.invoice_id)
-    const docs = must(await db.from("eta_documents").select("doc_id, document_type, status").eq("invoice_id", id), "load e-invoice documents") as any[]
+    const portal = environment || "real"
+    const docs = (must(await db.from("eta_documents").select("doc_id, document_type, environment, status").eq("invoice_id", id), "load e-invoice documents") as any[]).filter(
+      (d) => (d.environment === "test" ? "test" : "real") === portal,
+    )
     const base = { invoiceId: id, number: text(r.invoice_number) || `#${id}`, date: cairoDate(text(r.created_at)), amount: Number(r.amount) || 0 }
-    // cancelled on the portal by a valid credit note: the customer must not get it (credit notes are never sent)
-    if (docs.some((d) => d.document_type === "C" && d.status === "valid")) {
+    // reversed on the portal, as "Correct and reissue" reads it (lib/eta/reissue.ts): a valid credit note, a document the
+    // customer rejected, or a cancelled one (even one the portal has not confirmed yet: it must not go out meanwhile).
+    // The customer does not get it (credit notes are never sent), and it is not promised as "e-invoice coming".
+    const invoiceDocs = docs.filter((d) => d.document_type !== "C")
+    if (docs.some((d) => d.document_type === "C" && d.status === "valid") || invoiceDocs.some((d) => d.status === "rejected" || d.status === "cancelled")) {
       invoices.push({ ...base, eInvoice: "reversed" })
       continue
     }
