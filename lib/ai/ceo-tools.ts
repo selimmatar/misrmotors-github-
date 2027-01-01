@@ -14,6 +14,9 @@ import { readAll } from "../reports/views"
 import { selectInChunks } from "../stock-hold"
 import { loadOutsourcedLineCosts } from "../outsourced-pending"
 import { docEmailView, type DocKind } from "../email/document-email"
+import { orderPackView } from "../email/order-pack"
+import { readEtaSettings } from "../eta/store"
+import { etaEnvironment } from "../eta/send"
 import { getQuotationLockReason } from "../sales-quotations/converted"
 import { isoDay } from "./attachments"
 import { isJobQuotation } from "../job-orders/quote-actions"
@@ -508,7 +511,7 @@ export type Proposal =
       /** e-mailed to these addresses right after it is saved (empty = not sent) */
       sendTo?: string[]
     }
-  | { kind: "email"; title: string; docKind: DocKind; id: number; number: string; customer: string; to: string[] }
+  | { kind: "email"; title: string; docKind: DocKind; id: number; number: string; customer: string; to: string[]; everything?: boolean; parts?: number }
   /** approve = turn the quotation into a sales order (the screen's "Approve & Convert"); reject needs a reason */
   | {
       kind: "quotation_decision"
@@ -879,6 +882,27 @@ async function proposeEmail(db: Db, args: any): Promise<Proposal | { error: stri
       : must(await db.from("sales_orders").select("so_id, so_number"), "sales orders").map((r: any) => ({ id: r.so_id, n: r.so_number }))
   const hit = rows.find((r: any) => norm(r.n) === norm(number)) || rows.find((r: any) => norm(r.n).endsWith(norm(number)))
   if (!hit) return { error: `No ${docKind} ${number}` }
+  // a sales order: the order alone, or everything (owner 2027-01-01: the chat asks which first)
+  const what = String(args?.what || "").trim()
+  if (docKind === "sales-order" && what !== "order" && what !== "everything")
+    return { error: "Ask the user first: send the sales order alone (what: order), or everything for it — the order, its invoices, their e-invoices and the signed delivery permits (what: everything)?" }
+  if (docKind === "sales-order" && what === "everything") {
+    const pack = await orderPackView(db, Number(hit.id), { environment: etaEnvironment(await readEtaSettings(db).catch(() => ({}))) })
+    if (!pack) return { error: "Not found" }
+    const to = args?.email_to ? emailList(args.email_to) : pack.suggested
+    if (!to.length) return { error: "No e-mail address is saved for this customer. Ask the user which address to send it to (email_to)." }
+    return {
+      kind: "email",
+      title: `E-mail everything for ${pack.number} to ${pack.customerName || "the customer"}`,
+      docKind,
+      id: Number(hit.id),
+      number: pack.number,
+      customer: pack.customerName,
+      to,
+      everything: true,
+      parts: pack.parts,
+    }
+  }
   const view = await docEmailView(db, docKind, Number(hit.id))
   if (!view) return { error: "Not found" }
   const to = args?.email_to ? emailList(args.email_to) : view.suggested
@@ -1069,8 +1093,12 @@ export const PROPOSAL_TOOLS: Record<string, { description: string; parameters: a
   },
   propose_email: {
     description:
-      "Propose e-mailing an existing quotation or sales order to the customer as a PDF. document: quotation or sales-order; number: its number; email_to optional (else the customer's saved address). Shown to the user to confirm; nothing is sent before.",
-    parameters: { type: "object", properties: { document: { type: "string", enum: ["quotation", "sales-order"] }, number: STRING, email_to: STRING }, required: ["document", "number"] },
+      "Propose e-mailing an existing quotation or sales order to the customer as a PDF. document: quotation or sales-order; number: its number; email_to optional (else the customer's saved addresses). For a sales order, first ask the user whether to send the order alone (what: order) or everything for it: the order, its invoices, their e-invoices and the signed delivery permits (what: everything). Shown to the user to confirm; nothing is sent before.",
+    parameters: {
+      type: "object",
+      properties: { document: { type: "string", enum: ["quotation", "sales-order"] }, number: STRING, email_to: STRING, what: { type: "string", enum: ["order", "everything"] } },
+      required: ["document", "number"],
+    },
     run: proposeEmail,
   },
 }

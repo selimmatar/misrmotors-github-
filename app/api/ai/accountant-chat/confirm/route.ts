@@ -33,10 +33,12 @@ const money = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 export async function POST(request: Request) {
   let p: any
   let receiptUrl: unknown
+  let part: unknown
   try {
     const raw = await request.json()
     p = raw?.proposal
     receiptUrl = raw?.receiptUrl
+    part = raw?.part
   } catch {
     return refuse("Invalid JSON body")
   }
@@ -159,9 +161,10 @@ export async function POST(request: Request) {
     }
 
     if (p.kind === "email") {
-      if (!may("/api/document-email", "POST")) return refuse(NO_ACCESS, 403)
-      const res = await confirmEmail(request, db, p)
-      if (res.ok && pos(p.id)) await markFromChat(db, p.docKind === "quotation" ? "SALES_QUOTATION" : "SALES_ORDER", Number(p.id), userId, NOTE, SOURCE)
+      if (!may(p.everything === true ? "/api/document-email/everything" : "/api/document-email", "POST")) return refuse(NO_ACCESS, 403)
+      const res = await confirmEmail(request, db, p, part)
+      // one note on the order, not one per e-mail of a big order
+      if (res.ok && pos(p.id) && !(Number(part) > 1)) await markFromChat(db, p.docKind === "quotation" ? "SALES_QUOTATION" : "SALES_ORDER", Number(p.id), userId, NOTE, SOURCE)
       return res
     }
 

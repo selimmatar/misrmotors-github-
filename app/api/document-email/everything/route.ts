@@ -6,6 +6,7 @@ import { parsePositiveId } from "@/lib/parse-id"
 import { readEtaSettings } from "@/lib/eta/store"
 import { etaEnvironment } from "@/lib/eta/send"
 import { orderPackView, sendOrderPack } from "@/lib/email/order-pack"
+import { requestRoles } from "@/lib/eta/code-roles"
 
 export const dynamic = "force-dynamic"
 // several PDFs and the portal's e-invoices (one every 5 s) in one send
@@ -15,7 +16,10 @@ export const maxDuration = 120
 // signed delivery permits in one e-mail. Accountant, CEO, admin (the /api/document-email/everything rule: it carries
 // invoices). Sent only when a person presses Send.
 // GET ?id=N: the Send window (suggested addresses, what goes and what is left out, earlier sends). Reads only.
-// POST { id, to: "a@x.com, b@y.com" }: sends now, and logs it.
+// POST { id, to: "a@x.com, b@y.com", part? }: sends e-mail `part` (1 when not given) of the order now, and logs it; the
+// answer says how many e-mails the order goes in (`parts`), so the window or the chat card sends the next one.
+// The role is checked here too: the chat cards call this route from the inside, past the path rule.
+const SENDERS = ["accountant", "ceo", "admin"]
 const environmentOf = async (db: any) => etaEnvironment(await readEtaSettings(db).catch(() => ({})))
 
 export async function GET(request: Request) {
@@ -40,6 +44,8 @@ const ANSWERS: Record<string, { status: number; error: string; errorAr: string }
 }
 
 export async function POST(request: Request) {
+  if (!requestRoles(request).some((r) => SENDERS.includes(r)))
+    return NextResponse.json({ error: "Only the accountant, the CEO and admin can send everything.", errorAr: "إرسال كل المستندات متاح للمحاسب والمدير التنفيذي والمسؤول فقط." }, { status: 403 })
   try {
     const body = await request.json().catch(() => null)
     if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid body" }, { status: 400 })
@@ -48,9 +54,11 @@ export async function POST(request: Request) {
     const db = createAdminClient()
     const environment = await environmentOf(db)
     const userId = await knownUserId(db, actorUserId(request))
-    const result = await sendOrderPack(db, id, { to: (body as any).to, userId, environment })
+    const part = Number((body as any).part) || 1
+    const result = await sendOrderPack(db, id, { to: (body as any).to, userId, environment, part })
     const email = await orderPackView(db, id, { environment }).catch(() => null)
-    if (result.status === "sent") return NextResponse.json({ status: "sent", to: result.to, attached: result.attached, linked: result.linked, email })
+    if (result.status === "sent")
+      return NextResponse.json({ status: "sent", to: result.to, attached: result.attached, linked: result.linked, part: result.part, parts: result.parts, email })
     if (result.status === "failed")
       return NextResponse.json({ status: "failed", code: "failed", error: result.error || "The e-mail could not be sent.", errorAr: `تعذر إرسال البريد الإلكتروني. السبب: ${result.error || "-"}`, email }, { status: 502 })
     const a = ANSWERS[result.status]

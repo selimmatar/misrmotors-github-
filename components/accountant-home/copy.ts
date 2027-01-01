@@ -128,6 +128,7 @@ const text = {
   payDate: ["تاريخ الدفعة", "Payment date"],
   useChequeDate: ["تاريخ الشيك {d}", "Cheque date {d}"],
   receiptAttached: ["الملف المرفق في المحادثة هو الإيصال.", "The file you attached in the chat is the receipt."],
+  emailEverything: ["كل مستندات الأمر: أمر البيع وفواتيره وفواتيره الإلكترونية وأذون التسليم الموقعة.", "Everything for this order: the sales order, its invoices, their e-invoices and the signed delivery permits."],
   receiptChange: ["أو اختر إيصالاً آخر:", "Or pick another receipt:"],
   reminderTo: ["إلى", "To"],
   notDueYet: ["لم يحل موعدها بعد", "not due yet"],

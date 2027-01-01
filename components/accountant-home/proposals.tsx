@@ -14,7 +14,7 @@ import { COPY, cairoDay, cardTitle, fill, fmtMoney, methodLabel, type Lang } fro
 
 export type ChatProposal = AccountantProposal | Proposal
 export type BillResult = { invoiceNumber: string; ok: boolean; message: string }
-export type ConfirmOutcome = { ok: boolean; message: string; results?: BillResult[] }
+export type ConfirmOutcome = { ok: boolean; message: string; results?: BillResult[]; failedPart?: number }
 
 /** Uploads a receipt the way the payment screens and the CEO card do (Vercel Blob through /api/upload). */
 export async function uploadReceipt(file: File, failed: string): Promise<{ url: string } | { error: string }> {
@@ -27,15 +27,27 @@ export async function uploadReceipt(file: File, failed: string): Promise<{ url: 
   return { url: body.url as string }
 }
 
-export async function confirmProposal(proposal: unknown, receiptUrl: string | null, fallback: string): Promise<ConfirmOutcome> {
+export async function confirmProposal(proposal: unknown, receiptUrl: string | null, fallback: string, startPart = 1): Promise<ConfirmOutcome> {
+  // "everything" for a big sales order goes in several e-mails: the answer says the next one (nextPart) until done
+  let part = startPart
   try {
-    const res = await fetch("/api/ai/accountant-chat/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proposal, ...(receiptUrl ? { receiptUrl } : {}) }) })
-    const body = await res.json().catch(() => ({}))
-    const results = Array.isArray(body.results) ? (body.results as BillResult[]) : undefined
-    if (!res.ok || !body.ok) return { ok: false, message: body.error || (results ? "" : fallback), results }
-    return { ok: true, message: body.message || "", results }
+    for (;;) {
+      const res = await fetch("/api/ai/accountant-chat/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ proposal, ...(receiptUrl ? { receiptUrl } : {}), ...(part > 1 ? { part } : {}) }),
+      })
+      const body = await res.json().catch(() => ({}))
+      const results = Array.isArray(body.results) ? (body.results as BillResult[]) : undefined
+      if (!res.ok || !body.ok) return { ok: false, message: body.error || (results ? "" : fallback), results, ...(part > 1 || body.failedPart > 1 ? { failedPart: part } : {}) }
+      if (Number(body.nextPart) > part) {
+        part = Number(body.nextPart)
+        continue
+      }
+      return { ok: true, message: body.message || "", results }
+    }
   } catch {
-    return { ok: false, message: fallback }
+    return { ok: false, message: fallback, ...(part > 1 ? { failedPart: part } : {}) }
   }
 }
 
@@ -73,6 +85,8 @@ export function ChatProposalCard({ proposal, lang, onOutcome, outcome }: { propo
   // null = not touched: the payment gets the day Confirm is pressed (a card can stay open past midnight)
   const [payDate, setPayDate] = useState<string | null>(null)
   const inFlight = useRef(false)
+  // "everything" for a big order: after a failed e-mail, Confirm continues from it
+  const resumePart = useRef(1)
   const needsReceipt = proposal.kind === "payment" || proposal.kind === "supplier_bills"
   const setState = (s: State) => {
     setStateRaw(s)
@@ -95,7 +109,8 @@ export function ChatProposalCard({ proposal, lang, onOutcome, outcome }: { propo
         setReceiptUrl(url)
       }
       const sent = proposal.kind === "payment" ? { ...proposal, paymentDate: payDate || cairoDay() } : proposal
-      const out = await confirmProposal(sent, url, c.genericError)
+      const out = await confirmProposal(sent, url, c.genericError, resumePart.current)
+      resumePart.current = out.ok ? 1 : out.failedPart || 1
       if (out.ok) setState({ kind: "done", message: out.message || c.saved, results: out.results })
       else setState({ kind: "failed", message: out.message || c.paidSome, results: out.results })
     } finally {
@@ -183,6 +198,7 @@ export function ChatProposalCard({ proposal, lang, onOutcome, outcome }: { propo
       {p.kind === "email" && (
         <p className="text-xs">
           <span dir="ltr">{p.to.join(", ")}</span>
+          {p.everything && <span className="block text-muted-foreground">{c.emailEverything}</span>}
         </p>
       )}
       {needsReceipt && chatReceipt && receiptUrl === chatReceipt && !file && (state.kind === "open" || state.kind === "failed") && (

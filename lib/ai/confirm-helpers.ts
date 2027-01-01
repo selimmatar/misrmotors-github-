@@ -1,6 +1,7 @@
 // Helpers shared by the chats' Confirm routes (moved out of app/api/ai/ceo-chat/confirm/route.ts, no change in behaviour).
 import { NextResponse } from "next/server"
 import * as documentEmailRoute from "@/app/api/document-email/route"
+import * as everythingEmailRoute from "@/app/api/document-email/everything/route"
 import * as arPaymentsRoute from "@/app/api/accounts-receivable/payments/route"
 import * as apPaymentsRoute from "@/app/api/accounts-payable/payments/route"
 import { arPaymentLogKey } from "@/lib/ar-payments"
@@ -110,13 +111,29 @@ export async function confirmPayment(request: Request, db: any, p: any, receiptU
   return NextResponse.json({ ok: true, message: `Payment of ${Number(p.amount).toLocaleString("en-US", { minimumFractionDigits: 2 })} recorded on ${inv.invoice_number}` })
 }
 
-/** An e-mail card: re-checks the document, then sends it through the same route as the screen's E-mail button. */
-export async function confirmEmail(request: Request, db: any, p: any) {
+/**
+ * An e-mail card: re-checks the document, then sends it through the same route as the screen's E-mail button.
+ * "Everything" for a sales order goes through the Send window's route, one e-mail per call: a big order goes in
+ * several, so the answer carries `nextPart` and the card calls again with `part` until it is done.
+ */
+export async function confirmEmail(request: Request, db: any, p: any, part?: unknown) {
   if (!["quotation", "sales-order"].includes(p.docKind) || !pos(p.id)) return refuse("This e-mail card is not valid")
   const to = recipients(p.to)
   if (!to) return refuse("The e-mail addresses on this card are not valid")
   const facts = await docFacts(db, p.docKind, Number(p.id))
   if (!facts || facts.number !== p.number) return refuse("This document has changed or is gone. Ask the chat again.", 409)
+  if (p.everything === true) {
+    if (p.docKind !== "sales-order") return refuse("This e-mail card is not valid")
+    const n = Number.isSafeInteger(Number(part)) && Number(part) >= 1 ? Number(part) : 1
+    const e = await answer(await everythingEmailRoute.POST(sameUser(request, "/api/document-email/everything", { id: Number(p.id), to: to.join(", "), part: n }) as any))
+    if (!e.ok || e.body?.status !== "sent") {
+      const why = e.body?.error || `Not sent (${e.body?.status || "error"})`
+      return NextResponse.json({ ok: false, error: n > 1 ? `E-mail ${n} was not sent (the ones before it were): ${why} Press Confirm to continue from it.` : why, failedPart: n }, { status: e.status >= 400 ? e.status : 502 })
+    }
+    const parts = Number(e.body.parts) || 1
+    if (n < parts) return NextResponse.json({ ok: true, message: `E-mail ${n} of ${parts} sent for ${facts.number}`, nextPart: n + 1 })
+    return NextResponse.json({ ok: true, message: `Everything for ${facts.number} e-mailed to ${to.join(", ")}${parts > 1 ? ` (${parts} e-mails)` : ""}` })
+  }
   const e = await sendEmail(request, p.docKind, Number(p.id), to)
   if (!e.ok || e.body?.status !== "sent") return refuse(e.body?.error || `Not sent (${e.body?.status || "error"})`, e.status >= 400 ? e.status : 502)
   return NextResponse.json({ ok: true, message: `${facts.number} e-mailed to ${to.join(", ")}` })

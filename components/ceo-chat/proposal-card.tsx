@@ -38,6 +38,7 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
   const [payDate, setPayDate] = useState<string | null>(null)
   // a second tap before the first answer comes back does nothing (as the payment screens' in-flight guards)
   const inFlight = useRef(false)
+  const resumePart = useRef(1)
   const Icon =
     proposal.kind === "payment" || proposal.kind === "po_advance"
       ? Banknote
@@ -76,10 +77,25 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
         url = upBody.url as string
         setReceiptUrl(url)
       }
-      const res = await fetch("/api/ai/ceo-chat/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proposal: proposal.kind === "payment" ? { ...proposal, paymentDate: payDate || cairoDay() } : proposal, ...(url ? { receiptUrl: url } : {}) }) })
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok || !body.ok) setState({ kind: "failed", message: body.error || t("message.error") })
-      else setState({ kind: "done", message: body.message || t("ceo.card-done") })
+      const sent = proposal.kind === "payment" ? { ...proposal, paymentDate: payDate || cairoDay() } : proposal
+      // "everything" for a big sales order goes in several e-mails: the answer names the next one until done; after a
+      // failed one, Confirm continues from it
+      for (;;) {
+        const part = resumePart.current
+        const res = await fetch("/api/ai/ceo-chat/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proposal: sent, ...(url ? { receiptUrl: url } : {}), ...(part > 1 ? { part } : {}) }) })
+        const body = await res.json().catch(() => ({}))
+        if (!res.ok || !body.ok) {
+          setState({ kind: "failed", message: body.error || t("message.error") })
+          break
+        }
+        if (Number(body.nextPart) > part) {
+          resumePart.current = Number(body.nextPart)
+          continue
+        }
+        resumePart.current = 1
+        setState({ kind: "done", message: body.message || t("ceo.card-done") })
+        break
+      }
     } catch {
       setState({ kind: "failed", message: t("message.error") })
     } finally {
@@ -210,7 +226,8 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
       {proposal.kind === "email" && (
         <p className="text-xs">
           {t("ceo.card-email-to")} <span dir="ltr" className="font-medium">{proposal.to.join(", ")}</span>
-          <span className="block text-muted-foreground">{t("ceo.card-email-pdf")}</span>
+          <span className="block text-muted-foreground">{proposal.everything ? t("ceo.card-email-everything") : t("ceo.card-email-pdf")}</span>
+          {proposal.everything && (proposal.parts || 1) > 1 && <span className="block text-muted-foreground">{fill(t("send.all-parts"), { parts: proposal.parts! })}</span>}
         </p>
       )}
 

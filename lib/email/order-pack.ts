@@ -10,6 +10,10 @@
 // Same sender, logo and settings as the other customer e-mails. Gmail takes 25 MB: attachments stay under 18 MB and
 // the rest goes as signed view links (our prints) or file links (signed copies). The e-invoice PDFs come first and
 // must all be attached: if one cannot be downloaded from the portal, nothing is sent and the reason names the invoice.
+// A big order (owner 2027-01-01: "no" to a size limit) goes as SEVERAL e-mails, "1 of 3", "2 of 3"...: at most
+// PACK_EINVOICES_PER_PART e-invoices (the portal gives one every 5 s) and PACK_INVOICES_PER_PART invoices each, so every
+// e-mail is made within its time and size and everything stays attached. The Send window (or the chat card) sends the
+// parts one after the other, one request each.
 import { escapeHtml } from "../html-escape"
 import { isMissingRelation } from "../po-bill"
 import { docLinkUrl, DOC_LINK_DAYS } from "../doc-links"
@@ -39,6 +43,9 @@ export const PACK_KIND = "sales-order-all"
 export const PACK_ATTACH_UNTIL_MS = 60_000
 /** The e-invoices must all be attached: past this, the send stops with a clear reason instead of being cut off. */
 export const PACK_EINVOICE_UNTIL_MS = 70_000
+/** One e-mail of a big order carries at most this many e-invoices / invoices (about 30 s of portal downloads). */
+export const PACK_EINVOICES_PER_PART = 6
+export const PACK_INVOICES_PER_PART = 8
 
 export interface PackDeps extends EmailDeps {
   /** milliseconds since the send started (tests drive it) */
@@ -70,6 +77,8 @@ export interface PackInvoice {
   uuid?: string
   /** the valid e-invoice document (issued only) */
   doc?: any
+  /** the delivery permits it bills (its signed copies go in the same e-mail) */
+  permitIds: number[]
 }
 export interface PackPermit {
   permitId: number
@@ -106,7 +115,7 @@ export async function orderPackPlan(db: Db, soId: number, environment?: EtaEnv):
     const docs = (must(await db.from("eta_documents").select("doc_id, document_type, environment, status").eq("invoice_id", id), "load e-invoice documents") as any[]).filter(
       (d) => (d.environment === "test" ? "test" : "real") === portal,
     )
-    const base = { invoiceId: id, number: text(r.invoice_number) || `#${id}`, date: cairoDate(text(r.created_at)), amount: Number(r.amount) || 0 }
+    const base = { invoiceId: id, number: text(r.invoice_number) || `#${id}`, date: cairoDate(text(r.created_at)), amount: Number(r.amount) || 0, permitIds: (r.permit_ids || []).map(Number) }
     // reversed on the portal, as "Correct and reissue" reads it (lib/eta/reissue.ts): a valid credit note, a document the
     // customer rejected, or a cancelled one (even one the portal has not confirmed yet: it must not go out meanwhile).
     // The customer does not get it (credit notes are never sent), and it is not promised as "e-invoice coming".
@@ -137,6 +146,36 @@ export async function orderPackPlan(db: Db, soId: number, environment?: EtaEnv):
   return { facts, suggested, invoices, permits }
 }
 
+// ---- one e-mail or several ----
+
+export interface PackPart {
+  invoices: PackInvoice[]
+  permits: PackPermit[]
+}
+
+/**
+ * The e-mails an order goes in: the invoices in order, a new e-mail when one has PACK_EINVOICES_PER_PART e-invoices or
+ * PACK_INVOICES_PER_PART invoices; a signed permit goes with the first invoice that bills it, else in the last e-mail.
+ * The first e-mail also carries the sales order. Cancelled invoices and permits without a signed copy go in none.
+ */
+export function packParts(plan: Pick<PackPlan, "invoices" | "permits">): PackPart[] {
+  const parts: PackPart[] = [{ invoices: [], permits: [] }]
+  for (const inv of plan.invoices.filter((i) => i.eInvoice !== "reversed")) {
+    let last = parts[parts.length - 1]
+    const issued = last.invoices.filter((i) => i.eInvoice === "issued").length
+    if (last.invoices.length >= PACK_INVOICES_PER_PART || (inv.eInvoice === "issued" && issued >= PACK_EINVOICES_PER_PART)) {
+      last = { invoices: [], permits: [] }
+      parts.push(last)
+    }
+    last.invoices.push(inv)
+  }
+  for (const p of plan.permits.filter((x) => x.signedUrls.length)) {
+    const home = parts.find((part) => part.invoices.some((i) => i.permitIds.includes(p.permitId))) || parts[parts.length - 1]
+    home.permits.push(p)
+  }
+  return parts
+}
+
 // ---- the message ----
 
 export interface PackContent {
@@ -147,23 +186,35 @@ export interface PackContent {
   attached: { ar: string; en: string }[]
   /** what is too big or took too long to attach: a view link instead */
   links: { ar: string; en: string; url: string }[]
+  /** a big order goes in several e-mails: this is e-mail `part` of `parts` */
+  part?: number
+  parts?: number
 }
 
-export function orderPackSubject(number: string, customerPo = ""): string {
+export function orderPackSubject(number: string, customerPo = "", part = 1, parts = 1): string {
   const po = customerPo ? ` — أمر الشراء ${customerPo}` : ""
-  return `مستندات أمر البيع رقم ${number}${po} — مصر للمحركات`
+  const of = parts > 1 ? ` (${part} من ${parts})` : ""
+  return `مستندات أمر البيع رقم ${number}${of}${po} — مصر للمحركات`
 }
 
 /** Formal Arabic with English beside it: greeting, one paragraph, the order's details, its invoices, attachments, links. */
 export function buildOrderPackEmail(c: PackContent): { subject: string; text: string; html: string } {
   const f = c.facts
-  const subject = orderPackSubject(f.number, f.customerPo)
+  const part = c.part || 1
+  const parts = c.parts || 1
+  const subject = orderPackSubject(f.number, f.customerPo, part, parts)
   const sent = c.invoices.filter((i) => i.eInvoice !== "reversed")
   const notIssued = sent.some((i) => i.eInvoice === "not_issued")
   const arPo = f.customerPo ? `بالإشارة إلى أمر الشراء الخاص بكم رقم ${f.customerPo}، ` : ""
   const enPo = f.customerPo ? `With reference to your PO No. ${f.customerPo}, p` : "P"
-  const arIntro = `${arPo}نتشرف بأن نرسل لسيادتكم المستندات الخاصة بأمر البيع رقم ${f.number} مجمعة في رسالة واحدة، وهي مبينة أدناه.`
-  const enIntro = `${enPo}lease find attached the documents of sales order No. ${f.number} in one e-mail, listed below.`
+  const arIntro =
+    parts > 1
+      ? `${arPo}نتشرف بأن نرسل لسيادتكم المستندات الخاصة بأمر البيع رقم ${f.number}، وتُرسل على عدة رسائل لكبر حجمها، وهذه الرسالة ${part} من ${parts}، والمستندات المرفقة بها مبينة أدناه.`
+      : `${arPo}نتشرف بأن نرسل لسيادتكم المستندات الخاصة بأمر البيع رقم ${f.number} مجمعة في رسالة واحدة، وهي مبينة أدناه.`
+  const enIntro =
+    parts > 1
+      ? `${enPo}lease find attached the documents of sales order No. ${f.number}. Because of their size they are sent in several e-mails; this is e-mail ${part} of ${parts}, and its attachments are listed below.`
+      : `${enPo}lease find attached the documents of sales order No. ${f.number} in one e-mail, listed below.`
   const arNote = "الفواتير المبين أمامها «لم تصدر بعد» مرفقة بنسختها من نظامنا، وسنرسل الفاتورة الإلكترونية فور اعتمادها على منظومة الفاتورة الإلكترونية بمصلحة الضرائب المصرية."
   const enNote = "Invoices marked “not issued yet” are attached as our own copy; we will send the e-invoice once it is validated on the Egyptian Tax Authority portal."
   const arValid = `الروابط صالحة لمدة ${DOC_LINK_DAYS} يومًا للعرض والطباعة فقط.`
@@ -261,14 +312,14 @@ async function insertLog(db: Db, row: Record<string, any>, claim = false): Promi
 }
 
 export type PackOutcome =
-  | (Extract<DocEmailOutcome, { status: "sent" }> & { attached: string[]; linked: string[] })
+  | (Extract<DocEmailOutcome, { status: "sent" }> & { attached: string[]; linked: string[]; part: number; parts: number })
   | Exclude<DocEmailOutcome, { status: "sent" }>
 
 /** Sends the order's documents to `to` (the addresses the person confirmed). Manual only: called by the Send button. */
 export async function sendOrderPack(
   db: Db,
   soId: number,
-  opts: { to: unknown; userId?: number | null; environment?: EtaEnv },
+  opts: { to: unknown; userId?: number | null; environment?: EtaEnv; part?: number },
   deps: PackDeps = {},
 ): Promise<PackOutcome> {
   const d: PackDeps = { ...orderPackDefaults, ...deps }
@@ -278,6 +329,10 @@ export async function sendOrderPack(
   const plan = await orderPackPlan(db, soId, opts.environment)
   if (!plan) return { status: "not_found" }
   if (!(await logReady(db))) return { status: "db_update_needed" }
+  const allParts = packParts(plan)
+  const partNo = Number.isSafeInteger(opts.part) && opts.part! >= 1 ? opts.part! : 1
+  if (partNo > allParts.length) return { status: "failed", error: `This order now goes in ${allParts.length} e-mail(s); there is no e-mail ${partNo}. Open the window again.` }
+  const mine = allParts[partNo - 1]
   const to = emailList(Array.isArray(opts.to) ? opts.to.join(",") : opts.to)
   const earlier = must(await db.from(DOC_EMAIL_LOG).select("log_id").eq("doc_kind", PACK_KIND).eq("doc_id", soId), "read e-mail log") as any[]
   const base = { doc_kind: PACK_KIND, doc_id: soId, attempt: earlier.length + 1, created_by: opts.userId ?? null, created_at: now().toISOString() }
@@ -316,7 +371,7 @@ export async function sendOrderPack(
     const files: MailAttachment[] = []
     const attached: { ar: string; en: string }[] = []
     const links: { ar: string; en: string; url: string }[] = []
-    const sent = plan.invoices.filter((i) => i.eInvoice !== "reversed")
+    const sent = mine.invoices
 
     // 1. the e-invoices from the portal: all of them, or nothing is sent
     for (const inv of sent.filter((i) => i.eInvoice === "issued")) {
@@ -346,14 +401,14 @@ export async function sendOrderPack(
         attached.push({ ar: `${label.ar} (PDF)`, en: `${label.en} (PDF)` })
       } else links.push({ ...label, url: link(kind, id) })
     }
-    await print("sales-order", soId, plan.facts.number, `sales-order-${safeFileName(plan.facts.number)}.pdf`, { ar: `أمر البيع ${plan.facts.number}`, en: `Sales order ${plan.facts.number}` })
+    if (partNo === 1) await print("sales-order", soId, plan.facts.number, `sales-order-${safeFileName(plan.facts.number)}.pdf`, { ar: `أمر البيع ${plan.facts.number}`, en: `Sales order ${plan.facts.number}` })
     for (const inv of sent) {
       const label = inv.eInvoice === "issued" ? { ar: `الفاتورة ${inv.number}`, en: `Invoice ${inv.number}` } : { ar: `الفاتورة ${inv.number} (لم تصدر إلكترونيًا بعد)`, en: `Invoice ${inv.number} (e-invoice not issued yet)` }
       await print("invoice", inv.invoiceId, inv.number, `misr-motors-invoice-${safeFileName(inv.number)}.pdf`, label)
     }
 
     // 3. the signed delivery permits only (one at a time, so a slow download cannot use up the time)
-    for (const p of plan.permits.filter((x) => x.signedUrls.length)) {
+    for (const p of mine.permits) {
       const label = (n: string) => ({ ar: `إذن التسليم ${p.number} موقعًا${n}`, en: `Signed delivery permit ${p.number}${n}` })
       const asLinks = () => p.signedUrls.forEach((url, i) => links.push({ ...label(p.signedUrls.length > 1 ? ` (${i + 1})` : ""), url }))
       if (elapsed() > PACK_ATTACH_UNTIL_MS) {
@@ -368,7 +423,7 @@ export async function sendOrderPack(
       } else asLinks()
     }
 
-    const content = buildOrderPackEmail({ ...(logo ? { logoCid: LOGO_CID } : {}), facts: plan.facts, invoices: plan.invoices, attached, links })
+    const content = buildOrderPackEmail({ ...(logo ? { logoCid: LOGO_CID } : {}), facts: plan.facts, invoices: sent, attached, links, part: partNo, parts: allParts.length })
     const message: MailMessage = {
       from: { name: cfg.fromName, address: cfg.user },
       to,
@@ -382,7 +437,7 @@ export async function sendOrderPack(
       return await fail(`The e-mail could not be sent: ${e?.message || e}`)
     }
     await finish({ status: "sent", error: null, sent_at: now().toISOString() })
-    return { status: "sent", to, logId, attached: attached.map((a) => a.en), linked: links.map((l) => l.en) }
+    return { status: "sent", to, logId, attached: attached.map((a) => a.en), linked: links.map((l) => l.en), part: partNo, parts: allParts.length }
   } catch (e: any) {
     return await fail(String(e?.message || e))
   } finally {
@@ -401,6 +456,8 @@ export interface OrderPackView {
   maxRecipients: number
   invoices: { number: string; date: string; amount: number; eInvoice: EInvoiceState }[]
   permits: { number: string; signed: boolean }[]
+  /** how many e-mails it goes in (1 for most orders) */
+  parts: number
   history: { status: string; sentTo: string; at: string; error: string | null }[]
 }
 
@@ -421,6 +478,7 @@ export async function orderPackView(db: Db, soId: number, opts: { environment?: 
     maxRecipients: MAX_RECIPIENTS,
     invoices: plan.invoices.map((i) => ({ number: i.number, date: i.date, amount: i.amount, eInvoice: i.eInvoice })),
     permits: plan.permits.map((p) => ({ number: p.number, signed: p.signedUrls.length > 0 })),
+    parts: packParts(plan).length,
     history: rows
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)) || Number(b.log_id) - Number(a.log_id))
       .map((r) => {

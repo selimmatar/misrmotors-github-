@@ -14,8 +14,10 @@ import type { MailMessage, MailTransport } from "../email/smtp"
 import { verifyDocLink } from "../doc-links"
 import { allows, ruleFor } from "../auth/permissions"
 import { docEmailView } from "../email/document-email"
-import { orderPackDefaults, orderPackPlan, orderPackView, sendOrderPack, PACK_KIND, type PackDeps } from "../email/order-pack"
+import { orderPackDefaults, orderPackPlan, orderPackView, packParts, sendOrderPack, PACK_KIND, type PackDeps, type PackInvoice } from "../email/order-pack"
 import * as route from "../../app/api/document-email/everything/route"
+import { runTool } from "../ai/ceo-tools"
+import * as ceoConfirm from "../../app/api/ai/ceo-chat/confirm/route"
 
 const REPO = process.env.REPO_ROOT || process.cwd()
 const SECRET = "s".repeat(40)
@@ -328,4 +330,108 @@ test("OP8. the database update only widens the allowed kinds; the window reads u
   assert.match(dialog, /\/api\/document-email\/everything/)
   assert.match(dialog, /send\.all-inv-reversed/)
   assert.match(dialog, /send\.all-dp-unsigned/)
+})
+
+/** an order with `issued` invoices that have an e-invoice, then `plain` without */
+function bigDb(issued: number, plain = 0) {
+  const db = orderDb()
+  db.tables.accounts_receivable = db.tables.accounts_receivable.filter((r) => r.so_id !== 9)
+  db.tables.eta_documents = []
+  db.tables.invoice_delivery_permits = [{ invoice_id: 102, permit_id: 21 }]
+  for (let n = 1; n <= issued + plain; n++) {
+    const id = 100 + n
+    db.tables.accounts_receivable.push({ invoice_id: id, invoice_number: `INV-${id}`, so_id: 9, amount: 100, created_at: `2026-12-${String(n).padStart(2, "0")}T10:00:00Z`, status: "pending" })
+    if (n <= issued) db.tables.eta_documents.push({ doc_id: id, invoice_id: id, document_type: "I", environment: "real", version: 1, status: "valid", eta_uuid: `UUID-${id}`, document: "{}" })
+  }
+  return db
+}
+
+test("OP9. a big order goes in several e-mails: 6 e-invoices or 8 invoices each; a signed permit goes with the invoice that bills it", () => {
+  const inv = (n: number, issued: boolean, permitIds: number[] = []): PackInvoice => ({ invoiceId: n, number: `I-${n}`, date: "", amount: 1, eInvoice: issued ? "issued" : "not_issued", permitIds })
+  const invoices = [...Array.from({ length: 14 }, (_, i) => inv(i + 1, true, i === 7 ? [50] : [])), inv(15, false), inv(16, false), { ...inv(17, true), eInvoice: "reversed" as const }]
+  const permits = [{ permitId: 50, number: "DP-50", signedUrls: ["https://x/50"] }, { permitId: 51, number: "DP-51", signedUrls: ["https://x/51"] }, { permitId: 52, number: "DP-52", signedUrls: [] }]
+  const parts = packParts({ invoices, permits })
+  assert.deepEqual(parts.map((p) => p.invoices.map((i) => i.invoiceId)), [[1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12], [13, 14, 15, 16]], "the cancelled one goes in none")
+  assert.deepEqual(parts.map((p) => p.permits.map((x) => x.number)), [[], ["DP-50"], ["DP-51"]], "a permit billed by no invoice goes last; unsigned in none")
+  assert.deepEqual(packParts({ invoices: Array.from({ length: 10 }, (_, i) => inv(i + 1, false)), permits: [] }).map((p) => p.invoices.length), [8, 2])
+  assert.equal(packParts({ invoices: [], permits: [] }).length, 1, "an order with no invoices is one e-mail (the order)")
+})
+
+test("OP10. sending a big order: e-mail 1 has the order, each e-mail names its place ('1 of 2'); a part that is not there is refused", async () => {
+  const db = bigDb(7)
+  const view = (await orderPackView(db, 9, { environment: "real" }, { env: ENV }))!
+  assert.equal(view.parts, 2)
+  const mail = fakeMail()
+  const one = await sendOrderPack(db, 9, { to: "a@b.com", environment: "real", part: 1 }, packDeps(mail).d)
+  assert.equal(one.status, "sent")
+  assert.deepEqual([(one as any).part, (one as any).parts], [1, 2])
+  const f1 = files(mail.sent[0]).map((f) => f.filename)
+  assert.equal(f1.filter((n) => n.startsWith("e-invoice-")).length, 6)
+  assert.ok(f1.includes("sales-order-SO-9.pdf"))
+  assert.ok(f1.includes("signed-DP-21.pdf"), "with invoice INV-102, which bills it")
+  assert.equal(mail.sent[0].subject, "مستندات أمر البيع رقم SO-9 (1 من 2) — أمر الشراء PO-77 — مصر للمحركات")
+  assert.match(mail.sent[0].text, /هذه الرسالة 1 من 2/)
+  assert.match(mail.sent[0].text, /this is e-mail 1 of 2/)
+  const two = await sendOrderPack(db, 9, { to: "a@b.com", environment: "real", part: 2 }, packDeps(mail).d)
+  assert.equal(two.status, "sent")
+  assert.deepEqual(files(mail.sent[1]).map((f) => f.filename), ["e-invoice-INV-107.pdf", "misr-motors-invoice-INV-107.pdf"], "no second copy of the order")
+  assert.ok(!mail.sent[1].text.includes("INV-101"), "e-mail 2 lists only its own invoices")
+  const three = await sendOrderPack(db, 9, { to: "a@b.com", environment: "real", part: 3 }, packDeps(mail).d)
+  assert.equal(three.status, "failed")
+  assert.match((three as any).error, /no e-mail 3/)
+  assert.deepEqual(db.tables.document_email_log.map((r) => [r.doc_kind, r.status, r.attempt]), [[PACK_KIND, "sent", 1], [PACK_KIND, "sent", 2]])
+  // the route: the part asked for, and the role checked inside too (the chat cards call it from the inside)
+  useDb(db)
+  Object.assign(orderPackDefaults, packDeps(mail).d)
+  try {
+    const r = await route.POST(rq("POST", "/api/document-email/everything", { id: 9, to: "a@b.com", part: 2 }))
+    assert.equal(r.status, 200)
+    assert.deepEqual(await r.json().then((b) => [b.part, b.parts]), [2, 2])
+    assert.equal((await route.POST(rq("POST", "/api/document-email/everything", { id: 9, to: "a@b.com" }, "sales-rep"))).status, 403)
+  } finally {
+    for (const k of Object.keys(orderPackDefaults)) delete (orderPackDefaults as any)[k]
+  }
+})
+
+test("OP11. the chat asks 'the order alone or everything?' first; an 'everything' card sends every e-mail of a big order", async () => {
+  const db = bigDb(7)
+  const ceo = { seesProfit: true }
+  const ask: any = (await runTool(db as any, "propose_email", { document: "sales-order", number: "SO-9" }, ceo)).result
+  assert.match(ask.error, /Ask the user first/)
+  const alone: any = (await runTool(db as any, "propose_email", { document: "sales-order", number: "SO-9", what: "order" }, ceo)).proposal
+  assert.equal(alone.everything, undefined)
+  assert.deepEqual(alone.to, ["buyer@acme.com", "info@acme.com"])
+  const card: any = (await runTool(db as any, "propose_email", { document: "sales-order", number: "SO-9", what: "everything" }, ceo)).proposal
+  assert.deepEqual([card.kind, card.docKind, card.id, card.everything, card.parts], ["email", "sales-order", 9, true, 2])
+  assert.deepEqual(card.to, ["buyer@acme.com", "info@acme.com", "accounts@acme.com"])
+  // a quotation needs no question
+  assert.doesNotMatch(String(((await runTool(db as any, "propose_email", { document: "quotation", number: "Q-NONE" }, ceo)).result as any)?.error), /Ask the user first/)
+  useDb(db)
+  const mail = fakeMail()
+  Object.assign(orderPackDefaults, packDeps(mail).d)
+  const post = (body: unknown) => ceoConfirm.POST(rq("POST", "/api/ai/ceo-chat/confirm", body, "ceo"))
+  try {
+    const first = await post({ proposal: card })
+    const b1 = await first.json()
+    assert.equal(first.status, 200, JSON.stringify(b1))
+    assert.deepEqual([b1.ok, b1.nextPart], [true, 2])
+    const last = await post({ proposal: card, part: 2 })
+    const b2 = await last.json()
+    assert.equal(b2.ok, true)
+    assert.equal(b2.nextPart, undefined)
+    assert.match(b2.message, /Everything for SO-9 e-mailed .*\(2 e-mails\)/)
+    assert.equal(mail.sent.length, 2)
+    // a card whose order changed number is refused before anything is sent
+    assert.equal((await post({ proposal: { ...card, number: "SO-OLD" } })).status, 409)
+    assert.equal(mail.sent.length, 2)
+  } finally {
+    for (const k of Object.keys(orderPackDefaults)) delete (orderPackDefaults as any)[k]
+  }
+  // both chat cards keep going while the answer names a next e-mail, and continue from a failed one
+  const ceoCard = readFileSync(join(REPO, "components/ceo-chat/proposal-card.tsx"), "utf8")
+  assert.match(ceoCard, /body\.nextPart/)
+  assert.match(ceoCard, /resumePart/)
+  const accCard = readFileSync(join(REPO, "components/accountant-home/proposals.tsx"), "utf8")
+  assert.match(accCard, /body\.nextPart/)
+  assert.match(accCard, /failedPart/)
 })

@@ -33,13 +33,15 @@ export function SendToCustomerButton(props: { kind: DocKind; id: number | string
 
 export function SendToCustomerDialog(props: { kind: DocKind; id: number | string; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t, language } = useI18n()
-  const [view, setView] = useState<(DocEmailView & Partial<Pick<OrderPackView, "invoices" | "permits">>) | null>(null)
+  const [view, setView] = useState<(DocEmailView & Partial<Pick<OrderPackView, "invoices" | "permits" | "parts">>) | null>(null)
   const [mode, setMode] = useState<"one" | "all">("one")
   const all = props.kind === "sales-order" && mode === "all"
   const [to, setTo] = useState("")
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null)
+  // a big order goes in several e-mails: after a failed one, Send continues from it (same addresses)
+  const [resume, setResume] = useState<{ part: number; to: string } | null>(null)
   const ar = language === "ar"
 
   useEffect(() => {
@@ -48,6 +50,7 @@ export function SendToCustomerDialog(props: { kind: DocKind; id: number | string
     setLoading(true)
     setMessage(null)
     setView(null)
+    setResume(null)
     const id = encodeURIComponent(String(props.id))
     fetch(all ? `/api/document-email/everything?id=${id}` : `/api/document-email?kind=${props.kind}&id=${id}`)
       .then(async (r) => {
@@ -74,22 +77,46 @@ export function SendToCustomerDialog(props: { kind: DocKind; id: number | string
       setMessage({ text: t("send.need-address"), ok: false })
       return
     }
-    if (sentBefore && !window.confirm(t("send.again-confirm"))) return
+    const continuing = all && resume && resume.to === to ? resume.part : 0
+    if (!continuing && sentBefore && !window.confirm(t("send.again-confirm"))) return
     setSending(true)
     setMessage(null)
+    let part = continuing || 1
+    let parts = 1
+    let linkedCount = 0
     try {
-      const r = await fetch(all ? "/api/document-email/everything" : "/api/document-email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(all ? { id: Number(props.id), to } : { kind: props.kind, id: Number(props.id), to }),
-      })
-      const body = await r.json().catch(() => null)
-      if (body?.email) setView(body.email)
-      const linked = Array.isArray(body?.linked) && body.linked.length ? ` ${fill(t("send.all-linked"), { n: body.linked.length })}` : ""
-      if (r.ok && body?.status === "sent") setMessage({ text: fill(t("send.sent"), { to: (body.to || []).join(", ") }) + linked, ok: true })
-      else setMessage({ text: (ar ? body?.errorAr : body?.error) || body?.error || t("send.failed"), ok: false })
+      // one request per e-mail: "everything" of a big order goes in several (the answer says how many)
+      for (;;) {
+        if (parts > 1) setMessage({ text: fill(t("send.all-part-sending"), { part, parts }), ok: true })
+        const r = await fetch(all ? "/api/document-email/everything" : "/api/document-email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(all ? { id: Number(props.id), to, part } : { kind: props.kind, id: Number(props.id), to }),
+        })
+        const body = await r.json().catch(() => null)
+        if (body?.email) setView(body.email)
+        if (!r.ok || body?.status !== "sent") {
+          const reason = (ar ? body?.errorAr : body?.error) || body?.error || t("send.failed")
+          if (all && parts > 1) {
+            setResume({ part, to })
+            setMessage({ text: `${fill(t("send.all-part-failed"), { part, parts })} ${reason}`, ok: false })
+          } else setMessage({ text: reason, ok: false })
+          return
+        }
+        linkedCount += Array.isArray(body.linked) ? body.linked.length : 0
+        parts = Number(body.parts) || 1
+        if (!all || part >= parts) {
+          setResume(null)
+          const many = parts > 1 ? ` ${fill(t("send.all-parts-sent"), { parts })}` : ""
+          const linked = linkedCount ? ` ${fill(t("send.all-linked"), { n: linkedCount })}` : ""
+          setMessage({ text: fill(t("send.sent"), { to: (body.to || []).join(", ") }) + many + linked, ok: true })
+          return
+        }
+        part += 1
+      }
     } catch {
-      setMessage({ text: t("send.failed"), ok: false })
+      if (all && parts > 1) setResume({ part, to })
+      setMessage({ text: all && parts > 1 ? fill(t("send.all-part-failed"), { part, parts }) : t("send.failed"), ok: false })
     } finally {
       setSending(false)
     }
@@ -150,7 +177,7 @@ export function SendToCustomerDialog(props: { kind: DocKind; id: number | string
           </Button>
           <Button onClick={send} disabled={loading || sending || !view || !view.dbReady || !view.configured} className="gap-2">
             {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
-            {sending ? t("send.sending") : sentBefore ? t("send.again") : t("send.send")}
+            {sending ? t("send.sending") : all && resume && resume.to === to ? fill(t("send.all-continue"), { part: resume.part }) : sentBefore ? t("send.again") : t("send.send")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -159,7 +186,7 @@ export function SendToCustomerDialog(props: { kind: DocKind; id: number | string
 }
 
 /** "Everything for this order": what goes, and what is left out (and why), before Send is pressed. */
-function PackContents({ view }: { view: { number: string } & Partial<Pick<OrderPackView, "invoices" | "permits">> }) {
+function PackContents({ view }: { view: { number: string } & Partial<Pick<OrderPackView, "invoices" | "permits" | "parts">> }) {
   const { t } = useI18n()
   const muted = "text-muted-foreground"
   const invoices = view.invoices || []
@@ -180,6 +207,7 @@ function PackContents({ view }: { view: { number: string } & Partial<Pick<OrderP
           </li>
         ))}
       </ul>
+      {(view.parts || 1) > 1 && <p className="text-xs font-medium">{fill(t("send.all-parts"), { parts: view.parts! })}</p>}
       <p className="text-xs text-muted-foreground">{t("send.all-note")}</p>
     </div>
   )

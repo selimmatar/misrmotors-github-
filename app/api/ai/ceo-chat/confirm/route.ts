@@ -21,7 +21,8 @@ import { answer, CARD_KEY, cairoToday, confirmEmail, confirmPayment, markFromCha
 
 export const dynamic = "force-dynamic"
 // a card can e-mail a PDF, made by a headless browser (like /api/document-email)
-export const maxDuration = 60
+// "everything" for a sales order makes several PDFs and downloads e-invoices in one e-mail
+export const maxDuration = 120
 
 const amount = (v: unknown) => Number.isFinite(Number(v)) && Number(v) >= 0
 const text = (v: unknown, max: number) => typeof v === "string" && v.trim().length > 0 && v.length <= max
@@ -29,10 +30,12 @@ const text = (v: unknown, max: number) => typeof v === "string" && v.trim().leng
 export async function POST(request: Request) {
   let p: any
   let receiptUrl: unknown
+  let part: unknown
   try {
     const raw = await request.json()
     p = raw?.proposal
     receiptUrl = raw?.receiptUrl
+    part = raw?.part
   } catch {
     return refuse("Invalid JSON body")
   }
@@ -145,7 +148,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, message: `${created} and e-mailed to ${sendTo.join(", ")}` })
     }
 
-    if (p.kind === "email") return confirmEmail(request, db, p)
+    if (p.kind === "email") return confirmEmail(request, db, p, part)
 
     if (p.kind === "quotation_decision") {
       if (!["approve", "reject"].includes(p.decision)) return refuse("This card is not valid")
