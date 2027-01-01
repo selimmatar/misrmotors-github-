@@ -6,7 +6,7 @@
       "printRegion": {
         "from": "const handlePrintInvoice",
         "to": "const handleReject",
-        "sha256": "f5c93ab20fa586dc8e27f07208725438311123d06c32ad5d051d93e28a2c793f"
+        "sha256": "d33361414a3df9c0917794741ced0438a951fa2aef9da9207b525e296a384536"
       },
       "surface": {
         "api": [
