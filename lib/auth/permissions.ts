@@ -73,6 +73,8 @@ export const RULES: Rule[] = [
   rule("/api/delivery-permits/upload", ALL, ALL),
   // "Correct delivery permit" during correct-and-reissue (spec §6.5a): accountant, CEO, admin only
   rule("/api/delivery-permits/correct", ACCOUNTANT, ACCOUNTANT),
+  // the real delivery cost of a permit: the accountant (and the CEO / admin) only (owner 2026-12-14)
+  rule("/api/delivery-permits/delivery-cost", ACCOUNTANT, ACCOUNTANT),
   // the approver cancels one sent signed photo while reviewing (owner request 2026-11-27)
   rule("/api/delivery-permits/files", ACCOUNTANT, ACCOUNTANT),
   rule("/api/couriers", ALL, ONLY_TOP),
@@ -132,6 +134,8 @@ export const RULES: Rule[] = [
   rule("/api/hr", ONLY_TOP, ONLY_TOP),
   rule("/api/users", ONLY_TOP, ONLY_TOP),
   rule("/api/settings", ALL, ONLY_TOP),
+  // delivery zones: read on the quotation / sales order screens, set by the CEO in Settings (owner 2026-12-14)
+  rule("/api/delivery-zones", ALL, ONLY_TOP),
   rule("/api/system-health", ONLY_TOP, ONLY_TOP),
   // Counters and links shown to everyone
   rule("/api/pending-counts", ALL, ONLY_TOP),

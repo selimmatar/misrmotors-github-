@@ -191,6 +191,10 @@ export async function POST(request: NextRequest) {
         delivery_address: quotation.delivery_address,
         delivery_contact_name: quotation.delivery_contact_name,
         delivery_contact_phone: quotation.delivery_contact_phone,
+        // delivery zone / amount / «إضافة التوصيل إلى أسعار الأصناف» go with it (the prices already carry it when on)
+        ...(quotation.delivery_zone_id != null
+          ? { delivery_zone_id: quotation.delivery_zone_id, delivery_cost: quotation.delivery_cost ?? null, delivery_in_prices: quotation.delivery_in_prices === true }
+          : {}),
         // Discount info
         discount_type: quotation.discount_type || 'none',
         discount_value: quotation.discount_value || 0,

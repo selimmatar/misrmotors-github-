@@ -9,6 +9,7 @@ import { type NextRequest, NextResponse } from "next/server"
 import { badNumberResponse, cleanManualNumber, insertWithNumber, numberTakenResponse } from "@/lib/doc-number"
 import { readOptional } from "@/lib/job-orders/a2-read"
 import { isJobQuotation, JOB_QUOTE_LOCKED } from "@/lib/job-orders/quote-actions"
+import { cleanDelivery } from "@/lib/delivery-cost"
 
 export const dynamic = "force-dynamic"
 
@@ -51,6 +52,9 @@ export async function POST(request: NextRequest) {
     if (!customer_name || !items || items.length === 0) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 })
     }
+    // delivery zone / amount / «إضافة التوصيل إلى أسعار الأصناف» (lib/delivery-cost.ts)
+    const delivery = cleanDelivery(body)
+    if (!delivery.ok) return NextResponse.json({ error: delivery.error }, { status: 400 })
 
     // The quotation number: the one the person typed (lib/doc-number.ts), or the next automatic one.
     const manual = cleanManualNumber(body.manualNumber)
@@ -107,6 +111,7 @@ export async function POST(request: NextRequest) {
         status: "sent",
         created_by: "current_user", // TODO: Get from auth
         ...addressedToField,
+        ...(delivery.fields || {}),
       })
       .select()
       .single())
@@ -195,6 +200,8 @@ export async function PATCH(request: NextRequest) {
     if (!quotation_id) {
       return NextResponse.json({ error: "quotation_id is required" }, { status: 400 })
     }
+    const delivery = cleanDelivery(body)
+    if (!delivery.ok) return NextResponse.json({ error: delivery.error }, { status: 400 })
     if (!Array.isArray(items) || items.length === 0) {
       return NextResponse.json({ error: "At least one item is required" }, { status: 400 })
     }
@@ -318,6 +325,8 @@ export async function PATCH(request: NextRequest) {
         updated_at: new Date().toISOString(),
         // sent and the column exists: set or cleared; otherwise left alone (lib/quotations/addressed-to.ts)
         ...(saveAddressedTo ? { addressed_to: cleanAddressedTo(body.addressed_to) } : {}),
+        // sent: set or cleared; not sent (a screen without delivery): left alone
+        ...(delivery.fields || {}),
       })
       .eq("id", quotationId)
 

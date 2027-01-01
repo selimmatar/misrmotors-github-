@@ -1,6 +1,8 @@
 "use client"
 
 import { useState, useRef, useEffect, useMemo } from "react"
+import { amountInPrices, NO_DELIVERY, spreadPrices, type DeliveryChoice } from "@/lib/delivery-cost"
+import { DeliveryFields } from "@/components/delivery/delivery-fields"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -190,6 +192,16 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
 
   // Selling price per unit = cost + markup%
   const getItemFinalPrice = (item: QuotationItem) => item.unit_price * (1 + (item.markup || 0) / 100)
+  // delivery zone / amount / «إضافة التوصيل إلى أسعار الأصناف» (lib/delivery-cost.ts)
+  const [delivery, setDelivery] = useState<DeliveryChoice>(NO_DELIVERY)
+  // the price each line is saved with: its price, plus its share of the delivery when it goes into the item prices
+  const linePrices = useMemo(
+    () => spreadPrices(items.map((i) => ({ quantity: i.quantity, unitPrice: Number(getItemFinalPrice(i).toFixed(2)) })), amountInPrices(delivery)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [items, delivery],
+  )
+  const linePrice = (index: number) => linePrices[index] ?? Number(getItemFinalPrice(items[index]).toFixed(2))
+  const pricedSubtotal = () => items.reduce((sum, item, index) => sum + item.quantity * linePrice(index), 0)
 
   // Payment schedule
   const [paymentSchedule, setPaymentSchedule] = useState<PaymentScheduleEntry[]>([])
@@ -219,6 +231,7 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
     discountType,
     discountValue,
     paymentSchedule,
+    delivery,
   })
 
   const applyDraftSnapshot = (draft: ReturnType<typeof buildDraftSnapshot>) => {
@@ -245,6 +258,7 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
     setDiscountType(draft.discountType ?? "none")
     setDiscountValue(draft.discountValue ?? 0)
     setPaymentSchedule(draft.paymentSchedule ?? [])
+    setDelivery(draft.delivery ?? NO_DELIVERY)
   }
 
   const isDraftWorthKeeping = (draft: ReturnType<typeof buildDraftSnapshot>) =>
@@ -275,6 +289,7 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
     setDiscountType("none")
     setDiscountValue(0)
     setPaymentSchedule([])
+    setDelivery(NO_DELIVERY)
   }
 
   // Derive the stable per-browser draft key, then load the list of saved drafts so the user
@@ -449,7 +464,7 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
       const updated = { ...prev, [field]: value }
       
       // Recalculate dependent values when key fields change
-      const currentSubtotal = items.reduce((sum, item) => sum + item.quantity * getItemFinalPrice(item), 0)
+      const currentSubtotal = pricedSubtotal()
       // Calculate total with 14% tax
       const totalWithTax = currentSubtotal * 1.14
       
@@ -485,7 +500,7 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
 
   // Recalculate payment amounts when items change (not payment details to avoid loops)
   useEffect(() => {
-    const currentSubtotal = items.reduce((sum, item) => sum + item.quantity * getItemFinalPrice(item), 0)
+    const currentSubtotal = pricedSubtotal()
     // Calculate total with 14% tax
     const totalWithTax = currentSubtotal * 1.14
     
@@ -517,7 +532,7 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
         chequeAmount: totalWithTax,
       }
     })
-  }, [items])
+  }, [items, linePrices])
 
   // New customer form states
   const [showCustomerForm, setShowCustomerForm] = useState(false)
@@ -846,7 +861,7 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
   }
 
   const calculateTotal = () => {
-    const subtotal = items.reduce((sum, item) => sum + item.quantity * getItemFinalPrice(item), 0)
+    const subtotal = pricedSubtotal()
     const tax = subtotal * 0.14
     return { subtotal, tax, total: subtotal + tax }
   }
@@ -898,7 +913,7 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
   // so asking a supplier for a price first and then printing does not make a second quotation
   const savedFormRef = useRef<string | null>(null)
   const formSnapshot = () =>
-    JSON.stringify([customerName, addressedTo, customerPhone, customerEmail, selectedCustomerId, items, notes, discountType, discountValue, paymentType, paymentDetails, validityDays, deliveryDate, deliveryAddress, manualNumber])
+    JSON.stringify([customerName, addressedTo, customerPhone, customerEmail, selectedCustomerId, items, notes, discountType, discountValue, paymentType, paymentDetails, validityDays, deliveryDate, deliveryAddress, manualNumber, delivery])
 
   // Saves the quotation (VAT always applied at 14%) and returns it with its lines for a price request
   const saveQuotation = async () => {
@@ -941,13 +956,16 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
         tax: taxAmount,
         subtotal: subtotal,
         net_total: totalAmount,
-        items: items.map((item) => ({
+        delivery_zone_id: delivery.zoneId,
+        delivery_cost: delivery.zoneId === null ? null : delivery.amount ?? 0,
+        delivery_in_prices: delivery.zoneId !== null && delivery.inPrices,
+        items: items.map((item, index) => ({
           // a free stored item is an outsourced line that remembers its inventory row (reserved at approval)
           item_type: item.from_inventory_id ? "outsourced" : item.item_type,
           product_id: item.from_inventory_id ? null : item.product_id,
           product_name: item.product_name,
           quantity: item.quantity,
-          unit_price: Number(getItemFinalPrice(item).toFixed(2)),
+          unit_price: linePrice(index),
           // Cost before markup, so a purchase order made from this line starts with it
           unit_cost: item.item_type === "outsourced" ? Number(item.unit_price) || null : item.from_inventory_id ? item.stored_cost ?? null : null,
           supplier_name: item.supplier_name || null,
@@ -998,10 +1016,10 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
       addressed_to: addressedTo,
       customer_phone: customerPhone,
       customer_email: customerEmail,
-      items: items.map((item) => ({
+      items: items.map((item, index) => ({
         product_name: item.product_name,
         quantity: item.quantity,
-        unit_price: Number(getItemFinalPrice(item).toFixed(2)),
+        unit_price: linePrice(index),
         ...(item.image_url ? { image_url: item.image_url } : {}),
       })),
       validity_days: validityDays,
@@ -1549,6 +1567,14 @@ export function SalesQuotationModule({ userRole, embedded = false }: SalesQuotat
           )}
         </CardContent>
       </Card>
+
+      {/* Delivery: zone, amount, and whether it goes into the item prices (lib/delivery-cost.ts) */}
+      <DeliveryFields
+        value={delivery}
+        onChange={setDelivery}
+        itemsValue={items.reduce((sum, item) => sum + item.quantity * Number(getItemFinalPrice(item).toFixed(2)), 0)}
+        canEditZones={userRole === "ceo" || userRole === "admin"}
+      />
 
       {/* Discount & Pricing Card - Apply discount to subtotal BEFORE payment calculations */}
       <Card>
