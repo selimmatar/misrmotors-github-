@@ -89,6 +89,33 @@ export function checkDpRequest(raw: any, lines: { so_item_id: number; quantity: 
 }
 
 /** The "Create delivery permit" window's start quantity for a line: what was asked, never more than can go now. */
+/**
+ * What is still asked for once a permit made from the request is saved (owner 2027-01-02, "2 ok": a request keeps
+ * waiting for the items that could not go yet). A permit line counts against the asked line of the same product, else
+ * the same name (as lineRemaining); each permit unit counts once. Nothing left: the request is done.
+ */
+export function leftAfterPermit(
+  asked: DpRequestItem[],
+  soLines: { so_item_id: number; product_id?: number | null; name: string }[],
+  permitItems: { productId?: unknown; name?: string; quantity?: unknown }[],
+): DpRequestItem[] {
+  const keyOfLine = (l: { product_id?: number | null; name: string } | undefined, fallback: string) =>
+    l?.product_id ? `p:${l.product_id}` : `n:${l?.name || fallback}`
+  const pool = new Map<string, number>()
+  for (const p of permitItems || []) {
+    const key = p?.productId ? `p:${Number(p.productId)}` : `n:${String(p?.name || "")}`
+    pool.set(key, (pool.get(key) || 0) + Math.max(0, num(p?.quantity)))
+  }
+  const left: DpRequestItem[] = []
+  for (const a of asked || []) {
+    const key = keyOfLine(soLines.find((l) => Number(l.so_item_id) === Number(a.soItemId)), a.name)
+    const take = Math.min(num(a.quantity), pool.get(key) || 0)
+    pool.set(key, (pool.get(key) || 0) - take)
+    if (num(a.quantity) - take > 0) left.push({ ...a, quantity: num(a.quantity) - take })
+  }
+  return left
+}
+
 export function requestedStart(request: { items?: DpRequestItem[] } | null | undefined, soItemId: unknown, remaining: number): number | null {
   if (!request) return null
   const asked = (request.items || []).find((i) => String(i.soItemId) === String(soItemId))

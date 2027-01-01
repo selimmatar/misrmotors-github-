@@ -6,7 +6,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { FakeDb, type Row } from "./fake-db"
 import { call, useDb } from "./route-harness"
-import { checkDpRequest, lineRemaining, requestedStart } from "../dp-requests"
+import { checkDpRequest, leftAfterPermit, lineRemaining, requestedStart } from "../dp-requests"
 import { allows, ruleFor } from "../auth/permissions"
 import * as requestsRoute from "../../app/api/dp-requests/route"
 import * as dpRoute from "../../app/api/delivery-permits/route"
@@ -119,6 +119,36 @@ test("saving the permit from the request closes it; another order's request or a
   // a bad or gone request id never stops the permit
   assert.equal((await post({ dpRequestId: "abc" })).status, 200)
   assert.equal((await post({ dpRequestId: 9999 })).status, 200)
+})
+
+test("owner 2027-01-02 (2 ok): a permit with only what could go keeps the request open for the rest; it closes when all went", async () => {
+  const db = seed()
+  await as("ceo", requestsRoute.POST, "POST", { soId: 1, items: [{ soItemId: 11, quantity: 4 }, { soItemId: 12, quantity: 3 }] })
+  const id = db.tables.dp_requests[0].request_id
+  const post = (items: any[]) =>
+    call(dpRoute.POST, "POST", { salesOrderId: "1", customerId: "5", recipientName: "Contact", recipientPhone: "0100", deliveryAddress: "Cairo", items, dpRequestId: id })
+  // the pumps go now; the grease pumps have not arrived
+  assert.equal((await post([{ productId: "7", productName: "Pump A", quantity: 4, unitPrice: 100, total: 400 }])).status, 200)
+  let req = db.tables.dp_requests.find((r) => r.request_id === id)!
+  assert.deepEqual([req.status, req.permit_id ?? null], ["open", null])
+  assert.deepEqual(req.items, [{ soItemId: 12, name: "Grease pump", quantity: 3 }], "only what is still to go")
+  // one grease pump arrived and went: 2 still asked for
+  assert.equal((await post([{ productId: null, productName: "Grease pump", quantity: 1, unitPrice: 1500, total: 1500 }])).status, 200)
+  req = db.tables.dp_requests.find((r) => r.request_id === id)!
+  assert.deepEqual([req.status, req.items], ["open", [{ soItemId: 12, name: "Grease pump", quantity: 2 }]])
+  // the last two: done, with this permit
+  const last = await post([{ productId: null, productName: "Grease pump", quantity: 2, unitPrice: 1500, total: 3000 }])
+  req = db.tables.dp_requests.find((r) => r.request_id === id)!
+  assert.deepEqual([req.status, req.permit_id], ["done", Number(last.body.id)])
+  // the rule on its own: a permit unit counts once, matched by product, else by name
+  assert.deepEqual(
+    leftAfterPermit(
+      [{ soItemId: 1, name: "A", quantity: 2 }, { soItemId: 2, name: "A", quantity: 2 }, { soItemId: 3, name: "Lift", quantity: 1 }],
+      [{ so_item_id: 1, product_id: 7, name: "A" }, { so_item_id: 2, product_id: 7, name: "A" }, { so_item_id: 3, product_id: null, name: "Lift" }],
+      [{ productId: "7", name: "A", quantity: 3 }, { name: "Other", quantity: 1 }],
+    ),
+    [{ soItemId: 2, name: "A", quantity: 1 }, { soItemId: 3, name: "Lift", quantity: 1 }],
+  )
 })
 
 test("the accountant can mark a request done (with one of the order's permits); the CEO can cancel; never deleted", async () => {

@@ -27,7 +27,7 @@ import { badNumberResponse, cleanManualNumber, insertWithNumber, nextDpBookNumbe
 import { openCorrectionsByPermit } from "@/lib/eta/correction"
 import { sortLines } from "@/lib/line-order"
 import { parsePositiveId } from "@/lib/parse-id"
-import { DP_REQUESTS } from "@/lib/dp-requests"
+import { DP_REQUESTS, leftAfterPermit } from "@/lib/dp-requests"
 
 export const dynamic = "force-dynamic"
 
@@ -445,15 +445,26 @@ export async function POST(request: NextRequest) {
 
     // Made from the CEO's request (owner 2026-12-30, lib/dp-requests.ts): the request closes with this permit. Only an
     // open request of this same order; a request that is gone or closed changes nothing, the permit stays.
+    // Items that could not go yet keep the request open for them (owner 2027-01-02, "2 ok"; lib/dp-requests.ts).
     const dpRequestId = parsePositiveId(body.dpRequestId == null ? null : String(body.dpRequestId))
     if (dpRequestId !== null) {
-      const closed = await supabase
-        .from(DP_REQUESTS)
-        .update({ status: "done", permit_id: permit.permit_id, done_at: new Date().toISOString() })
-        .eq("request_id", dpRequestId)
-        .eq("so_id", Number.parseInt(salesOrderId))
-        .eq("status", "open")
-      if (closed.error) console.error("Delivery permit: could not close its request:", closed.error.message || closed.error)
+      try {
+        const soIdNum = Number.parseInt(salesOrderId)
+        const { data: open } = await supabase.from(DP_REQUESTS).select("request_id, items").eq("request_id", dpRequestId).eq("so_id", soIdNum).eq("status", "open").maybeSingle()
+        if (open) {
+          const { data: soLines } = await supabase.from("sales_order_items").select("so_item_id, product_id, outsourced_name, products(product_name)").eq("so_id", soIdNum)
+          const left = leftAfterPermit(
+            Array.isArray(open.items) ? open.items : [],
+            (soLines || []).map((l: any) => ({ so_item_id: Number(l.so_item_id), product_id: l.product_id ? Number(l.product_id) : null, name: l.products?.product_name || l.outsourced_name || "" })),
+            (items || []).map((i: any) => ({ productId: i.productId, name: i.productName || i.itemNameSnapshot, quantity: i.quantity })),
+          )
+          const change = left.length ? { items: left } : { status: "done", permit_id: permit.permit_id, done_at: new Date().toISOString() }
+          const saved = await supabase.from(DP_REQUESTS).update(change).eq("request_id", dpRequestId).eq("status", "open")
+          if (saved.error) console.error("Delivery permit: could not update its request:", saved.error.message || saved.error)
+        }
+      } catch (e: any) {
+        console.error("Delivery permit: could not update its request:", e?.message || e)
+      }
     }
 
     // Log workflow event
