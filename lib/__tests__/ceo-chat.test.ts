@@ -475,3 +475,26 @@ test("C9b. approving a quotation with an installment plan keeps the plan and nee
   assert.equal(done.status, 200, JSON.stringify(done.body))
   assert.deepEqual([db.tables.sales_orders.at(-1)!.payment_type, db.tables.sales_orders.at(-1)!.installments], ["installments", 3])
 })
+
+test("C9c. a sales order made from the chat with an item to buy on no PO: Confirm says so, so the chat asks for the PO at once", async () => {
+  const db = seed()
+  Object.assign(db.tables, {
+    sales_quotations: [{ id: 7, quotation_number: "QT-7", customer_name: "افاتار", status: "sent", customer_id: 6, subtotal: 3000, total: 3420, net_total: 3420, payment_type: "cash", payment_details: {}, order_date: "2026-12-01", validity_days: 30 }],
+    sales_quotation_items: [
+      { id: 1, quotation_id: 7, line_no: 1, product_id: 7, product_name: "Drill 20V", quantity: 1, unit_price: 1000, item_type: "inventory" },
+      { id: 2, quotation_id: 7, line_no: 2, product_id: null, product_name: "Car Lift", quantity: 2, unit_price: 1000, item_type: "outsourced", supplier_name: "AMA" },
+    ],
+    po_requests: [],
+    po_request_items: [],
+    job_orders: [],
+    purchase_order_items: [],
+    goods_receipt_lines: [],
+  })
+  db.tables.sales_quotations[0].items = db.tables.sales_quotation_items
+  db.rpcHandlers.generate_so_number = () => "SO-AI-7"
+  const card: any = (await runTool(db as any, "propose_quotation_decision", { number: "QT-7", decision: "approve", payment_type: "cash", due_date: "2027-01-31" }, ceo)).proposal
+  const done = await call(confirmRoute.POST as any, "POST", { proposal: card })
+  assert.equal(done.status, 200, JSON.stringify(done.body))
+  assert.deepEqual(done.body.needsPo, { soNumber: "SO-AI-7", items: ["2 × Car Lift"] })
+  assert.match(done.body.message, /SO-AI-7 created\. Needs a purchase order: 2 × Car Lift$/)
+})

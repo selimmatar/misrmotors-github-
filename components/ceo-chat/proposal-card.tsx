@@ -10,12 +10,12 @@ import { Money } from "@/components/erp/money"
 import { useI18n } from "@/lib/i18n-context"
 import { formatDate } from "@/lib/format"
 import type { Proposal } from "@/lib/ai/ceo-tools"
-import type { CardOutcome } from "@/lib/ai/card-notes"
+import type { CardOutcome, NeedsPo } from "@/lib/ai/card-notes"
 import { isReceiptUrl } from "@/lib/ai/attachments"
 import { COPY, cairoDay, fill } from "@/components/accountant-home/copy"
 import { PartyPicker, type PartyChoice } from "./party-picker"
 
-type State = { kind: "open" } | { kind: "saving" } | { kind: "done"; message: string } | { kind: "cancelled" } | { kind: "failed"; message: string }
+type State = { kind: "open" } | { kind: "saving" } | { kind: "done"; message: string; needsPo?: NeedsPo } | { kind: "cancelled" } | { kind: "failed"; message: string }
 
 export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOutcome?: (o: CardOutcome) => void }) {
   const { t, language } = useI18n()
@@ -24,7 +24,7 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
   // tell the chat what happened, so the next question is answered knowing the card was saved, cancelled or failed
   const setState = (s: State) => {
     setStateRaw(s)
-    if (s.kind === "done") onOutcome?.({ state: "confirmed", message: s.message })
+    if (s.kind === "done") onOutcome?.({ state: "confirmed", message: s.message, ...(s.needsPo ? { needsPo: s.needsPo } : {}) })
     else if (s.kind === "failed") onOutcome?.({ state: "failed", message: s.message })
     else if (s.kind === "cancelled") onOutcome?.({ state: "cancelled", message: "" })
   }
@@ -120,7 +120,8 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
           continue
         }
         resumePart.current = 1
-        setState({ kind: "done", message: body.message || t("ceo.card-done") })
+        const needsPo = body.needsPo && Array.isArray(body.needsPo.items) && body.needsPo.items.length ? (body.needsPo as NeedsPo) : undefined
+        setState({ kind: "done", message: body.message || t("ceo.card-done"), needsPo })
         break
       }
     } catch {
@@ -285,6 +286,18 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
           </ul>
           {proposal.wantedDate && <p>{t("ceo.card-dpr-wanted")} <span dir="ltr">{proposal.wantedDate}</span></p>}
           {proposal.note && <p className="rounded-md bg-amber-500/15 px-2 py-1 whitespace-pre-wrap">{proposal.note}</p>}
+          {!!proposal.waiting?.length && (
+            <div className="rounded-md border border-amber-600/40 bg-amber-500/10 px-2 py-1 text-amber-900 dark:text-amber-200">
+              <p className="font-semibold">{t("ceo.card-dpr-waiting")}</p>
+              <ul className="list-disc ps-4">
+                {proposal.waiting.map((w) => (
+                  <li key={w.name}>
+                    {w.name}: {w.pos.length ? fill(t("ceo.card-dpr-on-po"), { po: w.pos.join(", ") }) : t("ceo.card-dpr-no-po")}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <p className="text-muted-foreground">{t("ceo.card-dpr-help")}</p>
         </div>
       )}

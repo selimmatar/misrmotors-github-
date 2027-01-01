@@ -24,7 +24,7 @@ import { ChatText } from "@/components/ceo-chat/chat-text"
 import { ProposalCard } from "@/components/ceo-chat/proposal-card"
 import { PdfButton } from "@/components/ceo-chat/pdf-button"
 import { isReportLike } from "@/lib/ai/report-html"
-import { stripCardLines, withCardNotes, type CardOutcome } from "@/lib/ai/card-notes"
+import { askForPo, stripCardLines, withCardNotes, type CardOutcome } from "@/lib/ai/card-notes"
 import type { Proposal } from "@/lib/ai/ceo-tools"
 import { AssistantIcon } from "@/components/ai-assistant/assistant-icon"
 import { AttachButton, PendingFiles, SentFiles, useAttachments, type PendingFile } from "@/components/ai-assistant/attachments"
@@ -365,14 +365,18 @@ export function CEOChatAssistant() {
                           key={i}
                           proposal={proposal}
                           onOutcome={(o) =>
-                            setMessages((prev) =>
-                              prev.map((m) => {
+                            setMessages((prev) => {
+                              const next = prev.map((m) => {
                                 if (m.id !== message.id) return m
                                 const outcomes = [...(m.outcomes || [])]
                                 outcomes[i] = o
                                 return { ...m, outcomes }
-                              }),
-                            )
+                              })
+                              // a sales order just made has items to buy: the chat asks about the PO at once (owner, 2027-01-02)
+                              if (!o.needsPo) return next
+                              const ask: Message = { id: `${message.id}-po-${i}`, role: "assistant", content: askForPo(o.needsPo, language === "ar" ? "ar" : "en") }
+                              return next.some((m) => m.id === ask.id) ? next : [...next, ask]
+                            })
                           }
                         />
                       ))}

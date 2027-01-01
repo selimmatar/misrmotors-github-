@@ -310,3 +310,43 @@ test("accountant home: the CEO's requests card; one seen open today and gone now
   assert.match(mod, /requestedStart\(dpRequestForDialog, soItemId, remainingQty\)/)
   assert.match(mod, /canApproveSO && !dpBlocked/)
 })
+
+import { lineReadiness, needsPurchaseOrder } from "../dp-readiness"
+import { askForPo } from "../ai/card-notes"
+
+test("items not arrived yet (owner 2027-01-02): the accountant's card says what each waits for; the chat card and Confirm say so too", async () => {
+  const db = seed({ purchase_orders: [], purchase_order_items: [], goods_receipt_lines: [] })
+  // the CEO asks for both lines; the grease pumps (outsourced) are on no purchase order
+  assert.equal((await as("ceo", requestsRoute.POST, "POST", { soId: 1, items: [{ soItemId: 11, quantity: 2 }, { soItemId: 12, quantity: 3 }] })).status, 200)
+  const read = async () => (await call(requestsRoute.GET, "GET", undefined, "http://test.local/api/dp-requests")).body.requests[0].items
+  let items = await read()
+  assert.deepEqual(items.map((i: any) => [i.name, i.ready, i.waitingOnPos]), [["Pump A", true, []], ["Grease pump", false, []]])
+  assert.deepEqual(await needsPurchaseOrder(db, 1), ["3 × Grease pump"], "a sales order with items on no PO")
+  // the chat card lists what is not in yet
+  const card: any = (await runTool(db as any, "propose_dp_request", { so_number: "SO-T-1", items: [{ item: "grease pump", quantity: 3 }] }, { seesProfit: true } as any)).proposal
+  assert.deepEqual(card.waiting, [{ name: "Grease pump", pos: [] }])
+  const stock: any = (await runTool(db as any, "propose_dp_request", { so_number: "SO-T-1", items: [{ item: "pump a", quantity: 1 }] }, { seesProfit: true } as any)).proposal
+  assert.equal(stock.waiting, undefined, "a stock line is never waiting")
+  // on a purchase order, nothing received: it names the PO (a cancelled one is left out)
+  db.tables.purchase_orders.push({ po_id: 5, po_number: "PO-T-5", status: "approved" }, { po_id: 6, po_number: "PO-T-6", status: "cancelled" })
+  db.tables.purchase_order_items.push({ po_item_id: 50, po_id: 5, source_so_item_id: 12, quantity: 3 }, { po_item_id: 60, po_id: 6, source_so_item_id: 12, quantity: 3 })
+  items = await read()
+  assert.deepEqual([items[1].ready, items[1].waitingOnPos], [false, ["PO-T-5"]])
+  assert.deepEqual(await needsPurchaseOrder(db, 1), [], "on a PO now")
+  // some received: it can go out (up to what arrived, as before)
+  db.tables.goods_receipt_lines.push({ line_id: 1, po_item_id: 50, quantity_received: 1 })
+  items = await read()
+  assert.deepEqual([items[1].ready, items[1].waitingOnPos], [true, []])
+  assert.equal((await lineReadiness(db, [12])).get(12)?.received, 1)
+
+  // the accountant's button is off while nothing on the request can go out
+  const cardSrc = src("components/accountant-home/dp-requests-card.tsx")
+  assert.match(cardSrc, /const canMake = r\.items\.length === 0 \|\| r\.items\.some\(\(i\) => i\.ready !== false\)/)
+  assert.match(cardSrc, /disabled=\{saving \|\| !canMake\}/)
+  assert.match(cardSrc, /c\.dprNoPo/)
+  // a sales order made in the chat with items on no PO: the chat asks for the PO at once, in the chat's language
+  assert.match(src("app/api/ai/ceo-chat/confirm/route.ts"), /needsPo: \{ soNumber, items: toBuy \}/)
+  assert.match(src("components/modules/ceo-chat-assistant.tsx"), /askForPo\(o\.needsPo/)
+  assert.equal(askForPo({ soNumber: "SO-T-1", items: ["2 × Car Lift"] }, "en"), "SO-T-1 needs a purchase order for: 2 × Car Lift. Which supplier, and at what cost? I'll prepare the PO for you to confirm.")
+  assert.match(askForPo({ soNumber: "SO-T-1", items: ["2 × Car Lift", "1 × Jack"] }, "ar"), /أمر شراء لـ: 2 × Car Lift، 1 × Jack\. من أي مورد/)
+})

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { lineReadiness } from "@/lib/dp-readiness"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { actorUserId } from "@/lib/auth/actor"
 import { knownUserId } from "@/lib/po-history"
@@ -28,6 +29,8 @@ async function withOrders(db: any, rows: any[]) {
   const users = userIds.length ? (await db.from("users").select("user_id, full_name, username").in("user_id", userIds)).data || [] : []
   const permitIds = [...new Set(rows.map((r) => Number(r.permit_id)).filter(Boolean))]
   const permits = permitIds.length ? (await db.from("delivery_permits").select("permit_id, permit_no").in("permit_id", permitIds)).data || [] : []
+  // what each asked item is waiting for, so the accountant is not sent to make a permit that cannot be made yet
+  const readiness = await lineReadiness(db, rows.flatMap((r) => (Array.isArray(r.items) ? r.items.map((i: any) => Number(i?.soItemId)) : [])))
   const userName = (id: unknown) => {
     const u = users.find((x: any) => Number(x.user_id) === Number(id))
     return u ? String(u.full_name || u.username || "") : null
@@ -39,7 +42,10 @@ async function withOrders(db: any, rows: any[]) {
       soId: Number(r.so_id),
       soNumber: so?.so_number || `#${r.so_id}`,
       customerName: so?.customers?.customer_name || "",
-      items: Array.isArray(r.items) ? r.items : [],
+      items: (Array.isArray(r.items) ? r.items : []).map((i: any) => {
+        const ready = readiness.get(Number(i?.soItemId))
+        return { ...i, ready: ready ? ready.ready : true, waitingOnPos: ready && !ready.ready ? ready.pos : [] }
+      }),
       note: r.note || null,
       wantedDate: r.wanted_date || null,
       status: String(r.status),

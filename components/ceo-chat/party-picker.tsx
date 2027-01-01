@@ -100,7 +100,7 @@ export function PartyPicker({
         <Command shouldFilter={false}>
           <CommandInput value={query} onValueChange={setQuery} placeholder={t(side === "customer" ? "ceo.pick-search-customer" : "ceo.pick-search-supplier")} />
           <CommandList className="max-h-72">
-            <CommandEmpty>{failed ? t("ceo.pick-load-failed") : all ? t("ceo.pick-none") : t("loading")}</CommandEmpty>
+            <CommandEmpty>{failed ? t("ceo.pick-load-failed") : all ? t("ceo.pick-none") : t("ceo.pick-loading")}</CommandEmpty>
             {shown.guesses.length > 0 && (
               <CommandGroup heading={t("ceo.pick-guesses")}>
                 {shown.guesses.map((p) => (

@@ -13,6 +13,8 @@ const TAG = "text-[11px] font-semibold tracking-wide"
 
 function RequestRow({ r, lang, onMake, onClosed }: { r: HomeDpRequest; lang: Lang; onMake: (r: HomeDpRequest) => void; onClosed: (r: HomeDpRequest) => void }) {
   const c = COPY[lang]
+  // nothing on it can go out yet (not received, or no purchase order): the permit window would only refuse
+  const canMake = r.items.length === 0 || r.items.some((i) => i.ready !== false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const already = async () => {
@@ -43,6 +45,11 @@ function RequestRow({ r, lang, onMake, onClosed }: { r: HomeDpRequest; lang: Lan
         {r.items.map((i) => (
           <li key={i.soItemId}>
             {i.name} × <span dir="ltr">{num(i.quantity, lang)}</span>
+            {i.ready === false && (
+              <span className="block text-xs text-amber-700 dark:text-amber-400">
+                {i.waitingOnPos?.length ? fill(c.dprOnPo, { po: i.waitingOnPos.join("، ") }) : c.dprNoPo}
+              </span>
+            )}
           </li>
         ))}
       </ul>
@@ -55,8 +62,9 @@ function RequestRow({ r, lang, onMake, onClosed }: { r: HomeDpRequest; lang: Lan
       )}
       {r.note && <p className="whitespace-pre-wrap text-sm">{r.note}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {!canMake && <p className="text-xs text-muted-foreground">{c.dprNothingYet}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => onMake(r)} disabled={saving}>{c.dprMake}</Button>
+        <Button size="sm" onClick={() => onMake(r)} disabled={saving || !canMake}>{c.dprMake}</Button>
         <Button size="sm" variant="ghost" onClick={already} disabled={saving}>
           {saving && <Loader2 className="h-4 w-4 me-1 animate-spin" />}
           {c.dprAlready}

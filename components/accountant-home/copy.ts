@@ -167,6 +167,9 @@ const text = {
   dprFrom: ["من {who}", "From {who}"],
   dprClosed: ["أُغلق طلب إذن التسليم لأمر البيع {so}.", "Closed the delivery permit request for {so}."],
   dprFailed: ["تعذّر إغلاق الطلب. حاول مرة أخرى.", "Could not close the request. Try again."],
+  dprNoPo: ["لا يوجد أمر شراء لهذا الصنف بعد", "Not on a purchase order yet"],
+  dprOnPo: ["في انتظار الاستلام من {po}", "Waiting to be received on {po}"],
+  dprNothingYet: ["لا يمكن عمل الإذن قبل وصول البضاعة. سيُفعَّل الزر عند استلامها.", "The permit can be made once the goods arrive. The button turns on when they are received."],
 } as const
 
 type Key = keyof typeof text
@@ -357,7 +360,7 @@ export function cardTitle(p: any, lang: Lang): string {
 }
 
 // ---- the CEO's delivery permit requests (owner 2026-12-30): those shown today that are no longer open were handled
-export type HomeDpRequest = { requestId: number; soId: number; soNumber: string; customerName: string; items: { soItemId: number; name: string; quantity: number }[]; note: string | null; wantedDate: string | null; requestedBy: string | null }
+export type HomeDpRequest = { requestId: number; soId: number; soNumber: string; customerName: string; items: { soItemId: number; name: string; quantity: number; ready?: boolean; waitingOnPos?: string[] }[]; note: string | null; wantedDate: string | null; requestedBy: string | null }
 export const dprSeenKey = (day: string) => `mm-acct-home-dpr-${day}`
 /** Requests seen open earlier today (kept per day) that are gone now: the permit was saved, or the request closed. */
 export function closedRequests(seen: { id: number; so: string }[], open: HomeDpRequest[]): DoneEntry[] {

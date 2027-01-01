@@ -3,6 +3,7 @@
 // screens use (notes, new purchase order, new quotation), with the person's own login, so every check, number and
 // history entry is the normal one. A note "Created from the CEO chat" marks the new PO / quotation.
 // CEO and admins only (/api/ai in lib/auth/permissions.ts).
+import { needsPurchaseOrder } from "@/lib/dp-readiness"
 import { NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { actorUserId } from "@/lib/auth/actor"
@@ -28,6 +29,7 @@ export const maxDuration = 120
 
 const amount = (v: unknown) => Number.isFinite(Number(v)) && Number(v) >= 0
 const text = (v: unknown, max: number) => typeof v === "string" && v.trim().length > 0 && v.length <= max
+
 
 export async function POST(request: Request) {
   let p: any
@@ -203,7 +205,15 @@ export async function POST(request: Request) {
       const so = r.body?.salesOrder || r.body?.sales_order || r.body?.order || r.body
       const soId = Number(so?.so_id ?? so?.id)
       if (pos(soId)) await markFromChat(db, "SALES_ORDER", soId, userId, "Created from the CEO chat (quotation approved)")
-      return NextResponse.json({ ok: true, message: `Quotation ${q.quotation_number} approved: sales order ${so?.so_number || so?.soNumber || ""} created`.trim() })
+      const done = `Quotation ${q.quotation_number} approved: sales order ${so?.so_number || so?.soNumber || ""} created`.trim()
+      // items to be bought that are on no purchase order yet: the chat then offers to prepare it (owner, 2027-01-02)
+      const toBuy = pos(soId) ? await needsPurchaseOrder(db, soId).catch(() => []) : []
+      const soNumber = String(so?.so_number || so?.soNumber || "")
+      return NextResponse.json({
+        ok: true,
+        message: toBuy.length ? `${done}. Needs a purchase order: ${toBuy.join(", ")}` : done,
+        ...(toBuy.length ? { needsPo: { soNumber, items: toBuy } } : {}),
+      })
     }
 
     if (p.kind === "po_decision") {

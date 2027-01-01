@@ -25,6 +25,7 @@ import { isPoClosed } from "../po-bill"
 import { reservedCreditTotal } from "../supplier-credit-apply"
 import { checkChatPayment, getPaymentKind, isCalendarDay, type ChatPayment } from "../payment-type"
 import { checkDpRequest, DP_ORDER_STATUSES, type DpRequestItem } from "@/lib/dp-requests"
+import { lineReadiness } from "../dp-readiness"
 import { lookupParty, savedCustomerEmails, typedNames, unclearParty } from "./party-lookup"
 import { nameScore } from "../party-match"
 
@@ -546,7 +547,7 @@ export type Proposal =
     }
   | { kind: "po_decision"; title: string; id: number; number: string; supplier: string; total: number; decision: "approve" | "reject"; reason: string }
   /** the CEO asks the accountant to make a delivery permit (owner 2026-12-30); saved as a request, never a permit */
-  | { kind: "dp_request"; title: string; soId: number; soNumber: string; customer: string; items: DpRequestItem[]; note: string; wantedDate: string | null }
+  | { kind: "dp_request"; title: string; soId: number; soNumber: string; customer: string; items: DpRequestItem[]; note: string; wantedDate: string | null; waiting?: { name: string; pos: string[] }[] }
   | {
       kind: "payment"
       title: string
@@ -628,7 +629,20 @@ async function proposeDpRequest(db: Db, args: any): Promise<Proposal | { error: 
   const checked = checkDpRequest({ items: asked, note: args?.note, wantedDate: args?.wanted_date || null }, lines)
   if (!checked.ok) return { error: checked.error }
   const customer = so.customer_id ? must(await db.from("customers").select("customer_name").eq("customer_id", so.customer_id), "customer")[0]?.customer_name || "" : ""
-  return { kind: "dp_request", title: `Ask the accountant for a delivery permit for ${so.so_number}`, soId, soNumber: so.so_number, customer, items: checked.items, note: checked.note || "", wantedDate: checked.wantedDate }
+  // items that cannot go out yet (not received, or on no purchase order): the card and the chat say so before sending
+  const ready = await lineReadiness(db, checked.items.map((i) => i.soItemId))
+  const waiting = checked.items.filter((i) => ready.get(i.soItemId)?.ready === false).map((i) => ({ name: i.name, pos: ready.get(i.soItemId)?.pos || [] }))
+  return {
+    kind: "dp_request",
+    title: `Ask the accountant for a delivery permit for ${so.so_number}`,
+    soId,
+    soNumber: so.so_number,
+    customer,
+    items: checked.items,
+    note: checked.note || "",
+    wantedDate: checked.wantedDate,
+    ...(waiting.length ? { waiting } : {}),
+  }
 }
 
 async function proposePurchaseOrder(db: Db, args: any): Promise<Proposal | { error: string }> {
@@ -1112,7 +1126,7 @@ export const PROPOSAL_TOOLS: Record<string, { description: string; parameters: a
   },
   propose_dp_request: {
     description:
-      "Propose asking the accountant to make a delivery permit for an approved sales order (the accountant makes the permit; this only sends the request to their home page). items: the order's line names with whole quantities, or all_left true for everything not yet on a permit. note and wanted_date (YYYY-MM-DD) optional. Shown to the user to confirm.",
+      "Propose asking the accountant to make a delivery permit for an approved sales order (the accountant makes the permit; this only sends the request to their home page). items: the order's line names with whole quantities, or all_left true for everything not yet on a permit. note and wanted_date (YYYY-MM-DD) optional. Shown to the user to confirm. If the card lists items as waiting (not received yet, or on no purchase order), tell the user: the accountant cannot make the permit for them until they arrive; offer to make the purchase order when one is missing.",
     parameters: {
       type: "object",
       properties: {

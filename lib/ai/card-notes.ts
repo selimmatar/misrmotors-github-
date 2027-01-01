@@ -4,7 +4,17 @@
 // is sent back. These lines are not shown on screen.
 import type { Proposal } from "./ceo-tools"
 
-export type CardOutcome = { state: "confirmed" | "failed" | "cancelled"; message: string }
+export type CardOutcome = { state: "confirmed" | "failed" | "cancelled"; message: string; needsPo?: NeedsPo }
+/** A sales order the chat just made has items on no purchase order: the chat asks about the PO at once (owner, 2027-01-02). */
+export type NeedsPo = { soNumber: string; items: string[] }
+
+/** The chat's own next line after such a card, in the chat's language (no AI call; the user's answer goes to the model). */
+export function askForPo(n: NeedsPo, lang: "ar" | "en"): string {
+  const list = n.items.join(lang === "ar" ? "، " : ", ")
+  return lang === "ar"
+    ? `أمر البيع ${n.soNumber} يحتاج أمر شراء لـ: ${list}. من أي مورد، وبأي تكلفة؟ سأجهّز أمر الشراء لتؤكده.`
+    : `${n.soNumber} needs a purchase order for: ${list}. Which supplier, and at what cost? I'll prepare the PO for you to confirm.`
+}
 
 export function withCardNotes(content: string, proposals: Proposal[] | undefined, outcomes: (CardOutcome | undefined)[] | undefined): string {
   if (!proposals?.length) return content
