@@ -568,6 +568,7 @@ export function ApproveSalesQuotationsModule({ userRole, embedded = false, openQ
       {showApproveDialog && selectedQuotation && (
         <ApproveConvertQuotationDialog
           quotation={selectedQuotation}
+          canEditZones={userRole === "ceo" || userRole === "admin"}
           onOpenChange={(open) => {
             setShowApproveDialog(open)
             if (!open) setSelectedQuotation(null)

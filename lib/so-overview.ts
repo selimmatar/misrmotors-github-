@@ -8,6 +8,8 @@ import { lineDeliveryStates, DP_DELIVERED_STATUSES } from "./delivery-status"
 import { dpInvoiceEtaLines, isAdvanceInvoice, loadSoInvoicingState, orderDiscountRate } from "./invoicing"
 import { vatPerLine } from "./vat-lines"
 import { excludeReplaced } from "./ar-live"
+import { deliveryCostForProfit } from "./delivery-cost"
+
 
 type Db = any
 const must = (result: any, what: string): any => {
@@ -498,6 +500,9 @@ export interface SoProfit {
   selling: number
   poCost: number
   stockCost: number
+  /** the delivery cost (lib/delivery-cost.ts deliveryCostForProfit): the real costs on its permits, else the estimate */
+  deliveryCost: number
+  deliverySource: "actual" | "estimate" | "none"
   cost: number
   profit: number
   /** percent of the selling total */
@@ -511,8 +516,13 @@ export interface SoProfit {
  * product's last landed cost. CEO and admins only (the route enforces it).
  */
 export async function soProfit(db: Db, soId: number): Promise<SoProfit | null> {
-  const so = must(await db.from("sales_orders").select("so_id, total").eq("so_id", soId).maybeSingle(), "load sales order")
+  const so = must(
+    await db.from("sales_orders").select("so_id, total, delivery_zone_id, delivery_cost").eq("so_id", soId).maybeSingle(),
+    "load sales order",
+  )
   if (!so) return null
+  const permits = must(await db.from("delivery_permits").select("permit_id, actual_delivery_cost").eq("sales_order_id", soId), "load delivery permits") as any[]
+  const delivery = deliveryCostForProfit(so, permits || [])
   const soItems = must(
     await db.from("sales_order_items").select("so_item_id, product_id, quantity, item_type, outsourced_name").eq("so_id", soId),
     "load sales order items",
@@ -549,12 +559,14 @@ export async function soProfit(db: Db, soId: number): Promise<SoProfit | null> {
     stockCost += unit * num(l.quantity)
   }
   const selling = money(num(so.total))
-  const cost = money(poCost + stockCost)
+  const cost = money(poCost + stockCost + delivery.amount)
   const profit = money(selling - cost)
   return {
     selling,
     poCost: money(poCost),
     stockCost: money(stockCost),
+    deliveryCost: delivery.amount,
+    deliverySource: delivery.source,
     cost,
     profit,
     margin: selling > 0 ? Math.round((profit / selling) * 1000) / 10 : 0,

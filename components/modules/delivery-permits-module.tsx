@@ -12,6 +12,7 @@ import { takeDocumentFor } from "@/lib/open-document"
 import { useI18n } from "@/lib/i18n-context"
 import { fill } from "@/lib/i18n-format"
 import { DeliveryPermitCard } from "@/components/delivery-permit"
+import { PermitDeliveryCostBox } from "@/components/delivery/permit-delivery-cost"
 import { ApproveRejectControls } from "@/components/delivery-permit/approve-reject-controls"
 import { SendBackToShippingButton } from "@/components/delivery-permit/send-back-button"
 import { PageHeader } from "@/components/erp/page-header"
@@ -355,6 +356,8 @@ export default function DeliveryPermitsModule({ userRole }: DeliveryPermitsModul
               setShowDetails(false)
             }}
           />
+          {/* the real delivery cost: the accountant, the CEO and admin only (owner 2026-12-14) */}
+          {canApprove && selectedPermit && <PermitDeliveryCostBox permitId={selectedPermit.id} />}
         </DialogContent>
       </Dialog>
 

@@ -38,6 +38,8 @@ import { useI18n } from "@/lib/i18n-context"
 import { fill } from "@/lib/i18n-format"
 import { ProductSearchCombobox } from "@/components/product-search-combobox"
 import { DiscountFields, calculateDiscount, type DiscountType } from "@/components/discount"
+import { DeliveryFields } from "@/components/delivery/delivery-fields"
+import { NO_DELIVERY, amountInPrices, deliveryFields, rescalePrices, type DeliveryChoice } from "@/lib/delivery-cost"
 import { PaymentTypeSelector, InstallmentFields } from "@/components/payment"
 import { Checkbox } from "@/components/ui/checkbox"
 import { isSinglePayment } from "@/lib/payment-type"
@@ -114,6 +116,21 @@ export function EditApprovedOrderDialog({ order, onOpenChange, onSaved }: EditAp
   // not erased) and the replacement is added as a new line.
   const hasDeliveryHistory = ((order as any).deliveryPermits?.length || 0) > 0
 
+  // Delivery (lib/delivery-cost.ts). The saved prices already carry the amount when it goes into them, so a change moves
+  // every price by the same factor. Locked once the order has delivery permits (the real cost goes on each permit).
+  const startDelivery: DeliveryChoice = order.delivery ?? NO_DELIVERY
+  const [delivery, setDelivery] = useState<DeliveryChoice>(startDelivery)
+  const changeDelivery = (next: DeliveryChoice) => {
+    if (hasDeliveryHistory) return
+    const from = amountInPrices(delivery)
+    const to = amountInPrices(next)
+    if (from !== to)
+      setItems((prev) => {
+        const prices = rescalePrices(prev.map((i) => ({ quantity: i.quantity, unitPrice: i.unitPrice })), from, to)
+        return prev.map((item, k) => ({ ...item, unitPrice: prices[k] }))
+      })
+    setDelivery(next)
+  }
   const [discountType, setDiscountType] = useState<DiscountType>((order.discountType as DiscountType) || "none")
   const [discountValue, setDiscountValue] = useState<number>(order.discountValue || 0)
 
@@ -352,6 +369,7 @@ export function EditApprovedOrderDialog({ order, onOpenChange, onSaved }: EditAp
         notes,
         editCustomerPo: customerPo,
         ...(isBlanket !== (order.isBlanket === true) ? { editIsBlanket: isBlanket } : {}),
+        ...(!hasDeliveryHistory && JSON.stringify(delivery) !== JSON.stringify(startDelivery) ? { editDelivery: deliveryFields(delivery) } : {}),
         ...(isSinglePayment(paymentType) && (String((paymentDetails as any).dueDate || "") !== startDueDate || paymentType !== order.paymentType)
           ? { editDueDate: (paymentDetails as any).dueDate || null }
           : {}),
@@ -903,6 +921,17 @@ ${renderTotalsBlock(printTotals)}
                 })}
               </div>
             )}
+          </div>
+
+          {/* Delivery: zone, amount, «إضافة التوصيل إلى أسعار الأصناف» */}
+          <div className="space-y-1">
+            <DeliveryFields
+              value={delivery}
+              onChange={changeDelivery}
+              itemsValue={Math.max(0, subtotal - amountInPrices(delivery))}
+              disabled={hasDeliveryHistory}
+            />
+            {hasDeliveryHistory && <p className="text-xs text-muted-foreground">{t("delivery.locked-after-permit")}</p>}
           </div>
 
           {/* Discount */}

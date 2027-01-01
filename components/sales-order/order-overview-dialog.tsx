@@ -472,7 +472,11 @@ export function OrderOverviewDialog({
                         <div>
                           <p className="text-xs text-muted-foreground">{t("ov.cost")}</p>
                           <p className="text-lg font-extrabold"><Money value={profit.cost} /></p>
-                          <p className="text-xs text-muted-foreground">{t("ov.cost-pos")} <Money value={profit.poCost} /> · {t("ov.cost-stock")} <Money value={profit.stockCost} /></p>
+                          <p className="text-xs text-muted-foreground">{t("ov.cost-pos")} <Money value={profit.poCost} /> · {t("ov.cost-stock")} <Money value={profit.stockCost} />
+                            {profit.deliverySource && profit.deliverySource !== "none" && (
+                              <> · {t(profit.deliverySource === "actual" ? "ov.cost-delivery-actual" : "ov.cost-delivery-estimate")} <Money value={profit.deliveryCost} /></>
+                            )}
+                          </p>
                         </div>
                         <div>
                           <p className="text-xs text-muted-foreground">{t("ov.profit")}</p>

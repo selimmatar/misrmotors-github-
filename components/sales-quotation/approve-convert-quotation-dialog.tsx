@@ -24,6 +24,8 @@ import { COMPANY_SETTINGS } from "@/lib/company-settings"
 import { useAppContext } from "@/lib/app-context"
 import { ProductSearchCombobox } from "@/components/product-search-combobox"
 import { DiscountFields, calculateDiscount, type DiscountType } from "@/components/discount"
+import { DeliveryFields } from "@/components/delivery/delivery-fields"
+import { amountInPrices, choiceFromRow, rescalePrices, type DeliveryChoice } from "@/lib/delivery-cost"
 import { PaymentTypeSelector, InstallmentFields } from "@/components/payment"
 import { Checkbox } from "@/components/ui/checkbox"
 import type { PaymentType, PaymentDetails, ItemCategory } from "@/lib/types"
@@ -72,6 +74,10 @@ interface QuotationInput {
   discount_type?: string | null
   discount_value?: number | null
   discount_amount?: number | null
+  /** delivery zone / amount / «إضافة التوصيل إلى أسعار الأصناف» (lib/delivery-cost.ts) */
+  delivery_zone_id?: number | null
+  delivery_cost?: number | null
+  delivery_in_prices?: boolean | null
   payment_type?: string | null
   payment_details?: any
   so_type?: string | null
@@ -105,6 +111,8 @@ interface EditItem {
 
 interface ApproveConvertQuotationDialogProps {
   quotation: QuotationInput
+  /** the CEO / admin may change the delivery zones and their amounts from here */
+  canEditZones?: boolean
   onOpenChange: (open: boolean) => void
   onApproved: (soNumber: string) => void
   // Called after the quotation was saved successfully (so the parent can refresh its list).
@@ -119,7 +127,7 @@ function nextRowKey() {
 
 const formatCurrency = (amount: number) => `${(amount || 0).toFixed(2)} EGP`
 
-export function ApproveConvertQuotationDialog({ quotation, onOpenChange, onApproved, onSaved }: ApproveConvertQuotationDialogProps) {
+export function ApproveConvertQuotationDialog({ quotation, canEditZones = false, onOpenChange, onApproved, onSaved }: ApproveConvertQuotationDialogProps) {
   const { customers, products, suppliers, inventory } = useAppContext()
   const { t } = useI18n()
 
@@ -153,6 +161,23 @@ export function ApproveConvertQuotationDialog({ quotation, onOpenChange, onAppro
   // Each stock line's product picture, for the "With picture" tick box (lib/quotations/line-picture.ts)
   const productPictures = useProductPictures(items.map((item) => (item.itemType === "stock" ? item.productId : null)))
 
+  // Delivery (lib/delivery-cost.ts). The saved prices already carry the amount when it goes into them, so a change moves
+  // every price by the same factor from the old amount to the new one.
+  const [delivery, setDelivery] = useState<DeliveryChoice>(() => choiceFromRow(quotation))
+  const changeDelivery = (next: DeliveryChoice) => {
+    const from = amountInPrices(delivery)
+    const to = amountInPrices(next)
+    if (from !== to)
+      setItems((prev) => {
+        const prices = rescalePrices(prev.map((i) => ({ quantity: i.quantity, unitPrice: i.unitPrice })), from, to)
+        return prev.map((item, k) => ({
+          ...item,
+          unitPrice: prices[k],
+          markup: item.itemType === "outsourced" && item.unitCost ? markupFrom(item.unitCost, prices[k]) : item.markup,
+        }))
+      })
+    setDelivery(next)
+  }
   const [discountType, setDiscountType] = useState<DiscountType>((quotation.discount_type as DiscountType) || "none")
   const [discountValue, setDiscountValue] = useState<number>(quotation.discount_value || 0)
 
@@ -211,6 +236,7 @@ export function ApproveConvertQuotationDialog({ quotation, onOpenChange, onAppro
     discountValue,
     paymentType,
     paymentDetails,
+    delivery,
   })
   const [savedSignature, setSavedSignature] = useState(() => currentSignature)
   const hasUnsavedChanges = currentSignature !== savedSignature
@@ -469,6 +495,9 @@ export function ApproveConvertQuotationDialog({ quotation, onOpenChange, onAppro
           discount_type: discountType,
           discount_value: discountValue,
           discount_amount: discountAmount,
+          delivery_zone_id: delivery.zoneId,
+          delivery_cost: delivery.zoneId === null ? null : delivery.amount ?? 0,
+          delivery_in_prices: delivery.zoneId !== null && delivery.inPrices,
           subtotal: subtotalAfterDiscount,
           tax: vatAmount,
           total: netTotal,
@@ -1097,6 +1126,14 @@ ${renderTotalsBlock(printTotals, { total: "إجمالي العرض" })}
               </div>
             )}
           </div>
+
+          {/* Delivery: zone, amount, «إضافة التوصيل إلى أسعار الأصناف» */}
+          <DeliveryFields
+            value={delivery}
+            onChange={changeDelivery}
+            itemsValue={Math.max(0, subtotal - amountInPrices(delivery))}
+            canEditZones={canEditZones}
+          />
 
           {/* Discount */}
           <DiscountFields

@@ -53,6 +53,12 @@ export function cleanDelivery(body: any): { ok: true; fields: DeliveryFields | n
   return { ok: true, fields: { delivery_zone_id: zoneId, delivery_cost: round2(amount), delivery_in_prices: body.delivery_in_prices === true && amount > 0 } }
 }
 
+/** The columns a choice is saved as. */
+export const deliveryFields = (c: DeliveryChoice): DeliveryFields =>
+  c.zoneId === null
+    ? { delivery_zone_id: null, delivery_cost: null, delivery_in_prices: false }
+    : { delivery_zone_id: c.zoneId, delivery_cost: round2(Math.max(0, c.amount ?? 0)), delivery_in_prices: c.inPrices && (c.amount ?? 0) > 0 }
+
 /** The part of the delivery amount that is inside the item prices. */
 export const amountInPrices = (c: DeliveryChoice) => (c.zoneId !== null && c.inPrices ? Math.max(0, c.amount ?? 0) : 0)
 
@@ -104,4 +110,59 @@ export function cleanZones(rows: any): { ok: true; zones: { zone_id: number | nu
     out.push({ zone_id: id, name_ar: nameAr || nameEn, name_en: nameEn || nameAr, default_amount: round2(amount), is_active: r?.active !== false, sort_order: i + 1 })
   }
   return { ok: true, zones: out }
+}
+
+export type ZoneReportRow = {
+  zoneId: number
+  nameAr: string
+  nameEn: string
+  orders: number
+  estimate: number
+  /** orders with a real cost entered on at least one of their permits */
+  withReal: number
+  /** the estimate of those orders only, so it compares with `real` */
+  estimateOfReal: number
+  real: number
+  /** real − estimate, over the orders that have a real cost */
+  difference: number
+}
+
+/**
+ * Estimate against real delivery cost, per zone (owner 2026-12-14). `orders`: the orders in the period that have a
+ * zone; `permits`: their permits' real costs.
+ */
+export function zoneReport(
+  orders: { so_id: any; delivery_zone_id: any; delivery_cost: any }[],
+  permits: { sales_order_id: any; actual_delivery_cost: any }[],
+  zones: DeliveryZone[],
+): ZoneReportRow[] {
+  const realBySo = new Map<number, number>()
+  for (const p of permits) {
+    if (p?.actual_delivery_cost == null || !Number.isFinite(Number(p.actual_delivery_cost))) continue
+    const so = Number(p.sales_order_id)
+    realBySo.set(so, (realBySo.get(so) || 0) + Number(p.actual_delivery_cost))
+  }
+  const byZone = new Map<number, ZoneReportRow>()
+  for (const o of orders) {
+    const zoneId = Number(o.delivery_zone_id)
+    if (!(zoneId > 0)) continue
+    const z = zones.find((x) => x.id === zoneId)
+    const row =
+      byZone.get(zoneId) ||
+      ({ zoneId, nameAr: z?.nameAr || `#${zoneId}`, nameEn: z?.nameEn || `#${zoneId}`, orders: 0, estimate: 0, withReal: 0, estimateOfReal: 0, real: 0, difference: 0 } as ZoneReportRow)
+    const est = Number(o.delivery_cost) || 0
+    row.orders += 1
+    row.estimate += est
+    const real = realBySo.get(Number(o.so_id))
+    if (real !== undefined) {
+      row.withReal += 1
+      row.estimateOfReal += est
+      row.real += real
+    }
+    byZone.set(zoneId, row)
+  }
+  const order = (id: number) => zones.findIndex((z) => z.id === id)
+  return [...byZone.values()]
+    .map((r) => ({ ...r, estimate: round2(r.estimate), estimateOfReal: round2(r.estimateOfReal), real: round2(r.real), difference: round2(r.real - r.estimateOfReal) }))
+    .sort((a, b) => (order(a.zoneId) < 0 ? 1e9 : order(a.zoneId)) - (order(b.zoneId) < 0 ? 1e9 : order(b.zoneId)) || a.zoneId - b.zoneId)
 }

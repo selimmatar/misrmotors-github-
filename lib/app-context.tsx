@@ -802,6 +802,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // order (a status change) never rewrites the blanket label or the payment due date
       if (extended.editIsBlanket !== undefined) payload.isBlanket = extended.editIsBlanket === true
       if (extended.editDueDate !== undefined) payload.editDueDate = extended.editDueDate
+      // delivery: only from the Edit dialog (own key), already as the saved columns (lib/delivery-cost.ts deliveryFields)
+      if (extended.editDelivery !== undefined) Object.assign(payload, extended.editDelivery)
       if (extended.paymentTerms !== undefined) payload.paymentTerms = extended.paymentTerms
       if (extended.installments !== undefined) payload.installments = extended.installments
       if (extended.subtotal !== undefined) payload.subtotal = extended.subtotal

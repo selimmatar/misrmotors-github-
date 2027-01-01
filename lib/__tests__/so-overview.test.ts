@@ -124,7 +124,7 @@ test("O5. timeline newest first, notes of this order only, payments and returns 
 
 test("O6. profit: PO cost of the order's lines plus stock at last landed cost; a stock item with no cost is flagged", async () => {
   const db = seed()
-  assert.deepEqual(await soProfit(db, 1), { selling: 7400, poCost: 2900, stockCost: 1800, cost: 4700, profit: 2700, margin: 36.5, noCost: [] })
+  assert.deepEqual(await soProfit(db, 1), { selling: 7400, poCost: 2900, stockCost: 1800, deliveryCost: 0, deliverySource: "none", cost: 4700, profit: 2700, margin: 36.5, noCost: [] })
   db.tables.products[0].last_landed_cost = 0
   const p = (await soProfit(db, 1))!
   assert.deepEqual([p.stockCost, p.noCost], [0, ["Drill"]])

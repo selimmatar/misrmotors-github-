@@ -33,6 +33,8 @@ import { refreshSoFulfilment } from "@/lib/goods-receiving"
 import { badNumberResponse, cleanManualNumber, isUniqueViolation, numberTakenResponse } from "@/lib/doc-number"
 import { orderCorrectionScope } from "@/lib/eta/correction"
 import { hasLineOrderColumn, sortSoLines } from "@/lib/line-order"
+import { choiceFromRow, cleanDelivery } from "@/lib/delivery-cost"
+
 
 export const dynamic = "force-dynamic"
 
@@ -156,6 +158,8 @@ export async function GET() {
         customerPo: order.customer_po || null,
         // a blanket order (owner 2026-12-30): a label and a filter, nothing else
         isBlanket: order.is_blanket === true,
+        // delivery zone / amount / «إضافة التوصيل إلى أسعار الأصناف» (lib/delivery-cost.ts)
+        delivery: choiceFromRow(order),
         createdAt: order.created_at,
         paymentType: order.payment_type || (order.payment_terms === "prepaid" ? "cash" : "installments"),
         scheduleEntries: order.schedule_entries
@@ -431,6 +435,10 @@ export async function POST(request: Request) {
       department_name: body.department_name || null,
       receiver_name: body.receiver_name || null,
     }
+    // delivery zone / amount / «إضافة التوصيل إلى أسعار الأصناف» (lib/delivery-cost.ts), when sent
+    const delivery = cleanDelivery(body)
+    if (!delivery.ok) return NextResponse.json({ error: delivery.error }, { status: 400 })
+    if (delivery.fields) Object.assign(orderData, delivery.fields)
     
     if (finalPaymentType === "installments") {
       orderData.installments = paymentDetails?.installmentMonths || installments || 6
@@ -774,6 +782,12 @@ export async function PUT(request: Request) {
     // Blanket order tick (owner 2026-12-30), from the edit window: a label only
     const rawBlanket = updates.isBlanket !== undefined ? updates.isBlanket : updates.is_blanket
     if (rawBlanket !== undefined) dbUpdates.is_blanket = rawBlanket === true
+
+    // Delivery zone / amount / «إضافة التوصيل إلى أسعار الأصناف», from the edit window (own keys; a save that sends none
+    // of them leaves the saved ones alone). The prices the window sends already carry the amount when it goes into them.
+    const delivery = cleanDelivery(updates)
+    if (!delivery.ok) return NextResponse.json({ error: delivery.error }, { status: 400 })
+    if (delivery.fields) Object.assign(dbUpdates, delivery.fields)
 
     // The payment due date of a single-payment order (cash / bank transfer / cheque), from the edit window when it was
     // changed there (its own key, never read from a copy of the order): invoices made later fall due on it

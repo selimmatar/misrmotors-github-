@@ -21,9 +21,10 @@ import { escapeHtml } from "@/lib/html-escape"
 import { pageCss } from "@/lib/print/print-theme"
 import { AGE_BUCKETS, addDays, todayYmd, unpaidBetween, type AgeBucket } from "@/lib/due-schedule"
 import { apPaid, arPaid } from "@/lib/due-schedule"
+import type { ZoneReportRow } from "@/lib/delivery-cost"
 import { buildStatement, cashForecast, dueScheduleFor, lateRows, purchaseOrdersForSo, toSheetRows } from "@/lib/reports/finance"
 
-type ReportId = "late-ar" | "late-ap" | "customer-statement" | "supplier-statement" | "cash-forecast" | "so-pos"
+type ReportId = "late-ar" | "late-ap" | "customer-statement" | "supplier-statement" | "cash-forecast" | "so-pos" | "delivery-zones"
 type Kind = "text" | "date" | "money" | "number"
 interface Column { label: string; kind: Kind }
 type Cell = string | number
@@ -45,6 +46,23 @@ export function FinanceReportsModule() {
   const [customerPayments, setCustomerPayments] = useState<any[] | null>(null)
   const [supplierPayments, setSupplierPayments] = useState<any[] | null>(null)
   const [loadError, setLoadError] = useState(false)
+
+  // delivery estimate against real cost, per zone (lib/delivery-cost.ts zoneReport): read from the server for the period
+  const [zoneRows, setZoneRows] = useState<ZoneReportRow[] | null>(null)
+  const isZones = report === "delivery-zones"
+  useEffect(() => {
+    if (!isZones) return
+    let cancelled = false
+    setZoneRows(null)
+    setLoadError(false)
+    fetch(`/api/delivery-permits/delivery-cost/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((data) => !cancelled && setZoneRows(Array.isArray(data?.rows) ? data.rows : []))
+      .catch(() => !cancelled && setLoadError(true))
+    return () => {
+      cancelled = true
+    }
+  }, [isZones, from, to])
 
   const isStatement = report === "customer-statement" || report === "supplier-statement"
   const side = report === "late-ap" || report === "supplier-statement" ? "ap" : "ar"
@@ -239,6 +257,22 @@ export function FinanceReportsModule() {
         totals: [t("reports.total"), "", "", "", soPos.totals.forThisOrder, soPos.totals.poTotal, soPos.totals.paid, soPos.totals.owed],
       }
     }
+    if (isZones && zoneRows) {
+      const sum = (k: keyof ZoneReportRow) => Math.round(zoneRows.reduce((s, r) => s + (Number(r[k]) || 0), 0) * 100) / 100
+      return {
+        columns: [
+          { label: t("reports.zone"), kind: "text" },
+          { label: t("reports.zone-orders"), kind: "number" },
+          { label: t("reports.zone-estimate"), kind: "money" },
+          { label: t("reports.zone-with-real"), kind: "number" },
+          { label: t("reports.zone-estimate-of-real"), kind: "money" },
+          { label: t("reports.zone-real"), kind: "money" },
+          { label: t("reports.zone-difference"), kind: "money" },
+        ],
+        rows: zoneRows.map((r) => [language === "ar" ? r.nameAr : r.nameEn, r.orders, r.estimate, r.withReal, r.estimateOfReal, r.real, r.difference]),
+        totals: [t("reports.total"), sum("orders"), sum("estimate"), sum("withReal"), sum("estimateOfReal"), sum("real"), sum("difference")],
+      }
+    }
     if (forecast) {
       return {
         columns: [
@@ -269,7 +303,7 @@ export function FinanceReportsModule() {
     }
     return null
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [late, statement, soPos, forecast, language, side])
+  }, [late, statement, soPos, forecast, language, side, isZones, zoneRows])
 
   const reportTitle = {
     "late-ar": t("reports.late-ar"),
@@ -278,11 +312,14 @@ export function FinanceReportsModule() {
     "supplier-statement": t("reports.supplier-statement"),
     "cash-forecast": t("reports.cash-forecast"),
     "so-pos": t("reports.so-pos"),
+    "delivery-zones": t("reports.delivery-zones"),
   }[report]
   const subtitle = report === "so-pos"
     ? pickedSo
       ? `${pickedSo.soNumber}${soCustomer ? ` · ${soCustomer}` : ""} · ${t("reports.so-total")} ${formatMoney(Number(pickedSo.total) || 0, language)}`
       : ""
+    : isZones
+    ? `${formatDate(from, language)} – ${formatDate(to, language)} · ${t("reports.zone-note")}`
     : isStatement
     ? `${partyName} · ${formatDate(from, language)} – ${formatDate(to, language)}`
     : `${partyId !== ALL && partyName ? `${partyName} · ` : ""}${t("reports.as-of")} ${formatDate(asOf, language)}`
@@ -331,7 +368,7 @@ ${model.rows.map((r) => row(r)).join("")}${model.totals ? row(model.totals, "tot
   }
 
   const needsParty = (isStatement && partyId === ALL) || (report === "so-pos" && !soId)
-  const loading = isStatement && !needsParty && !statement && !loadError
+  const loading = ((isStatement && !needsParty && !statement) || (isZones && !zoneRows)) && !loadError
 
   return (
     <div className="space-y-4">
@@ -368,6 +405,7 @@ ${model.rows.map((r) => row(r)).join("")}${model.totals ? row(model.totals, "tot
                 <SelectItem value="supplier-statement">{t("reports.supplier-statement")}</SelectItem>
                 <SelectItem value="cash-forecast">{t("reports.cash-forecast")}</SelectItem>
                 <SelectItem value="so-pos">{t("reports.so-pos")}</SelectItem>
+                <SelectItem value="delivery-zones">{t("reports.delivery-zones")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -390,7 +428,7 @@ ${model.rows.map((r) => row(r)).join("")}${model.totals ? row(model.totals, "tot
             </div>
           )}
 
-          {report !== "cash-forecast" && report !== "so-pos" && (
+          {report !== "cash-forecast" && report !== "so-pos" && !isZones && (
             <div className="space-y-1">
               <Label htmlFor="report-party">{side === "ar" ? t("reports.customer") : t("reports.supplier")}</Label>
               <Select value={partyId} onValueChange={setPartyId}>
@@ -412,7 +450,7 @@ ${model.rows.map((r) => row(r)).join("")}${model.totals ? row(model.totals, "tot
             </div>
           )}
 
-          {report === "so-pos" ? null : isStatement ? (
+          {report === "so-pos" ? null : isStatement || isZones ? (
             <>
               <div className="space-y-1">
                 <Label htmlFor="report-from">{t("reports.from")}</Label>
