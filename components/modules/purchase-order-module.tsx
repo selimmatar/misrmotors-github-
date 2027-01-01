@@ -55,6 +55,7 @@ import { PoBilledNote } from "@/components/purchase-order/po-bill-dialog"
 import { PoHistory, PoOpenBadge, PoOpenMenu } from "@/components/purchase-order/po-open-actions"
 import { NotesButton, useNoteCounts } from "@/components/notes/notes-button"
 import { isFromStockLine } from "@/lib/from-stock-line"
+import { pageCss } from "@/lib/print/print-theme"
 import { SupplierCreditPicker, appliedCreditTotal, creditSelections, type CreditAmounts } from "@/components/supplier/supplier-credit-picker"
 
 interface PurchaseOrderModuleProps {
@@ -1028,6 +1029,7 @@ export function PurchaseOrderModule({ userRole = "accountant" }: PurchaseOrderMo
         <head>
           <title>Invoice ${invoice.invoiceNumber}</title>
           <style>
+            ${pageCss("A4", "12mm", "12mm")}
             body { font-family: Arial, sans-serif; padding: 40px; max-width: 800px; margin: 0 auto; }
             .header { text-align: center; margin-bottom: 40px; border-bottom: 2px solid #333; padding-bottom: 20px; }
             .company-name { font-size: 24px; font-weight: bold; margin-bottom: 10px; }

@@ -4,6 +4,7 @@
 import type { MonthRow } from "./months"
 import type { LineKey } from "./pay"
 import { arDigits } from "./rules-sheet"
+import { pageCss } from "../print/print-theme"
 import { cairoParts } from "./time"
 
 export interface ReportLine {
@@ -82,7 +83,7 @@ export function salaryReportHtml(input: { month: string; from: string; to: strin
 <meta charset="utf-8" />
 <title>كشف الرواتب ${esc(input.month)}</title>
 <style>
-  @page { size: A4 landscape; margin: 10mm; }
+  ${pageCss("A4 landscape", "10mm", "10mm")}
   body { font-family: "Noto Naskh Arabic", "Amiri", "Times New Roman", serif; color: #111; margin: 0; }
   .page { max-width: 277mm; margin: 0 auto; padding: 4mm 0; }
   header { display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid #111; padding-bottom: 6px; font-size: 14px; }

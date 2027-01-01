@@ -2,11 +2,20 @@
 // no rounded boxes, no colour except the logo. Presentation only: the helpers below take trusted, already-escaped HTML
 // and emit markup around it; they add no text of their own. This module stands alone (no imports, no Arabic text).
 
+/**
+ * Page margins that leave no room for the browser's own header and footer line (the page address, date and page number
+ * Chrome prints in the top and bottom margins; owner 2027-01-02). The page keeps its side margins; the top and bottom
+ * space is the body's padding, repeated on every printed page (box-decoration-break: clone), so a long paper looks as
+ * before. Put it after any other @page rule.
+ */
+export const pageCss = (size: string, top: string, side: string, bottom: string = top) =>
+  `@page { size: ${size}; margin: 0 ${side}; }\n@media print { body { padding-top: ${top} !important; padding-bottom: ${bottom} !important; box-decoration-break: clone; -webkit-box-decoration-break: clone; } }`
+
 /** The shared stylesheet. One rule per line. Templates put it first in their <style>, then their own small additions. */
 export const PRINT_CSS = `
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Noto+Naskh+Arabic:wght@400;700&display=swap');
 * { margin: 0; padding: 0; box-sizing: border-box; }
-@page { size: A4; margin: 15mm; }
+${pageCss("A4", "15mm", "15mm")}
 html { background: #fff; }
 body { font-family: 'IBM Plex Sans Arabic', 'Noto Naskh Arabic', Arial, Tahoma, sans-serif; color: #000; background: #fff; font-size: 13px; line-height: 1.5; }
 img { max-inline-size: 100%; }

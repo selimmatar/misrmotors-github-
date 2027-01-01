@@ -3,6 +3,7 @@
 import { RULES } from "./rules"
 import { PAY } from "./pay"
 import { LEAVE } from "./leave"
+import { pageCss } from "../print/print-theme"
 
 const AR = "٠١٢٣٤٥٦٧٨٩"
 export const arDigits = (v: string | number) => String(v).replace(/[0-9]/g, (d) => AR[Number(d)])
@@ -44,7 +45,7 @@ export function rulesSheetHtml(input: { name: string | null; number: string | nu
 <meta charset="utf-8" />
 <title>لائحة الحضور والانصراف والجزاءات</title>
 <style>
-  @page { size: A4 portrait; margin: 16mm 16mm 18mm; }
+  ${pageCss("A4 portrait", "16mm", "16mm", "18mm")}
   * { box-sizing: border-box; }
   body { font-family: "Cairo", "Noto Naskh Arabic", "Arial", sans-serif; color: #111; font-size: 13.5px; line-height: 1.85; margin: 0; }
   .page { max-width: 178mm; margin: 0 auto; }

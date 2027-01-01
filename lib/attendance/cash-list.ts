@@ -3,6 +3,7 @@
 // so each one is paid in cash against a signature and nobody is forgotten.
 import type { BankSkipLine } from "./bank"
 import { arDigits } from "./rules-sheet"
+import { pageCss } from "../print/print-theme"
 
 export interface CashLine {
   employeeId: number
@@ -49,7 +50,7 @@ export function cashListHtml(input: { month: string; from: string; to: string; l
 <meta charset="utf-8" />
 <title>كشف صرف رواتب نقداً ${esc(input.month)}</title>
 <style>
-  @page { size: A4 portrait; margin: 16mm; }
+  ${pageCss("A4 portrait", "16mm", "16mm")}
   body { font-family: "Noto Naskh Arabic", "Amiri", "Times New Roman", serif; color: #111; margin: 0; }
   .page { max-width: 180mm; margin: 0 auto; padding: 8mm 0; }
   header { display: flex; align-items: center; justify-content: space-between; border-bottom: 2px solid #111; padding-bottom: 8px; font-size: 15px; }

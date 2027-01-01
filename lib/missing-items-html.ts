@@ -1,7 +1,7 @@
 // HTML for the Missing Items report (Batch 3). Pure: takes the data from lib/missing-items.ts.
 import { escapeHtml } from "./print-html"
 import type { MissingItemsReport } from "./missing-items"
-import { PRINT_CSS, docTitle, PRINT_ROWS_SCRIPT } from "./print/print-theme"
+import { PRINT_CSS, docTitle, PRINT_ROWS_SCRIPT, pageCss } from "./print/print-theme"
 
 const money = (n: number) => `EGP ${(Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const date = (s: string | null | undefined) => {
@@ -95,7 +95,7 @@ export function renderMissingItemsHtml(report: MissingItemsReport, opts: { hideC
   <title>الأصناف الناقصة — ${escapeHtml(so.so_number)}</title>
   <style>
     ${PRINT_CSS}
-    @page { size: A4; margin: 12mm; }
+    ${pageCss("A4", "12mm", "12mm")}
     .container { max-width: 900px; margin: 0 auto; }
     .mi-sub { font-size: 13px; color: #555; }
     .mi-generated { font-size: 11px; color: #555; }

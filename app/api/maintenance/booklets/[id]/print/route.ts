@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/admin"
 import { minvNumber } from "@/lib/maintenance-booklets"
 import { loadLogo } from "@/lib/print-logo"
+import { pageCss } from "@/lib/print/print-theme"
 
 // Printable carbon booklet (spec 2026-11-19, Part 3): one A5 page per MINV number. Prices are written before VAT, and
 // the bottom rows hold subtotal, +14% VAT and total, as the worker writes them today.
@@ -90,7 +91,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Booklet ${first} – ${last}</title>
 <style>
-  @page { size: A5; margin: 10mm; }
+  ${pageCss("A5", "10mm", "10mm")}
   * { box-sizing: border-box; }
   body { margin: 0; font-family: Arial, "Segoe UI", Tahoma, sans-serif; color: #111; font-size: 12px; }
   .toolbar { position: sticky; top: 0; display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 12px 16px; background: #f3f4f6; border-bottom: 1px solid #d1d5db; font-size: 14px; }

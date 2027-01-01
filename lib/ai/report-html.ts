@@ -2,6 +2,7 @@
 // blocks the chat screen draws (lib/chat-markdown.ts); every piece of text is escaped, so nothing the model writes
 // can become HTML or script in the PDF.
 import { parseMarkdown, type Inline } from "../chat-markdown"
+import { pageCss } from "../print/print-theme"
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
 
@@ -63,7 +64,7 @@ export function reportHtml(text: string, printedOn: string, source: ReportSource
   return `<!doctype html><html lang="${arabic ? "ar" : "en"}" dir="${arabic ? "rtl" : "ltr"}"><head><meta charset="utf-8">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&family=Noto+Sans:wght@400;600;700&display=swap">
 <style>
-@page { size: A4; margin: 14mm 14mm 16mm; }
+${pageCss("A4", "14mm", "14mm", "16mm")}
 * { box-sizing: border-box; }
 body { margin: 0; font-family: "IBM Plex Sans Arabic", "Noto Sans", sans-serif; font-size: 10.5pt; color: #111; line-height: 1.55; }
 header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-bottom: 10px; border-bottom: 2.5px solid #1e3a8a; }

@@ -20,7 +20,9 @@ test("PT1 PRINT_CSS loads IBM Plex Sans Arabic first, with the Noto Naskh fallba
 })
 
 test("PT2 page and pagination rules", () => {
-  assert.ok(PRINT_CSS.includes("@page { size: A4; margin: 15mm; }"))
+  // no room for the browser's own header and footer line; the top and bottom space repeats on every page (owner 2027-01-02)
+  assert.ok(PRINT_CSS.includes("@page { size: A4; margin: 0 15mm; }"))
+  assert.ok(PRINT_CSS.includes("@media print { body { padding-top: 15mm !important; padding-bottom: 15mm !important; box-decoration-break: clone; -webkit-box-decoration-break: clone; } }"))
   assert.ok(PRINT_CSS.includes("thead { display: table-header-group; }"))
   assert.match(PRINT_CSS, /tr \{[^}]*break-inside: avoid; page-break-inside: avoid/)
   assert.match(PRINT_CSS, /@media print \{[^}]*\.no-print \{ display: none !important; \}/)
@@ -185,4 +187,31 @@ test("PT-H2. the delivery permit's received-quantity box is big enough to write 
   for (const f of ["app/api/invoices/ap/[id]/[invoiceId]/pdf/route.ts", "app/api/invoices/ar/[id]/[invoiceId]/pdf/route.ts"]) {
     assert.match(fs.readFileSync(path.join(REPO, f), "utf8"), /\.logo \{ max-height: 110px;/, f)
   }
+})
+
+test("PT9 no printed paper leaves room for the browser's own header and footer line (owner 2027-01-02)", () => {
+  const { pageCss } = require("../print/print-theme")
+  assert.equal(pageCss("A5", "10mm", "12mm", "14mm"), "@page { size: A5; margin: 0 12mm; }\n@media print { body { padding-top: 10mm !important; padding-bottom: 14mm !important; box-decoration-break: clone; -webkit-box-decoration-break: clone; } }")
+  const root = process.env.REPO_ROOT || process.cwd()
+  const files: string[] = []
+  const walk = (dir: string) => {
+    for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      const rel = path.join(dir, e.name)
+      if (e.isDirectory()) { if (e.name !== "__tests__" && e.name !== "node_modules") walk(rel) }
+      else if (/\.(ts|tsx)$/.test(e.name)) files.push(rel)
+    }
+  }
+  for (const d of ["app", "lib", "components"]) walk(d)
+  const bad: string[] = []
+  for (const f of files) {
+    const src = fs.readFileSync(path.join(root, f), "utf8")
+    for (const m of src.matchAll(/@page\s*\{[^}]*\}/g)) {
+      const margin = /margin:\s*([^;}]+)/.exec(m[0])?.[1]?.trim() || ""
+      const parts = margin.split(/\s+/)
+      // allowed: margin 0, or "0 <side>" (top and bottom zero)
+      const ok = margin === "0" || (parts.length === 2 && parts[0] === "0") || m[0].includes("${")
+      if (!ok) bad.push(`${f}: ${m[0]}`)
+    }
+  }
+  assert.deepEqual(bad, [], "each @page keeps its top and bottom margin at 0 (use pageCss)")
 })

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { pageCss } from "@/lib/print/print-theme"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import {
@@ -491,7 +492,7 @@ export function EditApprovedOrderDialog({ order, onOpenChange, onSaved }: EditAp
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Noto+Naskh+Arabic:wght@400;500;600;700&display=swap');
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    @page { size: A4; margin: 15mm; }
+    ${pageCss("A4", "15mm", "15mm")}
     body {
       font-family: 'Noto Naskh Arabic', 'Arial', sans-serif;
       font-size: 12pt;

@@ -18,6 +18,7 @@ import { useAppContext } from "@/lib/app-context"
 import { useI18n } from "@/lib/i18n-context"
 import { formatDate, formatMoney } from "@/lib/format"
 import { escapeHtml } from "@/lib/html-escape"
+import { pageCss } from "@/lib/print/print-theme"
 import { AGE_BUCKETS, addDays, todayYmd, unpaidBetween, type AgeBucket } from "@/lib/due-schedule"
 import { apPaid, arPaid } from "@/lib/due-schedule"
 import { buildStatement, cashForecast, dueScheduleFor, lateRows, purchaseOrdersForSo, toSheetRows } from "@/lib/reports/finance"
@@ -315,7 +316,8 @@ export function FinanceReportsModule() {
     const row = (r: Cell[], cls = "") =>
       `<tr class="${cls}">${r.map((v, i) => `<td class="${model.columns[i].kind}">${escapeHtml(display(v, model.columns[i].kind))}</td>`).join("")}</tr>`
     const html = `<!doctype html><html dir="${dir}" lang="${language}"><head><meta charset="utf-8"><title>${escapeHtml(reportTitle)}</title>
-<style>body{font-family:Arial,Tahoma,sans-serif;font-size:12px;margin:24px;color:#111}h1{font-size:18px;margin:0 0 4px}p{margin:0 0 16px;color:#555}
+<style>${pageCss("A4", "12mm", "12mm")}
+body{font-family:Arial,Tahoma,sans-serif;font-size:12px;margin:24px;color:#111}h1{font-size:18px;margin:0 0 4px}p{margin:0 0 16px;color:#555}
 table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:4px 6px;text-align:start}th{background:#f2f2f2}
 td.money,td.number,th.money,th.number{text-align:end;white-space:nowrap}tr.total td{font-weight:bold;background:#fafafa}</style></head>
 <body><h1>${escapeHtml(reportTitle)}</h1><p>${escapeHtml(subtitle)}</p><table><thead><tr>${head}</tr></thead><tbody>
