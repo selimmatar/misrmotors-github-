@@ -8,7 +8,8 @@
     
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Noto+Naskh+Arabic:wght@400;700&display=swap');
 * { margin: 0; padding: 0; box-sizing: border-box; }
-@page { size: A4; margin: 15mm; }
+@page { size: A4; margin: 0 15mm; }
+@media print { body { padding-top: 15mm !important; padding-bottom: 15mm !important; box-decoration-break: clone; -webkit-box-decoration-break: clone; } }
 html { background: #fff; }
 body { font-family: 'IBM Plex Sans Arabic', 'Noto Naskh Arabic', Arial, Tahoma, sans-serif; color: #000; background: #fff; font-size: 13px; line-height: 1.5; }
 img { max-inline-size: 100%; }
