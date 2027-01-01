@@ -36,11 +36,12 @@ export const RULES: Rule[] = [
   rule("/api/customers", ALL, SALES),
   rule("/api/party-contacts", ALL, ["sales-rep", "accountant", "po-rep"]),
   // Stock
-  rule("/api/warehouses", ALL, ["warehouse-rep"]),
-  rule("/api/inventory", ALL, ["warehouse-rep"]),
-  rule("/api/inventory/audit", ["warehouse-rep", "po-rep"], ["warehouse-rep"]),
-  rule("/api/warehouse-transfers", ["warehouse-rep", "po-rep"], ["warehouse-rep"]),
-  rule("/api/inventory/reorder-suggestions", STOCK_PLANNERS, ["po-rep"]),
+  rule("/api/warehouses", ALL, ["warehouse-rep", "accountant"]),
+  // the accountant sees every inventory tab and may act there (owner 2027-01-02)
+  rule("/api/inventory", ALL, ["warehouse-rep", "accountant"]),
+  rule("/api/inventory/audit", ["warehouse-rep", "po-rep", "accountant"], ["warehouse-rep", "accountant"]),
+  rule("/api/warehouse-transfers", ["warehouse-rep", "po-rep", "accountant"], ["warehouse-rep", "accountant"]),
+  rule("/api/inventory/reorder-suggestions", [...STOCK_PLANNERS, "accountant"], ["po-rep", "accountant"]),
   rule("/api/lowstock", STOCK_PLANNERS, ["po-rep"]),
   // Sales
   rule("/api/sales-quotations", ALL, SALES),

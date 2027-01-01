@@ -24,7 +24,8 @@ const MAIN_IDS: Record<string, string[]> = { // verbatim from origin/main compon
   // accountant: quotations swapped for the view-only order list (owner request); since 2026-11-14 no dashboard,
   // analytics, payment schedule, pricing review, costing settings, maintenance invoices or balance (owner request).
   // accountant-home: the accountant's home screen, first (accountant home, 2026-12-11). goods-receipt (owner 2026-12-30).
-  accountant: ["accountant-home","approve-sales-orders","sales-orders","purchase-orders","goods-receipt","accounts-payable","accounts-receivable","customers","suppliers","delivery-permits","finance-reports","e-invoice-settings"],
+  // every inventory tab, with its actions (owner 2027-01-02).
+  accountant: ["accountant-home","approve-sales-orders","sales-orders","purchase-orders","inventory","inventory-audit","goods-receipt-tracking","goods-receipt","warehouse-transfers","reorder-suggestions","accounts-payable","accounts-receivable","customers","suppliers","delivery-permits","finance-reports","e-invoice-settings"],
   "sales-rep": ["dashboard","analytics","customers","sales-orders","delivery-permits","inventory","lost-sales","accounts-receivable","operations-management"],
   "warehouse-rep": ["dashboard","inventory","inventory-audit","warehouse-transfers","warehouse-delivery","delivery-permits","goods-receipt","goods-receipt-tracking"],
   "po-rep": ["dashboard","analytics","suppliers","products","po-requests","purchase-orders","goods-receipt-tracking","inventory","reorder-suggestions","lost-sales"],
@@ -51,7 +52,7 @@ test("every label is an i18n key", () => {
 test("groupItems: fixed order, role order inside, empty groups hidden", () => {
   const g = groupItems(ROLE_MODULES.accountant)
   assert.deepEqual(g.map((x) => x.group), ["overview", "sales", "purchasing", "inventory", "finance"])
-  assert.deepEqual(g[3].items.map((i) => i.id), ["goods-receipt"])
+  assert.deepEqual(g[3].items.map((i) => i.id), ["inventory", "inventory-audit", "goods-receipt-tracking", "goods-receipt", "warehouse-transfers", "reorder-suggestions"])
   assert.deepEqual(g[0].items.map((i) => i.id), ["accountant-home"])
   assert.deepEqual(g[1].items.map((i) => i.id), ["approve-sales-orders", "sales-orders", "customers", "delivery-permits"])
 })
@@ -87,4 +88,23 @@ test("the accountant has no quotation item and keeps the order lists", () => {
   assert.ok(!ids.includes("sales-quotations"))
   assert.ok(ids.includes("sales-orders"))
   assert.ok(ids.includes("purchase-orders"))
+})
+
+import { allows, ruleFor } from "../auth/permissions"
+
+test("the accountant sees every inventory tab and may act there (owner 2027-01-02); other roles are unchanged", () => {
+  const inventoryTabs = Object.entries(MODULE_GROUP).filter(([, g]) => g === "inventory").map(([id]) => id)
+  const mine = ROLE_MODULES.accountant.map((m: any) => m.id)
+  for (const id of inventoryTabs) assert.ok(mine.includes(id), `accountant menu has ${id}`)
+  const can = (path: string, method: string, role: string) => allows(ruleFor(path)!, method, [role] as any)
+  for (const path of ["/api/inventory", "/api/inventory/restock-returned", "/api/inventory/audit", "/api/warehouse-transfers/complete", "/api/inventory/reorder-suggestions", "/api/warehouses", "/api/goods-receipts"]) {
+    assert.equal(can(path, "GET", "accountant"), true, `read ${path}`)
+    assert.equal(can(path, "POST", "accountant"), true, `act on ${path}`)
+  }
+  // unchanged for the others
+  assert.equal(can("/api/inventory", "POST", "sales-rep"), false)
+  assert.equal(can("/api/inventory/audit", "POST", "po-rep"), false)
+  assert.equal(can("/api/warehouse-transfers", "GET", "sales-rep"), false)
+  assert.equal(can("/api/inventory/reorder-suggestions", "POST", "warehouse-rep"), false)
+  assert.equal(can("/api/inventory", "POST", "warehouse-rep"), true)
 })

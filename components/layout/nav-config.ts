@@ -98,7 +98,13 @@ export const ROLE_MODULES: Record<UserRole, NavItem[]> = {
     { id: "approve-sales-orders", label: "module.approve-sales-orders", icon: CheckSquare },
     { id: "sales-orders", label: "module.sales-orders", icon: TrendingUp },
     { id: "purchase-orders", label: "module.purchase-orders", icon: ShoppingCart },
+    // every inventory tab (owner 2027-01-02: "make the accountant see all inventory tabs and take the actions he wants")
+    { id: "inventory", label: "module.inventory", icon: Warehouse },
+    { id: "inventory-audit", label: "module.inventory-audit", icon: ClipboardCheck },
+    { id: "goods-receipt-tracking", label: "module.goods-receipt-tracking", icon: ClipboardCheck },
     { id: "goods-receipt", label: "module.goods-receipt", icon: Package },
+    { id: "warehouse-transfers", label: "module.warehouse-transfers", icon: ArrowLeftRight },
+    { id: "reorder-suggestions", label: "module.reorder-suggestions", icon: Calculator },
     { id: "accounts-payable", label: "module.accounts-payable", icon: CreditCard },
     { id: "accounts-receivable", label: "module.accounts-receivable", icon: DollarSign },
     { id: "customers", label: "module.customers", icon: Users },
