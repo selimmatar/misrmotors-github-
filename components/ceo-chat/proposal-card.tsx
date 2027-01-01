@@ -13,6 +13,7 @@ import type { Proposal } from "@/lib/ai/ceo-tools"
 import type { CardOutcome } from "@/lib/ai/card-notes"
 import { isReceiptUrl } from "@/lib/ai/attachments"
 import { COPY, cairoDay, fill } from "@/components/accountant-home/copy"
+import { PartyPicker, type PartyChoice } from "./party-picker"
 
 type State = { kind: "open" } | { kind: "saving" } | { kind: "done"; message: string } | { kind: "cancelled" } | { kind: "failed"; message: string }
 
@@ -39,6 +40,18 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
   // a second tap before the first answer comes back does nothing (as the payment screens' in-flight guards)
   const inFlight = useRef(false)
   const resumePart = useRef(1)
+  // the customer (quotation) or supplier (purchase order): the chat's sure pick, or the person picks it here
+  const partyCard = proposal.kind === "quotation" || proposal.kind === "purchase_order"
+  const sureParty: PartyChoice =
+    proposal.kind === "quotation" && proposal.customerId
+      ? { id: proposal.customerId, name: proposal.customer }
+      : proposal.kind === "purchase_order" && proposal.supplierId
+        ? { id: proposal.supplierId, name: proposal.supplier }
+        : null
+  const [party, setParty] = useState<PartyChoice>(sureParty)
+  const [changingParty, setChangingParty] = useState(false)
+  const typedParty = proposal.kind === "quotation" ? proposal.customer : proposal.kind === "purchase_order" ? proposal.supplier : ""
+  const partyName = party && "id" in party ? party.name : party && "newName" in party ? party.newName : typedParty
   const Icon =
     proposal.kind === "payment" || proposal.kind === "po_advance"
       ? Banknote
@@ -56,6 +69,10 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
 
   const confirm = async () => {
     if (inFlight.current) return
+    if (partyCard && !party) {
+      setState({ kind: "failed", message: t(proposal.kind === "quotation" ? "ceo.pick-customer-first" : "ceo.pick-supplier-first") })
+      return
+    }
     if (needsReceipt && !receiptFile && !receiptUrl) {
       setState({ kind: "failed", message: t("ceo.card-receipt-needed") })
       return
@@ -77,7 +94,16 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
         url = upBody.url as string
         setReceiptUrl(url)
       }
-      const sent = proposal.kind === "payment" ? { ...proposal, paymentDate: payDate || cairoDay() } : proposal
+      const sent =
+        proposal.kind === "payment"
+          ? { ...proposal, paymentDate: payDate || cairoDay() }
+          : proposal.kind === "quotation" && party
+            ? "id" in party
+              ? { ...proposal, customerId: party.id, customer: party.name, newCustomer: undefined, customerOptions: undefined }
+              : { ...proposal, customerId: null, customer: party.newName, newCustomer: true, customerOptions: undefined }
+            : proposal.kind === "purchase_order" && party && "id" in party
+              ? { ...proposal, supplierId: party.id, supplier: party.name, supplierOptions: undefined }
+              : proposal
       // "everything" for a big sales order goes in several e-mails: the answer names the next one until done; after a
       // failed one, Confirm continues from it
       for (;;) {
@@ -106,8 +132,43 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
   return (
     <div className="mt-2 rounded-xl border bg-card p-3 text-sm space-y-2 text-foreground">
       <p className="flex items-center gap-2 font-semibold">
-        <Icon className="w-4 h-4 text-primary" aria-hidden="true" /> {proposal.title}
+        <Icon className="w-4 h-4 text-primary" aria-hidden="true" /> {partyCard && typedParty ? proposal.title.replace(typedParty, partyName) : proposal.title}
       </p>
+
+      {partyCard && (
+        <div className="space-y-1">
+          {sureParty && !changingParty ? (
+            <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+              <span>
+                {t(proposal.kind === "quotation" ? "ceo.pick-found-customer" : "ceo.pick-found-supplier")} <span className="font-semibold text-foreground">{partyName}</span>
+              </span>
+              {state.kind === "open" || state.kind === "failed" ? (
+                <button type="button" className="text-link underline underline-offset-2 max-md:min-h-11" onClick={() => setChangingParty(true)}>
+                  {t("ceo.pick-change")}
+                </button>
+              ) : null}
+            </p>
+          ) : (
+            <>
+              {!sureParty && (
+                <p className="text-xs text-amber-800 dark:text-amber-300">
+                  {fill(t(proposal.kind === "quotation" ? "ceo.pick-not-sure-customer" : "ceo.pick-not-sure-supplier"), { name: typedParty })}
+                </p>
+              )}
+              <PartyPicker
+                side={proposal.kind === "quotation" ? "customer" : "supplier"}
+                suggestions={(proposal.kind === "quotation" ? proposal.customerOptions : proposal.kind === "purchase_order" ? proposal.supplierOptions : undefined) || []}
+                typed={typedParty}
+                value={party}
+                onChange={setParty}
+                allowNew={proposal.kind === "quotation"}
+                disabled={state.kind === "saving" || state.kind === "done"}
+              />
+              {party && "newName" in party && <p className="text-xs text-amber-700 dark:text-amber-400">{t("ceo.card-new-customer")}</p>}
+            </>
+          )}
+        </div>
+      )}
 
       {proposal.kind === "note" && <p className="rounded-md bg-amber-500/15 px-2 py-1 whitespace-pre-wrap">{proposal.text}</p>}
 
@@ -150,7 +211,6 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
 
       {proposal.kind === "quotation" && (
         <>
-          {!proposal.customerId && <p className="text-xs text-amber-700 dark:text-amber-400">{t("ceo.card-new-customer")}</p>}
           <div className="overflow-x-auto">
             <table className="w-full text-xs tabular-nums">
               <thead>
@@ -180,6 +240,11 @@ export function ProposalCard({ proposal, onOutcome }: { proposal: Proposal; onOu
           {!!proposal.sendTo?.length && (
             <p className="flex items-start gap-1 text-xs">
               <Mail className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" /> {t("ceo.card-then-email")} <span dir="ltr">{proposal.sendTo.join(", ")}</span>
+            </p>
+          )}
+          {!proposal.sendTo?.length && proposal.emailPicked && (
+            <p className="flex items-start gap-1 text-xs">
+              <Mail className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" /> {t("ceo.card-email-picked")}
             </p>
           )}
         </>

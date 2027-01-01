@@ -17,6 +17,7 @@ import * as dpRequestsRoute from "@/app/api/dp-requests/route"
 import { AP_PAYMENT_METHODS } from "@/lib/ap-payments"
 import { reservedCreditTotal } from "@/lib/supplier-credit-apply"
 import { checkChatPayment, getPaymentKind, isCalendarDay } from "@/lib/payment-type"
+import { emailList } from "@/lib/eta/invoice-email"
 import { answer, CARD_KEY, cairoToday, confirmEmail, confirmPayment, markFromChat, pos, recipients, refuse, sameDoc, sameMoney, sameUser, sameUserPut, sendEmail } from "@/lib/ai/confirm-helpers"
 
 export const dynamic = "force-dynamic"
@@ -68,6 +69,8 @@ export async function POST(request: Request) {
 
     if (p.kind === "purchase_order") {
       const lines = Array.isArray(p.lines) ? p.lines : []
+      // the chat was not sure which supplier: the person picks one on the card first (owner request 2027-01-01)
+      if (p.supplierId == null) return refuse("Pick the supplier on the card first")
       if (!pos(p.supplierId) || lines.length === 0 || lines.length > 50) return refuse("This purchase order card is not valid")
       for (const l of lines) {
         if (!text(l?.name, 300) || !(Number(l?.quantity) > 0) || !amount(l?.unitCost)) return refuse("A line on this card is not valid")
@@ -119,11 +122,27 @@ export async function POST(request: Request) {
         if (!text(l?.name, 300) || !(Number(l?.quantity) > 0) || !amount(l?.unitPrice) || (l.productId != null && !pos(l.productId))) return refuse("A line on this card is not valid")
         if (l.supplier != null && l.supplier !== "" && !text(l.supplier, 200)) return refuse("A line on this card is not valid")
       }
-      const sendTo = Array.isArray(p.sendTo) && p.sendTo.length ? recipients(p.sendTo) : []
+      // a quotation is never saved for a customer the chat only guessed (owner request 2027-01-01): the person picks
+      // the customer on the card, or says it is a new one that keeps the typed name
+      if (p.customerId == null && p.newCustomer !== true) return refuse("Pick the customer on the card first")
+      let customerName = String(p.customer).trim()
+      if (p.customerId != null) {
+        const { data: found, error: findError } = await db.from("customers").select("customer_id, customer_name").eq("customer_id", Number(p.customerId))
+        if (findError) throw new Error(findError.message || String(findError))
+        if (!found?.length) return refuse("The customer on this card is no longer saved. Pick it again.")
+        customerName = String(found[0].customer_name ?? "").trim() || customerName
+      }
+      let sendTo = Array.isArray(p.sendTo) && p.sendTo.length ? recipients(p.sendTo) : []
       if (!sendTo) return refuse("The e-mail addresses on this card are not valid")
+      if (!sendTo.length && p.emailPicked === true && p.customerId == null) return refuse("A new customer has no saved e-mail address. Ask the chat to send it to an address you give.")
+      if (!sendTo.length && p.emailPicked === true && p.customerId != null) {
+        const { data: row } = await db.from("customers").select("*").eq("customer_id", Number(p.customerId))
+        sendTo = recipients(emailList([row?.[0]?.salesperson_email, row?.[0]?.email].filter(Boolean).join(","))) || []
+        if (!sendTo.length) return refuse("No e-mail address is saved for this customer. Ask the chat to send it to an address you give.")
+      }
       const body = {
         customer_id: p.customerId ?? null,
-        customer_name: p.customer,
+        customer_name: customerName,
         validity_days: 30,
         notes: typeof p.notes === "string" ? p.notes.slice(0, 2000) : "",
         items: lines.map((l: any) => ({

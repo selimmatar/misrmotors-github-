@@ -5,7 +5,7 @@
 import { excludeReplaced } from "../ar-live"
 import { readAll } from "../reports/views"
 import { buildStatement } from "../reports/finance"
-import { matches } from "./ceo-tools"
+import { oneParty, typedNames } from "./party-lookup"
 
 type Db = any
 const ISO = /^\d{4}-\d{2}-\d{2}$/
@@ -36,19 +36,10 @@ const SIDE = {
   supplier: { table: "suppliers", id: "supplier_id", name: "supplier_name", invoices: "accounts_payable", payments: "supplier_payments" },
 } as const
 
-/** One customer / supplier by name; several matches → the exact one, else ask. */
-async function findParty(db: Db, side: Side, q: string): Promise<{ id: number; name: string } | { error: string }> {
-  const s = SIDE[side]
+/** the one customer / supplier meant: an Arabic name finds the English one and the other way round; never guessed */
+async function findParty(db: Db, side: Side, q: string, other?: unknown): Promise<{ id: number; name: string } | { error: string }> {
   if (!q.trim()) return { error: `Which ${side}?` }
-  const rows = await readAll(db, s.table, `${s.id}, ${s.name}`, s.id)
-  let found = rows.filter((r: any) => matches(r[s.name], q))
-  if (found.length > 1) {
-    const exact = found.filter((r: any) => norm(r[s.name]) === norm(q))
-    if (exact.length !== 1) return { error: `More than one ${side} matches "${q}" (${found.slice(0, 5).map((r: any) => String(r[s.name]).trim()).join(", ")}). Ask which one.` }
-    found = exact
-  }
-  if (!found.length) return { error: `No ${side} matching "${q}"` }
-  return { id: Number(found[0][s.id]), name: String(found[0][s.name] ?? "").trim() }
+  return oneParty(db, side, typedNames(q, other))
 }
 
 async function partyInvoices(db: Db, side: Side, id: number) {
@@ -62,7 +53,7 @@ async function partyInvoices(db: Db, side: Side, id: number) {
 export async function partyStatement(db: Db, side: Side, args: any) {
   const p = period(args, "")
   if ("error" in p) return p
-  const party = await findParty(db, side, String(args?.[side] ?? args?.name ?? ""))
+  const party = await findParty(db, side, String(args?.[side] ?? args?.name ?? ""), args?.other_spelling)
   if ("error" in party) return party
   const s = SIDE[side]
   const invoices = await partyInvoices(db, side, party.id)
@@ -110,7 +101,7 @@ export async function paymentsReport(db: Db, args: any) {
   const s = SIDE[side]
   let only: { id: number; name: string } | null = null
   if (String(args?.name ?? "").trim()) {
-    const f = await findParty(db, side, String(args.name))
+    const f = await findParty(db, side, String(args.name), args?.other_spelling)
     if ("error" in f) return f
     only = f
   }
@@ -151,7 +142,7 @@ export async function invoicesIssued(db: Db, args: any) {
   if ("error" in p) return p
   let only: { id: number; name: string } | null = null
   if (String(args?.customer ?? "").trim()) {
-    const f = await findParty(db, "customer", String(args.customer))
+    const f = await findParty(db, "customer", String(args.customer), args?.other_spelling)
     if ("error" in f) return f
     only = f
   }

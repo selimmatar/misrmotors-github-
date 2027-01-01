@@ -15,6 +15,8 @@ import { matches } from "./ceo-tools"
 import { invoicesIssued, partyStatement, paymentsReport } from "./accountant-reports"
 import { cleanManualNumber } from "../doc-number"
 import { lineKey, loadReturnLines, netLineQuantities, returnedByKey } from "../return-lines"
+import { typedNames, unclearParty } from "./party-lookup"
+import { matchParty } from "../party-match"
 
 type Db = any
 type ApMethod = (typeof AP_PAYMENT_METHODS)[number]
@@ -331,13 +333,15 @@ async function proposePaymentReminder(db: Db, args: any): Promise<AccountantProp
   if (!q && customerId === null) return { error: "Which customer?" }
   const { data, error } = await db.from("customers").select("customer_id, customer_name, email, accountant_email")
   if (error) throw new Error(error.message || String(error))
-  const found = (data || []).filter((c: any) => (customerId !== null ? Number(c.customer_id) === customerId : matches(c.customer_name, q)))
-  if (!found.length) return { error: `No customer matching "${q}"` }
-  if (found.length > 1) {
-    const exact = found.filter((c: any) => norm(c.customer_name) === norm(q))
-    if (exact.length !== 1) return { error: `More than one customer matches "${q}" (${found.slice(0, 5).map((c: any) => String(c.customer_name).trim()).join(", ")}). Ask which one.` }
-    found.splice(0, found.length, exact[0])
+  // by name: an Arabic name finds the English one and the other way round; a doubtful one is asked, never guessed
+  if (customerId === null) {
+    const typed = typedNames(q, args?.other_spelling)
+    const m = matchParty((data || []).map((c: any) => ({ id: Number(c.customer_id), name: String(c.customer_name ?? "").trim() })), typed)
+    if (!m.sure) return { error: unclearParty("customer", typed, m) }
+    customerId = m.sure.id
   }
+  const found = (data || []).filter((c: any) => Number(c.customer_id) === customerId)
+  if (!found.length) return { error: `No customer matching "${q}"` }
   const c = found[0]
   const upcoming = args?.include_not_due === true
   const allLate = await lateInvoices(db, Number(c.customer_id), undefined, upcoming)
@@ -411,25 +415,25 @@ function specs(): Spec[] {
     {
       name: "customer_statement",
       description: "Account statement (كشف حساب) of one customer between two dates: opening balance, every invoice and payment with the running balance, totals and closing balance. customer: the name; from/to YYYY-MM-DD (from empty = from the first record, to empty = today).",
-      schema: { type: "object", properties: { customer: STRING, from: STRING, to: STRING }, required: ["customer"] },
+      schema: { type: "object", properties: { customer: STRING, other_spelling: STRING, from: STRING, to: STRING }, required: ["customer"] },
       run: async (db, args) => ({ result: await partyStatement(db, "customer", args) }),
     },
     {
       name: "supplier_statement",
       description: "Account statement (كشف حساب) of one supplier between two dates: opening balance, every bill and payment we made with the running balance, totals and closing balance. supplier: the name; from/to YYYY-MM-DD.",
-      schema: { type: "object", properties: { supplier: STRING, from: STRING, to: STRING }, required: ["supplier"] },
+      schema: { type: "object", properties: { supplier: STRING, other_spelling: STRING, from: STRING, to: STRING }, required: ["supplier"] },
       run: async (db, args) => ({ result: await partyStatement(db, "supplier", args) }),
     },
     {
       name: "payments_report",
       description: "Money received from customers (side customer, the default) or paid to suppliers (side supplier) in a period (from/to YYYY-MM-DD; default this month so far): total, per customer/supplier, per payment method. name: optional, one customer/supplier only. Use for collections / تحصيلات / what we paid.",
-      schema: { type: "object", properties: { side: { type: "string", enum: ["customer", "supplier"] }, from: STRING, to: STRING, name: STRING } },
+      schema: { type: "object", properties: { side: { type: "string", enum: ["customer", "supplier"] }, from: STRING, to: STRING, name: STRING, other_spelling: STRING } },
       run: async (db, args) => ({ result: await paymentsReport(db, args) }),
     },
     {
       name: "invoices_issued",
       description: "Customer invoices issued in a period (from/to YYYY-MM-DD; default this month so far), optionally for one customer: each invoice with date, amount, still owed and due date, and the totals.",
-      schema: { type: "object", properties: { from: STRING, to: STRING, customer: STRING } },
+      schema: { type: "object", properties: { from: STRING, to: STRING, customer: STRING, other_spelling: STRING } },
       run: async (db, args) => ({ result: await invoicesIssued(db, args) }),
     },
     {
@@ -486,7 +490,7 @@ function specs(): Spec[] {
     {
       name: "propose_payment_reminder",
       description: "Propose a polite payment reminder e-mail to one customer about their invoices past the due date (formal Arabic and English, with the invoice list and total). customer: the name (or leave it out when invoice_numbers are given); invoice_numbers: optional, to remind about those late invoices only (e.g. \"send a reminder for INV-12\"), otherwise every late invoice of the customer; include_not_due: true when the person wants a reminder even though the invoices are not due yet («ابعت برضو», send anyway) — then every unpaid invoice counts and the e-mail is a friendly reminder of the due dates; email_to optional (else the customer's saved addresses). Shown to the person to confirm; nothing is sent before.",
-      schema: { type: "object", properties: { customer: STRING, invoice_numbers: { type: "array", items: STRING }, include_not_due: { type: "boolean" }, email_to: STRING } },
+      schema: { type: "object", properties: { customer: STRING, other_spelling: STRING, invoice_numbers: { type: "array", items: STRING }, include_not_due: { type: "boolean" }, email_to: STRING } },
       run: proposing(proposePaymentReminder),
     },
     {

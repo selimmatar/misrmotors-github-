@@ -81,9 +81,9 @@ test("C3. proposals only build a card (nothing written); a PO line is linked to 
   const po = await runTool(db, "propose_purchase_order", { ...poArgs, payment_type: "bank_transfer", due_date: "2027-01-15" }, ceo)
   assert.deepEqual(po.proposal, {
     kind: "purchase_order",
-    title: "New purchase order to مصطفي ",
+    title: "New purchase order to مصطفي",
     supplierId: 9,
-    supplier: "مصطفي ",
+    supplier: "مصطفي",
     soNumber: "SO-2026-507661",
     lines: [{ name: "تزجه", quantity: 5, unitCost: 1500, sourceSoId: 4, sourceSoItemId: 60 }],
     total: 7500,
@@ -96,8 +96,9 @@ test("C3. proposals only build a card (nothing written); a PO line is linked to 
     { productId: 7, name: "Drill 20V", quantity: 2, unitPrice: 1500, itemType: "inventory" },
     { productId: null, name: "Gear pump", quantity: 1, unitPrice: 800, itemType: "outsourced" },
   ])
-  const unclear = await runTool(db, "propose_purchase_order", { supplier: "nobody", lines: [{ item: "x", quantity: 1 }] }, ceo)
-  assert.equal(unclear.proposal, undefined)
+  // owner 2027-01-01: a supplier the chat cannot find gives a card where the person picks one (never guessed, nothing written)
+  const unclear = await runTool(db, "propose_purchase_order", { supplier: "nobody", payment_type: "cash", due_date: "2027-01-15", lines: [{ item: "x", quantity: 1 }] }, ceo)
+  assert.deepEqual([(unclear.proposal as any).supplierId, (unclear.proposal as any).supplierOptions], [null, []])
   assert.equal(JSON.stringify(db.tables), before)
 })
 

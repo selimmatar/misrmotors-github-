@@ -25,6 +25,8 @@ import { isPoClosed } from "../po-bill"
 import { reservedCreditTotal } from "../supplier-credit-apply"
 import { checkChatPayment, getPaymentKind, isCalendarDay, type ChatPayment } from "../payment-type"
 import { checkDpRequest, DP_ORDER_STATUSES, type DpRequestItem } from "@/lib/dp-requests"
+import { lookupParty, typedNames, unclearParty } from "./party-lookup"
+import { nameScore } from "../party-match"
 
 type Db = any
 const must = (result: any, what: string): any => {
@@ -199,8 +201,11 @@ async function partyBalance(db: Db, args: any, side: "customer" | "supplier") {
   const table = side === "customer" ? "customers" : "suppliers"
   const idCol = side === "customer" ? "customer_id" : "supplier_id"
   const nameCol = side === "customer" ? "customer_name" : "supplier_name"
-  const parties = must(await db.from(table).select(`${idCol}, ${nameCol}`), table).filter((p: any) => matches(p[nameCol], q))
-  if (!parties.length) return { error: `No ${side} matching "${q}"` }
+  // Arabic finds English and the other way round; not sure = the closest few (the chat says which it showed)
+  const typed = typedNames(q, args?.other_spelling)
+  const m = await lookupParty(db, side, typed)
+  const parties = (m.sure ? [m.sure] : m.options).map((p) => ({ [idCol]: p.id, [nameCol]: p.name }))
+  if (!parties.length) return { error: unclearParty(side, typed, m) }
   const ids = parties.slice(0, 5).map((p: any) => p[idCol])
   const invoiceQuery = db.from(side === "customer" ? "accounts_receivable" : "accounts_payable").select(`invoice_number, ${idCol}, amount, balance, due_date, status`).in(idCol, ids)
   const invoices = must(await (side === "customer" ? excludeReplaced(invoiceQuery) : invoiceQuery), "invoices")
@@ -245,6 +250,7 @@ const NOT_SOLD = ["rejected", "cancelled"]
 async function salesHistory(db: Db, args: any, ctx: ToolContext) {
   const q = String(args?.product || "").trim()
   const who = String(args?.customer || "").trim()
+  const whoAlt = String(args?.customer_other_spelling || "").trim()
   if (!q) return { error: "Say which product or item" }
   const products = await readAll(db, "products", "product_id, product_name, sku, last_landed_cost", "product_id")
   const productOf = new Map<number, any>(products.map((p: any) => [Number(p.product_id), p]))
@@ -286,7 +292,7 @@ async function salesHistory(db: Db, args: any, ctx: ToolContext) {
         ...(ctx.seesProfit ? { our_cost_per_unit: cost ? money(cost) : null } : {}),
       }
     })
-    .filter((r: any) => !who || matches(r.customer, who))
+    .filter((r: any) => !who || matches(r.customer, who) || nameScore(who, r.customer) >= 0.82 || (whoAlt && nameScore(whoAlt, r.customer) >= 0.82))
     .sort((a: any, b: any) => b.date.localeCompare(a.date) || b.so_number.localeCompare(a.so_number))
   if (!rows.length) return { found: 0, note: who ? `"${q}" was sold, but not to a customer matching "${who}".` : `Nothing sold matching "${q}".` }
   return { found: rows.length, newest_first: rows.slice(0, 15) }
@@ -490,8 +496,10 @@ export type Proposal =
   | {
       kind: "purchase_order"
       title: string
-      supplierId: number
+      /** null: the chat was not sure which supplier; the person picks one on the card (from supplierOptions or the search) */
+      supplierId: number | null
       supplier: string
+      supplierOptions?: { id: number; name: string }[]
       soNumber: string | null
       lines: { name: string; quantity: number; unitCost: number; sourceSoId: number | null; sourceSoItemId: number | null }[]
       total: number
@@ -503,8 +511,14 @@ export type Proposal =
   | {
       kind: "quotation"
       title: string
+      /** null: not sure which customer; the person picks one on the card, or keeps the typed name as a new customer */
       customerId: number | null
       customer: string
+      customerOptions?: { id: number; name: string }[]
+      /** the person chose to keep the typed name (a customer not saved yet) */
+      newCustomer?: boolean
+      /** e-mail it to the saved address of the customer the person picks on the card */
+      emailPicked?: boolean
       lines: { productId: number | null; name: string; quantity: number; unitPrice: number; itemType: "inventory" | "outsourced"; supplier?: string | null }[]
       notes: string
       total: number
@@ -616,9 +630,11 @@ async function proposeDpRequest(db: Db, args: any): Promise<Proposal | { error: 
 }
 
 async function proposePurchaseOrder(db: Db, args: any): Promise<Proposal | { error: string }> {
-  const suppliers = must(await db.from("suppliers").select("supplier_id, supplier_name"), "suppliers").filter((s: any) => matches(s.supplier_name, args?.supplier))
-  if (suppliers.length !== 1) return { error: suppliers.length ? `Several suppliers match "${args?.supplier}": ${suppliers.map((s: any) => s.supplier_name).join(", ")}` : `No supplier matching "${args?.supplier}"` }
-  const supplier = suppliers[0]
+  const typedSupplier = String(args?.supplier || "").trim()
+  if (!typedSupplier) return { error: "Say which supplier" }
+  const found = await lookupParty(db, "supplier", typedNames(typedSupplier, args?.supplier_other_spelling))
+  // not sure which supplier: the card asks the person to pick one (it is never guessed)
+  const supplier = found.sure ? { supplier_id: found.sure.id, supplier_name: found.sure.name } : null
   const soId = args?.so_number ? await soIdFrom(db, args.so_number) : null
   if (args?.so_number && !soId) return { error: `No sales order ${args.so_number}` }
   const soItems = soId ? must(await db.from("sales_order_items").select("so_item_id, so_id, outsourced_name, item_type, quantity, cost_estimate").eq("so_id", soId), "SO lines") : []
@@ -640,9 +656,10 @@ async function proposePurchaseOrder(db: Db, args: any): Promise<Proposal | { err
   const deliveryDate = isCalendarDay(args?.delivery_date) ? String(args.delivery_date) : null
   return {
     kind: "purchase_order",
-    title: `New purchase order to ${supplier.supplier_name}`,
-    supplierId: Number(supplier.supplier_id),
-    supplier: supplier.supplier_name,
+    title: `New purchase order to ${supplier?.supplier_name || typedSupplier}`,
+    supplierId: supplier ? Number(supplier.supplier_id) : null,
+    supplier: supplier?.supplier_name || typedSupplier,
+    ...(supplier ? {} : { supplierOptions: found.options.map((o) => ({ id: o.id, name: o.name })) }),
     soNumber,
     lines,
     total,
@@ -665,8 +682,9 @@ function askedPayment(args: any, what: "purchase order" | "sales order"): { paym
 async function proposeQuotation(db: Db, args: any): Promise<Proposal | { error: string }> {
   const customerName = String(args?.customer || "").trim()
   if (!customerName) return { error: "Say who the quotation is for" }
-  const customers = must(await db.from("customers").select("customer_id, customer_name"), "customers").filter((c: any) => matches(c.customer_name, customerName))
-  const customer = customers.length === 1 ? customers[0] : null
+  // an Arabic name finds the English one and the other way round; a doubtful one is picked by the person on the card
+  const match = await lookupParty(db, "customer", typedNames(customerName, args?.customer_other_spelling))
+  const customer = match.sure ? { customer_id: match.sure.id, customer_name: match.sure.name } : null
   const products = must(await db.from("products").select("product_id, product_name, unit_price"), "products")
   const wanted = Array.isArray(args?.lines) ? args.lines : []
   if (!wanted.length) return { error: "Give at least one line (product, quantity)" }
@@ -696,13 +714,16 @@ async function proposeQuotation(db: Db, args: any): Promise<Proposal | { error: 
       }
   }
   let sendTo: string[] = []
+  let emailPicked = false
   if (args?.email_to || args?.email_to_customer) {
     sendTo = emailList(args?.email_to || "")
     if (!sendTo.length && customer) {
       const row = must(await db.from("customers").select("*").eq("customer_id", customer.customer_id), "customer")[0]
       sendTo = emailList([row?.salesperson_email, row?.email].filter(Boolean).join(","))
     }
-    if (!sendTo.length) return { error: "No e-mail address is saved for this customer. Ask the user which address to send it to (email_to)." }
+    // not sure yet which customer: the address is read from the customer the person picks on the card
+    if (!sendTo.length && !customer && !args?.email_to) emailPicked = true
+    else if (!sendTo.length) return { error: "No e-mail address is saved for this customer. Ask the user which address to send it to (email_to)." }
     if (sendTo.length > MAX_RECIPIENTS) return { error: `At most ${MAX_RECIPIENTS} addresses` }
   }
   return {
@@ -710,10 +731,12 @@ async function proposeQuotation(db: Db, args: any): Promise<Proposal | { error: 
     title: `New quotation for ${customer?.customer_name || customerName}`,
     customerId: customer ? Number(customer.customer_id) : null,
     customer: customer?.customer_name || customerName,
+    ...(customer ? {} : { customerOptions: match.options.map((o) => ({ id: o.id, name: o.name })) }),
     lines,
     notes: String(args?.notes || "").slice(0, 2000),
     total,
     sendTo,
+    ...(emailPicked ? { emailPicked: true } : {}),
   }
 }
 
@@ -948,13 +971,13 @@ export const LOOKUP_TOOLS: Record<string, { description: string; parameters?: an
     run: (db, a) => paymentsDue(db, a),
   },
   customer_balance: {
-    description: "What a customer still owes us: open invoices and overdue amount.",
-    parameters: { type: "object", properties: { name: STRING }, required: ["name"] },
+    description: "What a customer still owes us: open invoices and overdue amount. When not sure which customer, it returns the closest few: say which ones you show."+" other_spelling is the same name written in the other alphabet (Arabic if it was typed in English, English if in Arabic), to find how it is saved.",
+    parameters: { type: "object", properties: { name: STRING, other_spelling: STRING }, required: ["name"] },
     run: (db, a) => partyBalance(db, a, "customer"),
   },
   supplier_balance: {
-    description: "What we still owe a supplier: open bills and overdue amount.",
-    parameters: { type: "object", properties: { name: STRING }, required: ["name"] },
+    description: "What we still owe a supplier: open bills and overdue amount. When not sure which supplier, it returns the closest few: say which ones you show."+" other_spelling is the same name written in the other alphabet (Arabic if it was typed in English, English if in Arabic), to find how it is saved.",
+    parameters: { type: "object", properties: { name: STRING, other_spelling: STRING }, required: ["name"] },
     run: (db, a) => partyBalance(db, a, "supplier"),
   },
   stock_lookup: {
@@ -965,7 +988,7 @@ export const LOOKUP_TOOLS: Record<string, { description: string; parameters?: an
   sales_history: {
     description:
       "Every time we sold a product or item (newest first): date, sales order, customer, quantity, selling price per unit, supplier and its purchase order (our cost per unit for CEO/admin). Use for 'how much did we sell X to Y last time' and 'who supplied it'. customer is optional.",
-    parameters: { type: "object", properties: { product: STRING, customer: STRING }, required: ["product"] },
+    parameters: { type: "object", properties: { product: STRING, customer: STRING, customer_other_spelling: STRING }, required: ["product"] },
     run: (db, a, c) => salesHistory(db, a, c),
   },
   sales_report: {
@@ -999,11 +1022,12 @@ export const PROPOSAL_TOOLS: Record<string, { description: string; parameters: a
   },
   propose_purchase_order: {
     description:
-      "Propose a new purchase order (it will be pending approval) to one supplier. When it is for a sales order, give so_number and use the item names of that order's outsourced lines so they are linked. unit_cost is the cost per unit (if left out, the cost written on the sales order line is used). payment_type and due_date (YYYY-MM-DD, when we pay; for a cheque, its date) are required: ask the user for both if not given, never assume. cheque_number / cheque_bank optional; delivery_date (expected delivery) only if the user says. Installments or a down payment are made on the Purchase Orders screen. Shown to the user to confirm.",
+      "Propose a new purchase order (it will be pending approval) to one supplier. When it is for a sales order, give so_number and use the item names of that order's outsourced lines so they are linked. unit_cost is the cost per unit (if left out, the cost written on the sales order line is used). payment_type and due_date (YYYY-MM-DD, when we pay; for a cheque, its date) are required: ask the user for both if not given, never assume. cheque_number / cheque_bank optional; delivery_date (expected delivery) only if the user says. Installments or a down payment are made on the Purchase Orders screen. Shown to the user to confirm. Also give supplier_other_spelling: the supplier name written in the other alphabet (Arabic if typed in English, English if in Arabic). When the supplier is not clear the card asks the user to pick it from a list: tell them so; never guess.",
     parameters: {
       type: "object",
       properties: {
         supplier: STRING,
+        supplier_other_spelling: STRING,
         so_number: STRING,
         payment_type: { type: "string", enum: ["cash", "bank_transfer", "cheque"] },
         due_date: STRING,
@@ -1018,11 +1042,12 @@ export const PROPOSAL_TOOLS: Record<string, { description: string; parameters: a
   },
   propose_quotation: {
     description:
-      "Propose a new sales quotation (offer) for a customer (saved in Sales Quotations, waiting for approval). unit_price is the selling price; if left out, the product's selling price is used. supplier (optional, per line) is kept on the line for our records, never shown to the customer. To also e-mail it to the customer right after saving, set email_to_customer true (uses the customer's saved address) or give email_to. Shown to the user to confirm.",
+      "Propose a new sales quotation (offer) for a customer (saved in Sales Quotations, waiting for approval). unit_price is the selling price; if left out, the product's selling price is used. supplier (optional, per line) is kept on the line for our records, never shown to the customer. To also e-mail it to the customer right after saving, set email_to_customer true (uses the customer's saved address) or give email_to. Shown to the user to confirm. Also give customer_other_spelling: the customer name written in the other alphabet (Arabic if typed in English, English if in Arabic). When the customer is not clear the card asks the user to pick it from a list (or keep the name as a new customer): tell them so; never guess.",
     parameters: {
       type: "object",
       properties: {
         customer: STRING,
+        customer_other_spelling: STRING,
         notes: STRING,
         email_to_customer: { type: "boolean" },
         allow_duplicate: { type: "boolean" },
