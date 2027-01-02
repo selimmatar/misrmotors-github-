@@ -82,7 +82,11 @@ export function Header({ user, onMenuClick, activeModule, onBack, onForward, onR
       {/* classic: back / forward / refresh first; glass: on a phone here, on a laptop next to the account chip */}
       {moves(glass ? "md:hidden" : "")}
       {glass && (
-        <img src="/images/image.png" alt={t("frame.logo-alt")} className="hidden h-10 w-auto shrink-0 rounded-xl bg-white p-0.5 md:block dark:bg-white" />
+        <>
+          {/* the Misr Motors symbol without letters (owner, 2027-01-02): dark spring on the light look, light spring on the dark look */}
+          <img src="/images/mark-light.png" alt={t("frame.logo-alt")} className="hidden h-11 w-auto shrink-0 md:block dark:md:hidden" />
+          <img src="/images/mark-dark.png" alt={t("frame.logo-alt")} className="hidden h-11 w-auto shrink-0 dark:md:block" />
+        </>
       )}
       {glass && sections}
       <div className="min-w-0 flex-1">
