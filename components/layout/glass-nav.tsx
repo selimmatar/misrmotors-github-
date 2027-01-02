@@ -1,5 +1,6 @@
 "use client"
-// The glass look's top menu (lib/look.ts): the sections as pill tabs, and the open section's screens under them.
+// The glass look's top menu (lib/look.ts): the sections as pill tabs (inside the top row, next to the logo), and
+// the open section's screens as pills under them. There is no side menu in the glass look on a laptop.
 // Built from the same role menu as the side menu (navItemsWithJobOrders + hideIdleApprovals), never a second list.
 import { useI18n } from "@/lib/i18n-context"
 import { groupItems } from "@/lib/nav-groups"
@@ -20,112 +21,79 @@ const badge = (n: number) =>
     </span>
   ) : null
 
-export function GlassNav({ modules, pendingCounts, activeModule, onModuleChange }: GlassNavProps) {
-  const { t } = useI18n()
+function useOpenGroup(modules: NavItem[], activeModule: string) {
   const groups = groupItems(modules)
   const open = groups.find((g) => g.items.some((m) => m.id === activeModule)) ?? groups[0]
+  return { groups, open }
+}
+
+/** The sections (Overview, Sales, ...) as one glass pill of tabs; a section's red count shows when it is not open. */
+export function GlassSections({ modules, pendingCounts, activeModule, onModuleChange }: GlassNavProps) {
+  const { t } = useI18n()
+  const { groups, open } = useOpenGroup(modules, activeModule)
   if (!open) return null
   const count = (m: NavItem) => (m.disabled ? 0 : pendingCounts[m.id] || 0)
-
   return (
-    <div className="hidden md:flex flex-col gap-2 px-6 pt-3">
-      <nav aria-label={t("a11y.bottom-nav")} data-glass="bar" className="flex max-w-full self-start gap-1 overflow-x-auto rounded-full p-1">
-        {groups.map(({ group, items }) => {
-          const on = group === open.group
-          const first = items.find((m) => !m.disabled)
-          const waiting = items.reduce((s, m) => s + count(m), 0)
-          return (
-            <button
-              key={group}
-              type="button"
-              aria-current={on ? "true" : undefined}
-              disabled={!first}
-              onClick={() => first && onModuleChange(first.id)}
-              className={cn(
-                "flex h-10 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-medium transition-colors",
-                on ? "bg-white text-foreground font-semibold shadow-sm" : "text-muted-foreground hover:bg-white/60 hover:text-foreground",
-              )}
-            >
-              {t(`group.${group}`)}
-              {!on && badge(waiting)}
-            </button>
-          )
-        })}
-      </nav>
-      {open.items.length > 1 && (
-        <nav aria-label={t(`group.${open.group}`)} className="flex flex-wrap gap-2">
-          {open.items.map((module) => {
-            const Icon = module.icon
-            const on = module.id === activeModule
-            return (
-              <button
-                key={module.id}
-                type="button"
-                disabled={module.disabled}
-                aria-disabled={module.disabled || undefined}
-                aria-current={on ? "page" : undefined}
-                onClick={() => {
-                  if (module.disabled) return
-                  onModuleChange(module.id)
-                }}
-                className={cn(
-                  "flex h-9 items-center gap-2 rounded-full border px-3 text-sm transition-colors",
-                  module.disabled
-                    ? "cursor-not-allowed opacity-50"
-                    : on
-                      ? "border-transparent bg-[var(--g-accent)] font-semibold text-[var(--g-on-accent)]"
-                      : "border-white/80 bg-white/45 text-foreground hover:bg-white/80",
-                )}
-              >
-                <Icon className="size-4 shrink-0" />
-                <span className="whitespace-nowrap">{t(module.label)}</span>
-                {badge(count(module))}
-              </button>
-            )
-          })}
-        </nav>
-      )}
-    </div>
+    <nav aria-label={t("a11y.bottom-nav")} data-glass="bar" className="hidden md:flex min-w-0 max-w-full gap-1 overflow-x-auto rounded-full p-1">
+      {groups.map(({ group, items }) => {
+        const on = group === open.group
+        const first = items.find((m) => !m.disabled)
+        const waiting = items.reduce((s, m) => s + count(m), 0)
+        return (
+          <button
+            key={group}
+            type="button"
+            aria-current={on ? "true" : undefined}
+            disabled={!first}
+            onClick={() => first && onModuleChange(first.id)}
+            className={cn(
+              "flex h-10 shrink-0 items-center gap-2 rounded-full px-4 text-sm font-medium transition-colors",
+              on ? "bg-white text-[#15171a] font-semibold shadow-sm dark:bg-white" : "text-muted-foreground hover:bg-white/60 hover:text-foreground",
+            )}
+          >
+            {t(`group.${group}`)}
+            {!on && badge(waiting)}
+          </button>
+        )
+      })}
+    </nav>
   )
 }
 
-// The design's side bar of round shortcut buttons, for screens people open all the time. Only screens already in
-// the person's own role menu show (same source as the tabs); none of them is a new screen.
-const SHORTCUTS = ["sales-orders", "approve-sales-orders", "inventory", "delivery-permits", "warehouse-delivery", "goods-receipt"]
-
-export function GlassRail({ modules, pendingCounts, activeModule, onModuleChange }: GlassNavProps) {
+/** The open section's screens as pills, under the top row. */
+export function GlassScreens({ modules, pendingCounts, activeModule, onModuleChange }: GlassNavProps) {
   const { t } = useI18n()
-  const picks = SHORTCUTS.map((id) => modules.find((m) => m.id === id && !m.disabled)).filter((m): m is NavItem => !!m)
-  if (picks.length === 0) return null
+  const { open } = useOpenGroup(modules, activeModule)
+  if (!open || open.items.length < 2) return null
+  const count = (m: NavItem) => (m.disabled ? 0 : pendingCounts[m.id] || 0)
   return (
-    <nav
-      aria-label={t("frame.shortcuts")}
-      data-glass="bar"
-      className="hidden md:flex my-3 ms-3 w-16 shrink-0 flex-col items-center gap-2 rounded-[28px] py-3"
-    >
-      {picks.map((m) => {
-        const Icon = m.icon
-        const on = m.id === activeModule
-        const n = pendingCounts[m.id] || 0
+    <nav aria-label={t(`group.${open.group}`)} className="hidden md:flex flex-wrap gap-2 px-6 pt-1">
+      {open.items.map((module) => {
+        const Icon = module.icon
+        const on = module.id === activeModule
         return (
           <button
-            key={m.id}
+            key={module.id}
             type="button"
-            title={t(m.label)}
-            aria-label={n > 0 ? `${t(m.label)} (${n})` : t(m.label)}
+            disabled={module.disabled}
+            aria-disabled={module.disabled || undefined}
             aria-current={on ? "page" : undefined}
-            onClick={() => onModuleChange(m.id)}
+            onClick={() => {
+              if (module.disabled) return
+              onModuleChange(module.id)
+            }}
             className={cn(
-              "relative flex size-11 items-center justify-center rounded-full transition-colors",
-              on ? "bg-[var(--g-accent)] text-[var(--g-on-accent)]" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              "flex h-9 items-center gap-2 rounded-full border px-3 text-sm transition-colors",
+              module.disabled
+                ? "cursor-not-allowed opacity-50"
+                : on
+                  ? "border-transparent bg-[var(--g-accent)] font-semibold text-[var(--g-on-accent)]"
+                  : "border-white/80 bg-white/45 text-foreground hover:bg-white/80",
             )}
           >
-            <Icon className="size-5" aria-hidden="true" />
-            {n > 0 && (
-              <span className="absolute -top-0.5 -end-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-700 px-1 text-[11px] font-bold text-white">
-                {n > 99 ? "99+" : n}
-              </span>
-            )}
+            <Icon className="size-4 shrink-0" />
+            <span className="whitespace-nowrap">{t(module.label)}</span>
+            {badge(count(module))}
           </button>
         )
       })}

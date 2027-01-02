@@ -23,7 +23,7 @@ interface SidebarProps {
   onMobileClose?: () => void
   /** Waiting counts per screen (usePendingCounts, shared with the glass top menu). */
   pendingCounts?: Record<string, number>
-  /** "glass": the sections move to the top menu (GlassNav); this stays the phone drawer. */
+  /** "glass": the sections move to the top menu (GlassSections / GlassScreens); this stays the phone drawer. */
   look?: Look
 }
 

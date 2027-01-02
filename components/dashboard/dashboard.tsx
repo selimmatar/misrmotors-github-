@@ -5,7 +5,7 @@ import { useAppContext } from "@/lib/app-context"
 import { Sidebar } from "@/components/layout/sidebar"
 import { Header } from "@/components/layout/header"
 import { MobileTabs } from "@/components/layout/mobile-tabs"
-import { GlassNav, GlassRail } from "@/components/layout/glass-nav"
+import { GlassScreens, GlassSections } from "@/components/layout/glass-nav"
 import { cn } from "@/lib/utils"
 import { usePendingCounts } from "@/components/layout/use-pending-counts"
 import { isGlass, useLook } from "@/lib/look"
@@ -310,6 +310,14 @@ case "po-requests":
     }
   }
 
+  // the glass look's top menu, from the same role menu as the side menu
+  const glassMenu = {
+    modules: hideIdleApprovals(navItemsWithJobOrders(roles, jobsLive), pendingCounts),
+    pendingCounts,
+    activeModule,
+    onModuleChange: (id: string) => setActiveModule(id as ModuleType),
+  }
+
   return (
     <div className={isGlass(look) ? "flex h-screen" : "flex h-screen bg-background"}>
       <Sidebar
@@ -324,14 +332,6 @@ case "po-requests":
         pendingCounts={pendingCounts}
         look={look}
       />
-      {isGlass(look) && (
-        <GlassRail
-          modules={hideIdleApprovals(navItemsWithJobOrders(roles, jobsLive), pendingCounts)}
-          pendingCounts={pendingCounts}
-          activeModule={activeModule}
-          onModuleChange={(id) => setActiveModule(id as ModuleType)}
-        />
-      )}
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
         <Header
           user={user}
@@ -346,15 +346,9 @@ case "po-requests":
           }}
           look={look}
           onLookChange={setLook}
+          sections={isGlass(look) ? <GlassSections {...glassMenu} /> : undefined}
         />
-        {isGlass(look) && (
-          <GlassNav
-            modules={hideIdleApprovals(navItemsWithJobOrders(roles, jobsLive), pendingCounts)}
-            pendingCounts={pendingCounts}
-            activeModule={activeModule}
-            onModuleChange={(id) => setActiveModule(id as ModuleType)}
-          />
-        )}
+        {isGlass(look) && <GlassScreens {...glassMenu} />}
         <main
           className={cn(
             "flex-1 overflow-auto p-4 md:p-6 md:pb-6",
