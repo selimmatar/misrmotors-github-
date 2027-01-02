@@ -3,11 +3,20 @@ import type { User } from "@/lib/types"
 import { LanguageToggle } from "./language-toggle"
 import { useI18n } from "@/lib/i18n-context"
 import { Button } from "@/components/ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { ChevronLeft, ChevronRight, Menu, RotateCw } from "lucide-react"
 import { ROLE_DISPLAY_NAMES, ROLE_MODULES } from "@/components/layout/nav-config"
 import { pageFor } from "@/lib/nav-groups"
 import { initials } from "@/lib/format"
+import { LOOKS, cleanLook, type Look } from "@/lib/look"
 
 interface HeaderProps {
   user: User
@@ -19,17 +28,23 @@ interface HeaderProps {
   onForward?: () => void
   /** reload the open screen */
   onRefresh?: () => void
+  /** the frame's look (lib/look.ts), chosen in the account menu */
+  look?: Look
+  onLookChange?: (look: Look) => void
 }
 
 // Dark slate bar on a phone (menu, page title), white on a laptop (group label). Language and the user chip
 // sit at the end.
-export function Header({ user, onMenuClick, activeModule, onBack, onForward, onRefresh }: HeaderProps) {
+export function Header({ user, onMenuClick, activeModule, onBack, onForward, onRefresh, look = "classic", onLookChange }: HeaderProps) {
   const { t } = useI18n()
   const page = pageFor(activeModule, ROLE_MODULES[user.role] || [])
   const roleLabel = t(ROLE_DISPLAY_NAMES[user.role])
 
   return (
-    <header className="bg-strong text-strong-foreground md:bg-card md:text-foreground border-b box-content h-14 pt-[env(safe-area-inset-top)] px-3 md:px-6 flex items-center gap-3">
+    <header
+      data-glass={look === "glass" ? "bar" : undefined}
+      className="bg-strong text-strong-foreground md:bg-card md:text-foreground border-b box-content h-14 pt-[env(safe-area-inset-top)] px-3 md:px-6 flex items-center gap-3"
+    >
       <Button
         variant="ghost"
         size="icon"
@@ -52,6 +67,12 @@ export function Header({ user, onMenuClick, activeModule, onBack, onForward, onR
           </Button>
         )}
       </div>
+      {look === "glass" && (
+        <div className="hidden shrink-0 items-center gap-2 md:flex">
+          <img src="/images/image.png" alt={t("frame.logo-alt")} className="h-8 w-auto" />
+          <span className="text-base font-extrabold">{t("misr-motors")}</span>
+        </div>
+      )}
       <div className="min-w-0 flex-1">
         <p className="truncate text-base font-bold md:hidden">{t(page.labelKey)}</p>
         <p className="hidden truncate text-xs font-semibold uppercase tracking-wide text-muted-foreground md:block">
@@ -82,6 +103,19 @@ export function Header({ user, onMenuClick, activeModule, onBack, onForward, onR
               <span className="text-xs font-normal">{roleLabel}</span>
               <span className="break-all text-xs font-normal text-muted-foreground">{user.email}</span>
             </DropdownMenuLabel>
+            {onLookChange && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel className="text-xs font-semibold text-muted-foreground">{t("frame.look")}</DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={look} onValueChange={(v) => onLookChange(cleanLook(v))}>
+                  {LOOKS.map((l) => (
+                    <DropdownMenuRadioItem key={l} value={l} className="max-md:min-h-11">
+                      {t(`frame.look-${l}`)}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

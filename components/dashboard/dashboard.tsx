@@ -5,6 +5,9 @@ import { useAppContext } from "@/lib/app-context"
 import { Sidebar } from "@/components/layout/sidebar"
 import { Header } from "@/components/layout/header"
 import { MobileTabs } from "@/components/layout/mobile-tabs"
+import { GlassNav } from "@/components/layout/glass-nav"
+import { usePendingCounts } from "@/components/layout/use-pending-counts"
+import { useLook } from "@/lib/look"
 import { effectiveRoleFor, navItemsForRoles, navItemsWithJobOrders, primaryRole } from "@/lib/auth/role-nav"
 import { useJobOrdersLive } from "@/lib/job-orders/use-live"
 import { hideIdleApprovals } from "@/lib/nav-groups"
@@ -138,6 +141,9 @@ export function Dashboard({ user: account, onLogout }: DashboardProps) {
   const { refreshLists } = useAppContext()
   // Job orders: CEO and admin always; the maintenance role only while the switch is on.
   const jobsLive = useJobOrdersLive(roles)
+  // the frame's look (lib/look.ts) and the menu's waiting counts, shared by the side menu and the glass top menu
+  const [look, setLook] = useLook(account.id)
+  const pendingCounts = usePendingCounts(roles)
   const top = roles.includes("ceo") || roles.includes("admin")
   const mayJobs = top || (jobsLive && roles.includes("maintenance"))
   // إذن صرف (A2b): CEO and admin always; the accountant only while the switch is on.
@@ -304,7 +310,7 @@ case "po-requests":
   }
 
   return (
-    <div className="flex h-screen bg-background">
+    <div className={look === "glass" ? "flex h-screen" : "flex h-screen bg-background"}>
       <Sidebar
         activeModule={activeModule}
         onModuleChange={setActiveModule}
@@ -314,6 +320,8 @@ case "po-requests":
         onLogout={onLogout}
         mobileOpen={mobileSidebarOpen}
         onMobileClose={() => setMobileSidebarOpen(false)}
+        pendingCounts={pendingCounts}
+        look={look}
       />
       <div className="flex-1 flex flex-col overflow-hidden min-w-0">
         <Header
@@ -327,7 +335,17 @@ case "po-requests":
             refreshLists()
             setRefreshKey((k) => k + 1)
           }}
+          look={look}
+          onLookChange={setLook}
         />
+        {look === "glass" && (
+          <GlassNav
+            modules={hideIdleApprovals(navItemsWithJobOrders(roles, jobsLive), pendingCounts)}
+            pendingCounts={pendingCounts}
+            activeModule={activeModule}
+            onModuleChange={(id) => setActiveModule(id as ModuleType)}
+          />
+        )}
         <main className="flex-1 overflow-auto p-4 md:p-6 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-6">
           <div key={refreshKey} className="contents">{renderModule()}</div>
         </main>

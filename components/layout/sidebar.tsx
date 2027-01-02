@@ -1,6 +1,5 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
 import { Button } from "@/components/ui/button"
 import { X } from "lucide-react"
 import type { UserRole } from "@/lib/types"
@@ -9,6 +8,7 @@ import { ROLE_DISPLAY_NAMES } from "@/components/layout/nav-config"
 import { groupItems, hideIdleApprovals } from "@/lib/nav-groups"
 import { navItemsWithJobOrders } from "@/lib/auth/role-nav"
 import { cn } from "@/lib/utils"
+import type { Look } from "@/lib/look"
 
 interface SidebarProps {
   activeModule: string
@@ -21,46 +21,15 @@ interface SidebarProps {
   onLogout?: () => void
   mobileOpen?: boolean
   onMobileClose?: () => void
+  /** Waiting counts per screen (usePendingCounts, shared with the glass top menu). */
+  pendingCounts?: Record<string, number>
+  /** "glass": the sections move to the top menu (GlassNav); this stays the phone drawer. */
+  look?: Look
 }
 
-export function Sidebar({ activeModule, onModuleChange, userRole, roles, jobOrdersLive = false, onLogout, mobileOpen, onMobileClose }: SidebarProps) {
+export function Sidebar({ activeModule, onModuleChange, userRole, roles, jobOrdersLive = false, onLogout, mobileOpen, onMobileClose, pendingCounts = {}, look = "classic" }: SidebarProps) {
   const { t } = useI18n()
-  const [pendingCounts, setPendingCounts] = useState<Record<string, number>>({})
-
   const roleList = roles?.length ? roles : [userRole]
-  const roleKey = roleList.join(",")
-
-  // One count list per role; a screen two roles share shows the larger number.
-  const fetchPendingCounts = useCallback(async () => {
-    const merged: Record<string, number> = {}
-    let any = false
-    await Promise.all(
-      // the maintenance role has no counters (and may not read them)
-      roleKey.split(",").filter((role) => role !== "maintenance").map(async (role) => {
-        try {
-          const response = await fetch(`/api/pending-counts?role=${role}`)
-          if (!response.ok) return
-          const data = (await response.json()) as Record<string, number>
-          any = true
-          for (const [id, n] of Object.entries(data || {})) merged[id] = Math.max(merged[id] || 0, Number(n) || 0)
-        } catch {
-          // silently fail
-        }
-      }),
-    )
-    if (any) setPendingCounts(merged)
-  }, [roleKey])
-
-  useEffect(() => {
-    fetchPendingCounts()
-    const interval = setInterval(fetchPendingCounts, 30000) // refresh every 30s
-    // a suggestion hidden or shown again in "Waiting for you" updates the counter right away
-    window.addEventListener("pending-counts-refresh", fetchPendingCounts)
-    return () => {
-      clearInterval(interval)
-      window.removeEventListener("pending-counts-refresh", fetchPendingCounts)
-    }
-  }, [fetchPendingCounts])
 
   const modules = hideIdleApprovals(navItemsWithJobOrders(roleList, jobOrdersLive), pendingCounts)
   const groups = groupItems(modules)
@@ -132,8 +101,8 @@ export function Sidebar({ activeModule, onModuleChange, userRole, roles, jobOrde
 
   return (
     <>
-      {/* Desktop sidebar */}
-      <div className="hidden md:flex w-64 bg-sidebar border-e border-sidebar-border flex-col shrink-0">
+      {/* Desktop sidebar (the glass look has the top menu instead) */}
+      <div className={cn("hidden w-64 bg-sidebar border-e border-sidebar-border flex-col shrink-0", look === "classic" && "md:flex")}>
         {sidebarContent}
       </div>
 

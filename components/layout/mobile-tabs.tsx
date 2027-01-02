@@ -60,6 +60,7 @@ export function MobileTabs({ items, activeModule, onNavigate, onOpenMenu }: Mobi
       <nav
         aria-label={t("a11y.bottom-nav")}
         style={{ paddingLeft: "env(safe-area-inset-left)", paddingRight: "env(safe-area-inset-right)" }}
+        data-glass="tabs"
         className="fixed inset-x-0 bottom-0 z-40 md:hidden bg-card border-t pb-[env(safe-area-inset-bottom)]"
       >
         <div className="grid" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>

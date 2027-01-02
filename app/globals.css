@@ -195,3 +195,89 @@
     margin-left: auto;
   }
 }
+
+/* ---------------------------------------------------------------------------------------------------------------
+   Glass look (lib/look.ts): only under <html data-look="glass">, so the classic look is untouched. Light first.
+   Colours remap the existing tokens; popovers and the page colour stay opaque (menus, sticky headers). The accent
+   lime fills the main buttons and the open screen's pill only, never text (too light to read on white).
+   --------------------------------------------------------------------------------------------------------------- */
+[data-look="glass"] {
+  --background: #f3f5ef;
+  --foreground: #15171a;
+  --card: rgba(255, 255, 255, 0.62);
+  --card-foreground: #15171a;
+  --popover: #ffffff;
+  --popover-foreground: #15171a;
+  --primary: #3f5a07;
+  --primary-foreground: #ffffff;
+  --secondary: rgba(255, 255, 255, 0.7);
+  --secondary-foreground: #15171a;
+  --muted: rgba(20, 30, 20, 0.05);
+  --muted-foreground: #4d544e;
+  --accent: #3f5a07;
+  --accent-foreground: #ffffff;
+  --border: rgba(20, 30, 20, 0.1);
+  --input: rgba(20, 30, 20, 0.16);
+  --ring: #3f5a07;
+  --link: #1f4d9e;
+  --sidebar: #f7f8f4;
+  --sidebar-accent: rgba(214, 243, 107, 0.45);
+  --sidebar-accent-foreground: #15171a;
+  --sidebar-border: rgba(20, 30, 20, 0.1);
+}
+[data-look="glass"] body {
+  background:
+    radial-gradient(42% 48% at 6% 0%, rgba(214, 243, 107, 0.42), transparent 70%),
+    radial-gradient(38% 42% at 100% 35%, rgba(236, 138, 105, 0.26), transparent 70%),
+    radial-gradient(46% 42% at 35% 100%, rgba(111, 152, 230, 0.28), transparent 70%),
+    linear-gradient(160deg, #eef1e6 0%, #e3e8f0 50%, #f3ece6 100%);
+  background-attachment: fixed;
+}
+/* the frame's bars and the top-level cards: see-through, blurred */
+[data-look="glass"] [data-glass="bar"],
+[data-look="glass"] [data-glass="tabs"],
+[data-look="glass"] [data-slot="card"] {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.3) 100%);
+  border-color: rgba(255, 255, 255, 0.9);
+  box-shadow: inset 0 1px 0 #ffffff, 0 20px 44px rgba(45, 55, 45, 0.1);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+}
+[data-look="glass"] [data-glass="bar"] {
+  color: var(--foreground);
+}
+[data-look="glass"] header[data-glass="bar"] {
+  border-bottom-color: rgba(255, 255, 255, 0.9);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.6);
+}
+[data-look="glass"] [data-slot="card"] {
+  border-radius: 20px;
+}
+/* a card inside a card: lighter, no second blur */
+[data-look="glass"] [data-slot="card"] [data-slot="card"] {
+  background: rgba(255, 255, 255, 0.5);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* phones: many cards on one screen; no blur there, a little more white instead */
+@media (max-width: 767px) {
+  [data-look="glass"] [data-slot="card"] {
+    background: rgba(255, 255, 255, 0.82);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+/* main buttons: the lime accent with dark text */
+[data-look="glass"] [data-slot="button"].bg-primary {
+  background: #d6f36b;
+  color: #141612;
+}
+[data-look="glass"] [data-slot="button"].bg-primary:hover {
+  background: #c9e85a;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-look="glass"] [data-slot="card"] {
+    transition: none;
+  }
+}
