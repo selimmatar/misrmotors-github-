@@ -29,6 +29,8 @@ export const OWNED: Record<Area, string[]> = {
     "components/notes/",
     // "Send to customer" for quotations and sales orders (owner, 2026-11-27)
     "components/email/",
+    // delivery zone / amount on quotations and orders, and the real cost on a permit (owner, 2026-12-14)
+    "components/delivery/",
   ],
   customers: [
     ...mods(["approve-sales-orders", "delivery-permits", "customer", "lost-sales"]),
