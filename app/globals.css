@@ -373,6 +373,22 @@
 [data-look="glass"] [data-slot="button"].bg-primary:hover {
   background: var(--g-accent-hover);
 }
+/* a table's pinned Actions column (only while the table scrolls sideways, see components/erp/data-table.tsx)
+   needs a solid colour so the columns sliding under it do not show through. On glass the whole table then
+   sits on that same solid tile, so the Actions column and the rest of the row are one shade. */
+[data-look="glass"] {
+  --g-table: #f8f9f7;
+}
+.dark[data-look="glass"] {
+  --g-table: #1d1e1b;
+}
+[data-look="glass"] [data-slot="table-container"]:has(> [data-scrolls="true"]) {
+  background: var(--g-table);
+  border-radius: 14px;
+}
+[data-look="glass"] [data-scrolls="true"] [data-pinned] {
+  background: var(--g-table);
+}
 /* dark glass: screens that use a fixed light colour with no dark version of their own get one here, so
    Classic stays exactly as it is. Pale panels become a faint tint; dark status text becomes a light one. */
 .dark[data-look="glass"] :is(.bg-white, .bg-gray-50, .bg-gray-100, .bg-slate-50, .bg-slate-100, .bg-slate-200):not([class*="dark:bg-"]) {
@@ -416,6 +432,13 @@
 }
 .dark[data-look="glass"] :is(.border-gray-200, .border-gray-300, .border-slate-200, .border-slate-300, .border-green-200, .border-red-200, .border-amber-200, .border-amber-300, .border-yellow-200, .border-blue-200, .border-orange-200, .border-purple-200):not([class*="dark:border-"]) {
   border-color: rgba(255, 255, 255, 0.14);
+}
+/* every look: a hovered or selected row tints its pinned Actions cell like the rest of the row */
+[data-scrolls="true"] tr:is(:hover, [data-state="selected"]) > [data-pinned] {
+  background-image: linear-gradient(color-mix(in oklab, var(--muted) 50%, transparent), color-mix(in oklab, var(--muted) 50%, transparent));
+}
+[data-scrolls="true"] tr[data-state="selected"] > [data-pinned] {
+  background-image: linear-gradient(var(--muted), var(--muted));
 }
 @media (prefers-reduced-motion: reduce) {
   [data-look="glass"] [data-slot="card"] {
