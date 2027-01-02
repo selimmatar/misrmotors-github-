@@ -88,3 +88,47 @@ export function GlassNav({ modules, pendingCounts, activeModule, onModuleChange 
     </div>
   )
 }
+
+// The design's side bar of round shortcut buttons, for screens people open all the time. Only screens already in
+// the person's own role menu show (same source as the tabs); none of them is a new screen.
+const SHORTCUTS = ["sales-orders", "approve-sales-orders", "inventory", "delivery-permits", "warehouse-delivery", "goods-receipt"]
+
+export function GlassRail({ modules, pendingCounts, activeModule, onModuleChange }: GlassNavProps) {
+  const { t } = useI18n()
+  const picks = SHORTCUTS.map((id) => modules.find((m) => m.id === id && !m.disabled)).filter((m): m is NavItem => !!m)
+  if (picks.length === 0) return null
+  return (
+    <nav
+      aria-label={t("frame.shortcuts")}
+      data-glass="bar"
+      className="hidden md:flex my-3 ms-3 w-16 shrink-0 flex-col items-center gap-2 rounded-[28px] py-3"
+    >
+      {picks.map((m) => {
+        const Icon = m.icon
+        const on = m.id === activeModule
+        const n = pendingCounts[m.id] || 0
+        return (
+          <button
+            key={m.id}
+            type="button"
+            title={t(m.label)}
+            aria-label={n > 0 ? `${t(m.label)} (${n})` : t(m.label)}
+            aria-current={on ? "page" : undefined}
+            onClick={() => onModuleChange(m.id)}
+            className={cn(
+              "relative flex size-11 items-center justify-center rounded-full transition-colors",
+              on ? "bg-[#d6f36b] text-[#141612]" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            )}
+          >
+            <Icon className="size-5" aria-hidden="true" />
+            {n > 0 && (
+              <span className="absolute -top-0.5 -end-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-700 px-1 text-[11px] font-bold text-white">
+                {n > 99 ? "99+" : n}
+              </span>
+            )}
+          </button>
+        )
+      })}
+    </nav>
+  )
+}

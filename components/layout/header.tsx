@@ -42,7 +42,7 @@ export function Header({ user, onMenuClick, activeModule, onBack, onForward, onR
 
   return (
     <header
-      data-glass={look === "glass" ? "bar" : undefined}
+      data-glass={look !== "classic" ? "bar" : undefined}
       className="bg-strong text-strong-foreground md:bg-card md:text-foreground border-b box-content h-14 pt-[env(safe-area-inset-top)] px-3 md:px-6 flex items-center gap-3"
     >
       <Button
@@ -67,9 +67,9 @@ export function Header({ user, onMenuClick, activeModule, onBack, onForward, onR
           </Button>
         )}
       </div>
-      {look === "glass" && (
+      {look !== "classic" && (
         <div className="hidden shrink-0 items-center gap-2 md:flex">
-          <img src="/images/image.png" alt={t("frame.logo-alt")} className="h-8 w-auto" />
+          <img src="/images/image.png" alt={t("frame.logo-alt")} className="h-9 w-auto rounded-lg bg-white p-0.5 dark:bg-white" />
           <span className="text-base font-extrabold">{t("misr-motors")}</span>
         </div>
       )}
