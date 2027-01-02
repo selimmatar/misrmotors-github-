@@ -57,8 +57,8 @@ export function StockSection({ data, t, onNavigate }: { data: CeoDashboard; t: T
   const longest = Math.max(...s.runningOut.map((r) => r.daysLeft ?? 0), 30)
   const oldest = Math.max(...s.slow.map((r) => r.daysSinceSale ?? 0), 90)
   return (
-    <div className="grid gap-4 md:gap-5 lg:grid-cols-12">
-      <div className="grid grid-cols-2 gap-3 md:gap-4 lg:col-span-12 lg:grid-cols-4">
+    <div data-dash-in="" className="grid gap-4 md:gap-5 lg:grid-cols-12">
+      <div data-dash-in="" className="grid grid-cols-2 gap-3 md:gap-4 lg:col-span-12 lg:grid-cols-4">
         <Stat label={t("dash.stock.value")} value={`EGP ${wholeMoney(s.value)}`} icon={<Boxes className="size-5" aria-hidden="true" />} />
         <Stat label={t("dash.stock.items")} value={String(s.items)} icon={<Boxes className="size-5" aria-hidden="true" />} />
         <Stat label={t("dash.stock.low")} value={String(s.health.low)} icon={<Clock className="size-5" aria-hidden="true" />} tone={COLOR.warn} />
@@ -106,7 +106,7 @@ export function StockSection({ data, t, onNavigate }: { data: CeoDashboard; t: T
                   </b>
                 </span>
                 <span className="h-2.5 w-full rounded-full bg-muted" aria-hidden="true">
-                  <span className="block h-full rounded-full" style={{ width: `${Math.max(4, share(r.daysLeft ?? 0, longest))}%`, background: urgency(r.daysLeft) }} />
+                  <span className="dash-bar block h-full rounded-full" style={{ width: `${Math.max(4, share(r.daysLeft ?? 0, longest))}%`, background: urgency(r.daysLeft) }} />
                 </span>
                 <span className="text-xs text-muted-foreground">{fill(t("dash.stock.qty"), { n: r.qty })}</span>
               </li>
@@ -128,7 +128,7 @@ export function StockSection({ data, t, onNavigate }: { data: CeoDashboard; t: T
                   </b>
                 </span>
                 <span className="h-2 w-full rounded-full bg-muted" aria-hidden="true">
-                  <span className="block h-full rounded-full" style={{ width: `${Math.max(4, share(r.daysSinceSale ?? oldest, oldest))}%`, background: COLOR.serious }} />
+                  <span className="dash-bar block h-full rounded-full" style={{ width: `${Math.max(4, share(r.daysSinceSale ?? oldest, oldest))}%`, background: COLOR.serious }} />
                 </span>
                 <span className="text-xs text-muted-foreground">
                   {r.daysSinceSale == null ? t("dash.stock.never-sold") : fill(t("dash.stock.since-sale"), { n: r.daysSinceSale })} · {fill(t("dash.stock.qty"), { n: r.qty })}
@@ -166,7 +166,7 @@ export function LostSales({ data, t, className, onNavigate }: { data: CeoDashboa
                     {wholeMoney(r.value)}
                   </b>
                 </span>
-                <span className="h-2 rounded-full" style={{ width: `${Math.max(3, share(r.value, biggest))}%`, background: COLOR.serious }} aria-hidden="true" />
+                <span className="dash-bar h-2 rounded-full" style={{ width: `${Math.max(3, share(r.value, biggest))}%`, background: COLOR.serious }} aria-hidden="true" />
                 <span className="text-xs text-muted-foreground">{r.count === 1 ? t("dash.times-1") : fill(t("dash.times"), { n: r.count })}</span>
               </li>
             ))}
@@ -192,7 +192,7 @@ export function Together({ data, t, className, onNavigate }: { data: CeoDashboar
               <span className="min-w-0 flex-1 truncate">{p.b}</span>
               <span className="flex shrink-0 items-center gap-1.5">
                 <span className="h-1.5 w-12 rounded-full bg-muted" aria-hidden="true">
-                  <span className="block h-full rounded-full" style={{ width: `${share(p.times, most)}%`, background: COLOR.cost }} />
+                  <span className="dash-bar block h-full rounded-full" style={{ width: `${share(p.times, most)}%`, background: COLOR.cost }} />
                 </span>
                 <b className="w-8 text-end tabular-nums">{`×${p.times}`}</b>
               </span>
@@ -281,7 +281,7 @@ export function Attention({ data, t, className, onNavigate }: { data: CeoDashboa
           {t("dash.att.none")}
         </p>
       ) : (
-        <ul className="flex flex-col gap-2">
+        <ul data-dash-in="" className="flex flex-col gap-2">
           {items.map((i) => {
             const { color, icon: Icon } = TONE[i.tone]
             return (

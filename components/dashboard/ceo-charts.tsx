@@ -24,7 +24,7 @@ import {
   ticks,
   wholeMoney,
 } from "./ceo-dashboard-view"
-import { BOTTOM, BucketTable, COLOR, Empty, LEFT, Legend, Panel, TableSwitch, Tip, TipRow, TOP, bucketTitle, fill, pct, useGeo, type Lang, type T } from "./ceo-parts"
+import { BOTTOM, BucketTable, COLOR, Empty, LEFT, Legend, Panel, TableSwitch, Tip, TipRow, TOP, bucketTitle, CountUp, fill, pct, useGeo, type Lang, type T } from "./ceo-parts"
 
 // ——— small pieces ———
 
@@ -36,7 +36,7 @@ export function AreaSpark({ values, color }: { values: number[]; color: string }
   const pts = values.map((v, i) => [(i / (values.length - 1)) * 100, 26 - (Math.max(0, v) / max) * 24] as [number, number])
   const line = monotonePath(pts)
   return (
-    <svg viewBox="0 0 100 28" preserveAspectRatio="none" className="block h-9 w-full overflow-visible" aria-hidden="true">
+    <svg viewBox="0 0 100 28" preserveAspectRatio="none" className="dash-rise block h-9 w-full overflow-visible" aria-hidden="true">
       <defs>
         <linearGradient id={`sp${id}`} x1="0" x2="0" y1="0" y2="1">
           <stop offset="0%" stopColor={color} stopOpacity={0.32} />
@@ -58,7 +58,7 @@ export function MiniRing({ value, color, size = 56, label }: { value: number; co
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--muted)" strokeWidth={7} />
         {value > 0 && (
-          <circle className="dash-arc" cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={7} strokeLinecap="round" strokeDasharray={arc.dash} strokeDashoffset={arc.offset} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+          <circle className="dash-arc" style={{ animationDelay: ".35s" }} cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={7} strokeLinecap="round" strokeDasharray={arc.dash} strokeDashoffset={arc.offset} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
         )}
       </svg>
       <span className="absolute text-[11px] font-bold tabular-nums" dir="ltr">{`${Math.round(value)}%`}</span>
@@ -77,7 +77,7 @@ export function Donut({ parts, size = 168, center, label, shares = true }: { par
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--muted)" strokeWidth={stroke} />
         {arcs.map((a, i) =>
           a.value > 0 ? (
-            <circle key={parts[i].label} className="dash-arc" cx={size / 2} cy={size / 2} r={r} fill="none" stroke={parts[i].color} strokeWidth={stroke} strokeDasharray={a.dash} strokeDashoffset={a.offset} transform={`rotate(-90 ${size / 2} ${size / 2})`}>
+            <circle key={parts[i].label} className="dash-arc" style={{ animationDelay: `${0.2 + i * 0.12}s` }} cx={size / 2} cy={size / 2} r={r} fill="none" stroke={parts[i].color} strokeWidth={stroke} strokeDasharray={a.dash} strokeDashoffset={a.offset} transform={`rotate(-90 ${size / 2} ${size / 2})`}>
               <title>{`${parts[i].label}: ${wholeMoney(a.value)}${shares ? ` (${a.share}%)` : ""}`}</title>
             </circle>
           ) : null,
@@ -134,7 +134,9 @@ export function SalesSoFar({ data, t, lang, className }: { data: CeoDashboard; t
       <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
         <div>
           <p className="text-3xl font-bold tracking-tight">
-            <span dir="ltr">{`EGP ${wholeMoney(data.sales.now)}`}</span>
+            <span dir="ltr">
+              <CountUp value={data.sales.now} format={(v) => `EGP ${wholeMoney(v)}`} />
+            </span>
           </p>
           <p className="text-xs text-muted-foreground">
             {c == null ? t("dash.no-before") : fill(t(c >= 0 ? "dash.ahead" : "dash.behind"), { p: pct(Math.abs(c)) })}
@@ -170,9 +172,9 @@ export function SalesSoFar({ data, t, lang, className }: { data: CeoDashboard; t
             ))}
             <path d={`${lineNow} L${x(n)} ${y(0)} L${x(0)} ${y(0)} Z`} fill={`url(#sf${id})`} className="dash-rise" />
             <path d={monotonePath(ptsBefore)} fill="none" stroke="var(--muted-foreground)" strokeOpacity={0.8} strokeWidth={2} strokeDasharray="6 5" />
-            <path d={lineNow} fill="none" stroke={COLOR.cost} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
+            <path d={lineNow} fill="none" stroke={COLOR.cost} strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" pathLength={1} strokeDasharray={1} className="dash-line" />
             {n > 0 && (
-              <>
+              <g className="dash-late">
                 <circle cx={x(n)} cy={y(now[n - 1])} r={5} fill={COLOR.cost} stroke="var(--background)" strokeWidth={2} />
                 <text x={x(n) + 8} y={y(now[n - 1]) + 4} fontSize={12} fontWeight={700} fill="var(--foreground)">
                   {shortMoney(now[n - 1])}
@@ -182,7 +184,7 @@ export function SalesSoFar({ data, t, lang, className }: { data: CeoDashboard; t
                     {shortMoney(before[n - 1])}
                   </text>
                 )}
-              </>
+              </g>
             )}
             {hover != null && (
               <g>
@@ -318,6 +320,7 @@ export function CashFlow({ data, t, lang, className }: { data: CeoDashboard; t: 
                 </text>
               </g>
             ))}
+            <g className="dash-grow" style={{ transformOrigin: `0px ${mid}px` }}>
             {data.buckets.map((_, i) => {
               const inH = ((m.in[i] || 0) / max) * (plotH / 2)
               const outH = ((m.out[i] || 0) / max) * (plotH / 2)
@@ -329,9 +332,10 @@ export function CashFlow({ data, t, lang, className }: { data: CeoDashboard; t: 
                 </g>
               )
             })}
-            <path d={line} fill="none" stroke="var(--foreground)" strokeWidth={2} strokeLinejoin="round" />
+            </g>
+            <path d={line} fill="none" stroke="var(--foreground)" strokeWidth={2} strokeLinejoin="round" pathLength={1} strokeDasharray={1} className="dash-line" style={{ animationDelay: ".6s" }} />
             {running.map((v, i) => (
-              <circle key={i} cx={LEFT + slots[i][0].center} cy={y(v)} r={hover === i ? 5 : 3} fill="var(--foreground)" />
+              <circle key={i} className="dash-late" cx={LEFT + slots[i][0].center} cy={y(v)} r={hover === i ? 5 : 3} fill="var(--foreground)" />
             ))}
             {data.buckets.map((b, i) =>
               i % Math.ceil(n / Math.max(3, Math.floor(plotW / 64))) === 0 ? (
@@ -457,7 +461,7 @@ export function SalesCalendar({ data, t, lang, className }: { data: CeoDashboard
               </text>
             ))}
             {cells.map((c) => (
-              <rect key={c.date} x={labelW + c.col * (cell + gap)} y={18 + c.row * (cell + gap)} width={cell} height={cell} rx={Math.min(4, cell / 4)} fill={HEAT[heatLevel(c.sales, best.sales)]}>
+              <rect key={c.date} className="dash-cell" style={{ animationDelay: `${0.15 + c.col * 0.035}s` }} x={labelW + c.col * (cell + gap)} y={18 + c.row * (cell + gap)} width={cell} height={cell} rx={Math.min(4, cell / 4)} fill={HEAT[heatLevel(c.sales, best.sales)]}>
                 <title>{`${when(c.date)}: ${c.sales > 0 ? `EGP ${wholeMoney(c.sales)}` : t("dash.no-sale")}`}</title>
               </rect>
             ))}
@@ -491,7 +495,7 @@ export function Pipeline({ data, t, className, onNavigate }: { data: CeoDashboar
     <Panel title={t("dash.progress")} note={t("dash.progress-note")} className={className}>
       <ol className="relative grid grid-cols-1 gap-2 md:grid-cols-5 md:gap-3">
         <span className="absolute inset-x-[10%] top-7 hidden h-0.5 bg-border md:block" aria-hidden="true" />
-        {steps.map(({ key, n, icon: Icon, go, money }) => (
+        {steps.map(({ key, n, icon: Icon, go, money }, idx) => (
           <li key={key} className="relative">
             <button
               type="button"
@@ -499,8 +503,8 @@ export function Pipeline({ data, t, className, onNavigate }: { data: CeoDashboar
               className="flex w-full items-center gap-3 rounded-2xl p-2 text-start hover:bg-muted/50 max-md:min-h-11 md:flex-col md:text-center"
             >
               <span
-                className={cn("relative flex size-14 shrink-0 items-center justify-center rounded-full border-2 bg-card", n > 0 ? "border-[var(--dash-1)]" : "border-border text-muted-foreground")}
-                style={n > 0 ? { boxShadow: `0 0 0 ${Math.round(2 + (n / biggest) * 6)}px color-mix(in oklab, var(--dash-1) 16%, transparent)` } : undefined}
+                className={cn("dash-pop relative flex size-14 shrink-0 items-center justify-center rounded-full border-2 bg-card", n > 0 ? "border-[var(--dash-1)]" : "border-border text-muted-foreground")}
+                style={{ animationDelay: `${0.2 + idx * 0.08}s`, ...(n > 0 ? { boxShadow: `0 0 0 ${Math.round(2 + (n / biggest) * 6)}px color-mix(in oklab, var(--dash-1) 16%, transparent)` } : {}) }}
               >
                 <b className="text-lg tabular-nums">{n}</b>
                 <Icon className="absolute -bottom-1 -end-1 size-5 rounded-full bg-card p-0.5 text-muted-foreground" aria-hidden="true" />
@@ -621,9 +625,10 @@ export function PaymentTimeline({ data, t, lang, className, today }: { data: Ceo
             })}
             {dots.map((d) => {
               const cy = d.kind === "in" ? mid - d.off : mid + d.off
+              const delay = `${0.25 + (d.cx / Math.max(W, 1)) * 0.6}s`
               const color = d.kind === "in" ? COLOR.in : COLOR.out
               return (
-                <g key={d.key}>
+                <g key={d.key} className="dash-pop" style={{ animationDelay: delay }}>
                   <line x1={d.cx} x2={d.cx} y1={mid} y2={cy} stroke={color} strokeOpacity={0.6} />
                   <circle cx={d.cx} cy={cy} r={d.r} fill={color} fillOpacity={0.85} stroke="var(--background)" strokeWidth={2}>
                     <title>{d.title}</title>

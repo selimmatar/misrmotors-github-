@@ -1,7 +1,7 @@
 "use client"
 // Shared pieces of the CEO Dashboard (components/dashboard/ceo-dashboard.tsx): the panel, legends, the table switch,
 // the change chip, the time-chart frame (axis, labels, hover box) and the chart colours by role.
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { BarChart3, Table2, TrendingDown, TrendingUp } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -207,3 +207,79 @@ export function BucketTable({ data, lang, t, cols, rows }: { data: CeoDashboard;
   )
 }
 
+
+const still = () => typeof window === "undefined" || !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+
+/** a number that counts up to its value when it first shows or changes (at once for people who turn motion off) */
+export function useCountUp(target: number, ms = 900): number {
+  // starts at the real amount (what the server sends), then drops to 0 and counts up before the first paint
+  const [v, setV] = useState(target)
+  useLayoutEffect(() => {
+    if (still()) {
+      setV(target)
+      return
+    }
+    setV(0)
+    let raf = 0
+    const start = performance.now()
+    const step = (now: number) => {
+      const p = Math.min(1, (now - start) / ms)
+      setV(Math.round(target * (1 - Math.pow(1 - p, 3))))
+      if (p < 1) raf = requestAnimationFrame(step)
+    }
+    raf = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(raf)
+  }, [target, ms])
+  return v
+}
+
+/** the counting number on screen; readers of the screen hear the final amount only */
+export function CountUp({ value, format }: { value: number; format: (v: number) => string }) {
+  const v = useCountUp(value)
+  return (
+    <>
+      <span aria-hidden="true">{format(v)}</span>
+      <span className="sr-only">{format(value)}</span>
+    </>
+  )
+}
+
+/** while the numbers load: the shape of the screen, gently shimmering */
+export function DashSkeleton({ label }: { label: string }) {
+  const bars = [38, 62, 45, 80, 55, 92, 70, 48, 66, 84]
+  return (
+    <div className="flex flex-col gap-4 md:gap-5" role="status" aria-live="polite">
+      <span className="sr-only">{label}</span>
+      <div className="grid grid-cols-2 gap-3 md:gap-4 lg:grid-cols-4" aria-hidden="true">
+        {[0, 1, 2, 3].map((i) => (
+          <Card key={i} className="min-w-0 gap-3 p-4">
+            <span className="flex items-center gap-2">
+              <span className="dash-skel size-8 rounded-full" />
+              <span className="dash-skel h-3 w-24 rounded" />
+            </span>
+            <span className="dash-skel h-7 w-3/4 rounded-lg" />
+            <span className="dash-skel h-3 w-1/2 rounded" />
+            <span className="dash-skel h-9 w-full rounded-lg" />
+          </Card>
+        ))}
+      </div>
+      <div className="grid gap-4 md:gap-5 lg:grid-cols-12" aria-hidden="true">
+        <Card className="gap-4 p-5 lg:col-span-8">
+          <span className="dash-skel h-4 w-40 rounded" />
+          <span className="dash-skel h-3 w-64 max-w-full rounded" />
+          <span className="flex h-52 items-end gap-3 pt-4">
+            {bars.map((h, i) => (
+              <span key={i} className="dash-skel flex-1 rounded-t-lg" style={{ height: `${h}%` }} />
+            ))}
+          </span>
+        </Card>
+        <Card className="items-center gap-4 p-5 lg:col-span-4">
+          <span className="dash-skel h-4 w-40 self-start rounded" />
+          <span className="dash-skel size-40 rounded-full [mask-image:radial-gradient(circle,transparent_54%,black_55%)]" />
+          <span className="dash-skel h-3 w-3/4 rounded" />
+          <span className="dash-skel h-3 w-2/3 rounded" />
+        </Card>
+      </div>
+    </div>
+  )
+}

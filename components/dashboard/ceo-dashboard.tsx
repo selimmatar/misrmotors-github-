@@ -5,9 +5,9 @@
 // days, best customers, lost sales, items bought together), Stock, Suppliers and Smart suggestions (what needs
 // attention now, and the AI tools). Hand-drawn charts that follow each look's colours (--dash-* in
 // app/globals.css); time reads left to right in both languages. Data: /api/ceo-dashboard (CEO / admin only).
-import { useState, type ReactNode } from "react"
+import { useState, type CSSProperties, type ReactNode } from "react"
 import useSWR from "swr"
-import { AlertTriangle, CheckCircle2, Clock, Coins, HandCoins, TrendingUp, Wallet, XOctagon } from "lucide-react"
+import { AlertTriangle, CheckCircle2, Clock, Coins, HandCoins, Loader2, TrendingUp, Wallet, XOctagon } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { useI18n } from "@/lib/i18n-context"
@@ -16,7 +16,7 @@ import { DASH_PERIODS, type CeoDashboard, type DashPeriodKey } from "@/lib/ceo-d
 import { barSlots, knownMargin, niceMax, share, shortMoney, stackSegments, wholeMoney } from "./ceo-dashboard-view"
 import { AreaSpark, CashFlow, Donut, Funnel, MiniRing, MoneySplit, PartRows, PaymentTimeline, Pipeline, SalesCalendar, SalesSoFar } from "./ceo-charts"
 import { AiTools, Attention, LostSales, StockSection, SupplierScores, Together, attentionItems, type AiTool } from "./ceo-sections"
-import { Axis, BOTTOM, BucketTable, COLOR, Delta, Empty, LEFT, Legend, Panel, TableSwitch, TimeLabels, Tip, TipRow, TOP, bucketTitle, fill, useGeo, type Lang, type T } from "./ceo-parts"
+import { Axis, BOTTOM, BucketTable, COLOR, Delta, Empty, LEFT, Legend, Panel, TableSwitch, TimeLabels, Tip, TipRow, TOP, bucketTitle, CountUp, DashSkeleton, fill, useGeo, type Lang, type T } from "./ceo-parts"
 
 const lastShown = (segs: { height: number }[]) => segs.reduce((last, x, i) => (x.height > 0 ? i : last), -1)
 
@@ -26,7 +26,8 @@ const SECTIONS: DashSection[] = ["overview", "sales", "stock", "suppliers", "sma
 export function CeoDashboardScreen({ onNavigate }: { onNavigate?: (module: string) => void }) {
   const { t } = useI18n()
   const [period, setPeriod] = useState<DashPeriodKey>("3-months")
-  const { data, error, isLoading, mutate } = useSWR<CeoDashboard>(`/api/ceo-dashboard?period=${period}`)
+  // the last numbers stay on screen (dimmed) while another period loads, so nothing jumps
+  const { data, error, isLoading, mutate } = useSWR<CeoDashboard>(`/api/ceo-dashboard?period=${period}`, { keepPreviousData: true })
   if (error && !data)
     return (
       <Card className="items-start gap-3 p-6">
@@ -36,12 +37,13 @@ export function CeoDashboardScreen({ onNavigate }: { onNavigate?: (module: strin
         </Button>
       </Card>
     )
-  return <CeoDashboardView data={data} loading={isLoading} period={period} onPeriod={setPeriod} onNavigate={onNavigate} />
+  return <CeoDashboardView data={data} loading={isLoading} refreshing={isLoading && !!data} period={period} onPeriod={setPeriod} onNavigate={onNavigate} />
 }
 
 export function CeoDashboardView({
   data,
   loading,
+  refreshing,
   period,
   onPeriod,
   onNavigate,
@@ -52,6 +54,8 @@ export function CeoDashboardView({
 }: {
   data?: CeoDashboard
   loading?: boolean
+  /** another period's numbers are on their way; the ones on screen are dimmed until they arrive */
+  refreshing?: boolean
   period: DashPeriodKey
   onPeriod: (p: DashPeriodKey) => void
   onNavigate?: (module: string) => void
@@ -78,20 +82,35 @@ export function CeoDashboardView({
         </div>
         <Chips label={t("dash.period")} items={DASH_PERIODS.map((p) => ({ key: p, label: t(`dash.period.${p}`) }))} value={period} onChange={(p) => onPeriod(p as DashPeriodKey)} grid />
       </div>
-      <Chips
-        label={t("dash.sections")}
-        items={SECTIONS.map((k) => ({ key: k, label: t(`dash.section.${k}`), count: k === "smart" ? attention : undefined }))}
-        value={section}
-        onChange={(k) => pick(k as DashSection)}
-        scroll
-      />
+      <div className="flex flex-wrap items-center gap-3">
+        <Chips
+          label={t("dash.sections")}
+          items={SECTIONS.map((k) => ({ key: k, label: t(`dash.section.${k}`), count: k === "smart" ? attention : undefined }))}
+          value={section}
+          onChange={(k) => pick(k as DashSection)}
+          scroll
+        />
+        {refreshing && (
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
+            <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            {t("dash.updating")}
+          </span>
+        )}
+      </div>
 
       {!data ? (
-        <Card className="p-10 text-center text-muted-foreground">{loading ? t("dash.loading") : t("dash.no-data")}</Card>
-      ) : section === "overview" ? (
+        loading ? (
+          <DashSkeleton label={t("dash.loading")} />
+        ) : (
+          <Card className="p-10 text-center text-muted-foreground">{t("dash.no-data")}</Card>
+        )
+      ) : (
+        // a new key when the part or the period changes, so the entrance plays again
+        <div key={`${section}-${data.period.key}`} aria-busy={refreshing || undefined} className={cn("flex flex-col gap-4 transition-opacity duration-300 md:gap-5", refreshing && "opacity-60")}>
+      {section === "overview" ? (
         <>
           <Tiles data={data} t={t} onNavigate={onNavigate} />
-          <div className="grid gap-4 md:gap-5 lg:grid-cols-12">
+          <div data-dash-in="" style={{ "--dash-base": ".12s" } as CSSProperties} className="grid gap-4 md:gap-5 lg:grid-cols-12">
             <SalesSoFar data={data} t={t} lang={lang} className="lg:col-span-8" />
             <MoneySplit data={data} t={t} className="lg:col-span-4" />
             <CashFlow data={data} t={t} lang={lang} className="lg:col-span-7" />
@@ -101,7 +120,7 @@ export function CeoDashboardView({
           </div>
         </>
       ) : section === "sales" ? (
-        <div className="grid gap-4 md:gap-5 lg:grid-cols-12">
+        <div data-dash-in="" className="grid gap-4 md:gap-5 lg:grid-cols-12">
           <SalesProfit data={data} t={t} lang={lang} className="lg:col-span-8" />
           <Funnel data={data} t={t} className="lg:col-span-4" />
           <SalesCalendar data={data} t={t} lang={lang} className="lg:col-span-7" />
@@ -112,14 +131,16 @@ export function CeoDashboardView({
       ) : section === "stock" ? (
         <StockSection data={data} t={t} onNavigate={onNavigate} />
       ) : section === "suppliers" ? (
-        <div className="grid gap-4 md:gap-5 lg:grid-cols-12">
+        <div data-dash-in="" className="grid gap-4 md:gap-5 lg:grid-cols-12">
           <Suppliers data={data} t={t} className="lg:col-span-6" />
           <SupplierScores data={data} t={t} className="lg:col-span-6" />
         </div>
       ) : (
-        <div className="flex flex-col gap-4 md:gap-5">
+        <div data-dash-in="" className="flex flex-col gap-4 md:gap-5">
           <Attention data={data} t={t} onNavigate={onNavigate} />
           <AiTools t={t} busy={ai?.busy} results={ai?.results} onAsk={ai?.onAsk} />
+        </div>
+      )}
         </div>
       )}
     </div>
@@ -165,7 +186,7 @@ function Chips({ label, items, value, onChange, grid, scroll }: { label: string;
 
 // ——— the money tiles ———
 
-function Tile({ label, value, icon, tint, children, spark, side, onClick }: { label: string; value: string; icon: ReactNode; tint: string; children?: ReactNode; spark?: number[]; side?: ReactNode; onClick?: () => void }) {
+function Tile({ label, amount, icon, tint, children, spark, side, onClick }: { label: string; amount: number; icon: ReactNode; tint: string; children?: ReactNode; spark?: number[]; side?: ReactNode; onClick?: () => void }) {
   const body = (
     <>
       <span className="flex items-center gap-2">
@@ -177,7 +198,9 @@ function Tile({ label, value, icon, tint, children, spark, side, onClick }: { la
       </span>
       <span className="min-w-0">
         <span className="block whitespace-nowrap text-xl font-bold tracking-tight sm:text-2xl md:text-[28px]">
-          <span dir="ltr">{value}</span>
+          <span dir="ltr">
+            <CountUp value={amount} format={(v) => `EGP ${wholeMoney(v)}`} />
+          </span>
         </span>
         <span className="block min-h-5">{children}</span>
       </span>
@@ -202,13 +225,13 @@ function Tiles({ data, t, onNavigate }: { data: CeoDashboard; t: T; onNavigate?:
   const margin = knownMargin(data.profit.now, data.sales.now, unknownSales)
   const marginKnown = data.sales.now - unknownSales > 0
   return (
-    <div className="grid grid-cols-2 gap-3 md:gap-4 lg:grid-cols-4">
-      <Tile label={t("dash.sales")} value={`EGP ${wholeMoney(data.sales.now)}`} icon={<TrendingUp className="size-4" aria-hidden="true" />} tint={COLOR.cost} spark={data.sales.series}>
+    <div data-dash-in="" className="grid grid-cols-2 gap-3 md:gap-4 lg:grid-cols-4">
+      <Tile label={t("dash.sales")} amount={data.sales.now} icon={<TrendingUp className="size-4" aria-hidden="true" />} tint={COLOR.cost} spark={data.sales.series}>
         <Delta now={data.sales.now} before={data.sales.before} t={t} />
       </Tile>
       <Tile
         label={t("dash.profit")}
-        value={`EGP ${wholeMoney(data.profit.now)}`}
+        amount={data.profit.now}
         icon={<Coins className="size-4" aria-hidden="true" />}
         tint={COLOR.profit}
         spark={data.profit.profit}
@@ -226,7 +249,7 @@ function Tiles({ data, t, onNavigate }: { data: CeoDashboard; t: T; onNavigate?:
       </Tile>
       <Tile
         label={t("dash.owed-to-us")}
-        value={`EGP ${wholeMoney(data.owedToUs.total)}`}
+        amount={data.owedToUs.total}
         icon={<HandCoins className="size-4" aria-hidden="true" />}
         tint={COLOR.in}
         onClick={onNavigate && (() => onNavigate("accounts-receivable"))}
@@ -242,7 +265,7 @@ function Tiles({ data, t, onNavigate }: { data: CeoDashboard; t: T; onNavigate?:
       </Tile>
       <Tile
         label={t("dash.we-owe")}
-        value={`EGP ${wholeMoney(data.weOwe.total)}`}
+        amount={data.weOwe.total}
         icon={<Wallet className="size-4" aria-hidden="true" />}
         tint={COLOR.out}
         onClick={onNavigate && (() => onNavigate("accounts-payable"))}
@@ -289,6 +312,7 @@ function SalesProfit({ data, t, lang, className }: { data: CeoDashboard; t: T; l
         <div ref={box} className="relative" dir="ltr" onMouseLeave={() => setHover(null)}>
           <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block max-w-full" role="img" aria-label={`${t("dash.sales-profit")}: ${t("dash.sales")} EGP ${wholeMoney(data.sales.now)}, ${t("dash.profit")} EGP ${wholeMoney(p.now)}`}>
             <Axis max={max} plotW={plotW} g={g} />
+            <g className="dash-grow" style={{ transformOrigin: `0px ${TOP + plotH}px` }}>
             {segs.map((bucket, i) => (
               <g key={i} opacity={hover == null || hover === i ? 1 : 0.45}>
                 {bucket.map((s, j) =>
@@ -312,6 +336,7 @@ function SalesProfit({ data, t, lang, className }: { data: CeoDashboard; t: T; l
                 <rect x={LEFT + (plotW / data.buckets.length) * i} y={0} width={plotW / data.buckets.length} height={H} fill="transparent" onMouseEnter={() => setHover(i)} onClick={() => setHover(i)} />
               </g>
             ))}
+            </g>
             <line x1={LEFT} x2={W} y1={TOP + plotH} y2={TOP + plotH} stroke="var(--muted-foreground)" strokeOpacity={0.5} />
             <TimeLabels data={data} lang={lang} slots={slots} g={g} />
           </svg>
@@ -411,7 +436,7 @@ function Aging({ data, t, className, onNavigate }: { data: CeoDashboard; t: T; c
                     {wholeMoney(r.total)}
                   </b>
                 </span>
-                <span className="flex h-3 gap-[2px] overflow-hidden rounded-[4px]" style={{ width: `${Math.max(4, share(r.total, biggest))}%` }} aria-label={keys.map((k) => `${t(`dash.aging.${k}`)} ${wholeMoney(r[k])}`).join(", ")}>
+                <span className="dash-bar flex h-3 gap-[2px] overflow-hidden rounded-[4px]" style={{ width: `${Math.max(4, share(r.total, biggest))}%` }} aria-label={keys.map((k) => `${t(`dash.aging.${k}`)} ${wholeMoney(r[k])}`).join(", ")}>
                   {keys.map((k) => (r[k] > 0 ? <span key={k} className="h-full" style={{ flexGrow: r[k], background: COLOR[k] }} title={`${t(`dash.aging.${k}`)}: ${wholeMoney(r[k])}`} /> : null))}
                 </span>
               </button>
@@ -435,7 +460,7 @@ function Bars({ rows }: { rows: { key: string; label: string; value: number; col
               {wholeMoney(r.value)}
             </b>
           </span>
-          <span className="h-2.5 rounded-[4px]" style={{ width: `${Math.max(3, share(r.value, biggest))}%`, background: r.color }} aria-hidden="true" />
+          <span className="dash-bar h-2.5 rounded-[4px]" style={{ width: `${Math.max(3, share(r.value, biggest))}%`, background: r.color }} aria-hidden="true" />
           {r.sub && <span className="text-xs text-muted-foreground">{r.sub}</span>}
         </li>
       ))}
