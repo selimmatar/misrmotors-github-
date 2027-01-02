@@ -330,6 +330,17 @@
 [data-look="glass"] header[data-glass="bar"] {
   border-width: 0 0 1px 0;
 }
+/* count bubbles in the menus: the look's own colours instead of red (owner, 2027-01-02: red only in Classic).
+   Dark bubble with white numbers on the light look, white with dark numbers on the dark look; on a selected
+   (accent) pill the bubble flips so it still shows. */
+[data-look="glass"] [data-count] {
+  background: var(--g-accent);
+  color: var(--g-on-accent);
+}
+[data-look="glass"] [data-accent] [data-count] {
+  background: var(--g-on-accent);
+  color: var(--g-accent);
+}
 /* on a phone the top row floats as a glass pill, like the bottom tabs, instead of a full-width strip */
 @media (max-width: 767px) {
   [data-look="glass"] header[data-glass="bar"] {

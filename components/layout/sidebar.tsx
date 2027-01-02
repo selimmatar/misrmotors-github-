@@ -78,7 +78,7 @@ export function Sidebar({ activeModule, onModuleChange, userRole, roles, jobOrde
                   <IconComponent className="size-4 shrink-0" />
                   <span className="min-w-0 flex-1 truncate">{t(module.label)}</span>
                   {count > 0 && (
-                    <span className="ms-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-red-700 px-1 text-xs font-bold text-white">
+                    <span data-count="" className="ms-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-red-700 px-1 text-xs font-bold text-white">
                       {count > 99 ? "99+" : count}
                     </span>
                   )}

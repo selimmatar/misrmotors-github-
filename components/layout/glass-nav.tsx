@@ -14,9 +14,10 @@ interface GlassNavProps {
   onModuleChange: (module: string) => void
 }
 
+// a count bubble; in the glass looks it takes the look's own colours, not red (app/globals.css, data-count)
 const badge = (n: number) =>
   n > 0 ? (
-    <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-red-700 px-1 text-xs font-bold text-white">
+    <span data-count="" className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-red-700 px-1 text-xs font-bold text-white">
       {n > 99 ? "99+" : n}
     </span>
   ) : null
@@ -78,6 +79,7 @@ export function GlassScreens({ modules, pendingCounts, activeModule, onModuleCha
             disabled={module.disabled}
             aria-disabled={module.disabled || undefined}
             aria-current={on ? "page" : undefined}
+            data-accent={on ? "" : undefined}
             onClick={() => {
               if (module.disabled) return
               onModuleChange(module.id)
