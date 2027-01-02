@@ -73,7 +73,7 @@ export function GlassNav({ modules, pendingCounts, activeModule, onModuleChange 
                   module.disabled
                     ? "cursor-not-allowed opacity-50"
                     : on
-                      ? "border-transparent bg-[#d6f36b] font-semibold text-[#141612]"
+                      ? "border-transparent bg-[var(--g-accent)] font-semibold text-[var(--g-on-accent)]"
                       : "border-white/80 bg-white/45 text-foreground hover:bg-white/80",
                 )}
               >
@@ -117,7 +117,7 @@ export function GlassRail({ modules, pendingCounts, activeModule, onModuleChange
             onClick={() => onModuleChange(m.id)}
             className={cn(
               "relative flex size-11 items-center justify-center rounded-full transition-colors",
-              on ? "bg-[#d6f36b] text-[#141612]" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              on ? "bg-[var(--g-accent)] text-[var(--g-on-accent)]" : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >
             <Icon className="size-5" aria-hidden="true" />

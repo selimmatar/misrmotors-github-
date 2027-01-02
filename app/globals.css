@@ -228,6 +228,10 @@
   --sidebar-accent-foreground: #15171a;
   --sidebar-border: rgba(20, 30, 20, 0.1);
   --sidebar-ring: #3f5a07;
+  /* the accent (main buttons, the open tab): one setting for both tones */
+  --g-accent: #d6f36b;
+  --g-accent-hover: #c9e85a;
+  --g-on-accent: #141612;
   /* the glass itself (values from the design, light) */
   --g-a: rgba(255, 255, 255, 0.5);
   --g-b: rgba(255, 255, 255, 0.16);
@@ -239,7 +243,7 @@
   --g-tile: rgba(255, 255, 255, 0.45);
   --g-tab-text: #3b413c;
   --g-page:
-    radial-gradient(46% 52% at 4% 0%, rgba(214, 243, 107, 0.9), transparent 72%),
+    radial-gradient(46% 52% at 4% 0%, color-mix(in srgb, var(--g-accent) 90%, transparent), transparent 72%),
     radial-gradient(40% 46% at 100% 28%, rgba(236, 138, 105, 0.62), transparent 72%),
     radial-gradient(52% 46% at 30% 100%, rgba(111, 152, 230, 0.62), transparent 72%),
     radial-gradient(34% 34% at 78% 88%, rgba(69, 191, 164, 0.42), transparent 72%),
@@ -253,8 +257,8 @@
   --card-foreground: #f2f4ef;
   --popover: #1f201b;
   --popover-foreground: #f2f4ef;
-  --primary: #d6f36b;
-  --primary-foreground: #141612;
+  --primary: var(--g-accent);
+  --primary-foreground: var(--g-on-accent);
   --secondary: rgba(255, 255, 255, 0.1);
   --secondary-foreground: #f2f4ef;
   --muted: rgba(255, 255, 255, 0.07);
@@ -263,18 +267,18 @@
   --accent-foreground: #f2f4ef;
   --border: rgba(255, 255, 255, 0.11);
   --input: rgba(255, 255, 255, 0.18);
-  --ring: #d6f36b;
+  --ring: var(--g-accent);
   --link: #a9c6f5;
   --destructive: #ef5b5b;
   --destructive-foreground: #ffffff;
   --sidebar: #1c1d18;
   --sidebar-foreground: #f2f4ef;
-  --sidebar-primary: #d6f36b;
-  --sidebar-primary-foreground: #141612;
+  --sidebar-primary: var(--g-accent);
+  --sidebar-primary-foreground: var(--g-on-accent);
   --sidebar-accent: rgba(214, 243, 107, 0.16);
-  --sidebar-accent-foreground: #d6f36b;
+  --sidebar-accent-foreground: var(--foreground);
   --sidebar-border: rgba(255, 255, 255, 0.1);
-  --sidebar-ring: #d6f36b;
+  --sidebar-ring: var(--g-accent);
   --g-a: rgba(255, 255, 255, 0.085);
   --g-b: rgba(12, 12, 10, 0.32);
   --g-sheen: rgba(255, 255, 255, 0.13);
@@ -285,7 +289,7 @@
   --g-tile: rgba(255, 255, 255, 0.055);
   --g-tab-text: #cdd1c8;
   --g-page:
-    radial-gradient(42% 50% at 4% 0%, rgba(214, 243, 107, 0.26), transparent 72%),
+    radial-gradient(42% 50% at 4% 0%, color-mix(in srgb, var(--g-accent) 26%, transparent), transparent 72%),
     radial-gradient(40% 46% at 100% 30%, rgba(239, 154, 125, 0.22), transparent 72%),
     radial-gradient(50% 46% at 32% 100%, rgba(143, 180, 240, 0.22), transparent 72%),
     radial-gradient(120% 90% at 12% 0%, #3a3b26 0%, transparent 55%),
@@ -351,17 +355,17 @@
   color: var(--g-tab-text);
 }
 [data-look="glass"] [data-glass="tabs"] button[aria-current="page"] {
-  background: #d6f36b;
-  color: #141612;
+  background: var(--g-accent);
+  color: var(--g-on-accent);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
 }
 /* main buttons: the lime accent with dark text */
 [data-look="glass"] [data-slot="button"].bg-primary {
-  background: #d6f36b;
-  color: #141612;
+  background: var(--g-accent);
+  color: var(--g-on-accent);
 }
 [data-look="glass"] [data-slot="button"].bg-primary:hover {
-  background: #c9e85a;
+  background: var(--g-accent-hover);
 }
 /* dark glass: screens that use a fixed light colour with no dark version of their own get one here, so
    Classic stays exactly as it is. Pale panels become a faint tint; dark status text becomes a light one. */
