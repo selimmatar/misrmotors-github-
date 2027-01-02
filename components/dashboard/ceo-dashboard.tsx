@@ -27,7 +27,7 @@ import { Button } from "@/components/ui/button"
 import { useI18n } from "@/lib/i18n-context"
 import { cn } from "@/lib/utils"
 import { DASH_PERIODS, type CeoDashboard, type DashPeriodKey } from "@/lib/ceo-dashboard/types"
-import { barSlots, bucketLabel, chainSteps, change, niceMax, share, shortMoney, sparkPath, stackSegments, ticks, wholeMoney } from "./ceo-dashboard-view"
+import { barSlots, bucketLabel, chainSteps, change, knownMargin, niceMax, share, shortMoney, sparkPath, stackSegments, ticks, wholeMoney } from "./ceo-dashboard-view"
 
 type T = (key: string) => string
 type Lang = "en" | "ar"
@@ -215,7 +215,9 @@ function Tile({ label, value, children, spark, color, onClick }: { label: string
 }
 
 function Tiles({ data, t, onNavigate }: { data: CeoDashboard; t: T; onNavigate?: (m: string) => void }) {
-  const margin = share(data.profit.now, data.sales.now)
+  const unknownSales = data.profit.unknown.reduce((a, b) => a + b, 0)
+  const margin = knownMargin(data.profit.now, data.sales.now, unknownSales)
+  const marginKnown = data.sales.now - unknownSales > 0
   return (
     <div className="grid grid-cols-2 gap-3 md:gap-4 lg:grid-cols-4">
       <Tile label={t("dash.sales")} value={`EGP ${wholeMoney(data.sales.now)}`} spark={data.sales.series} color={COLOR.cost}>
@@ -223,9 +225,13 @@ function Tiles({ data, t, onNavigate }: { data: CeoDashboard; t: T; onNavigate?:
       </Tile>
       <Tile label={t("dash.profit")} value={`EGP ${wholeMoney(data.profit.now)}`} spark={data.profit.profit} color={COLOR.profit}>
         <p className="text-xs text-muted-foreground">
-          {fill(t("dash.margin"), { p: margin })}
-          {data.profit.ordersCostUnknown === 1 && <> · {t("dash.cost-unknown-1")}</>}
-          {data.profit.ordersCostUnknown > 1 && <> · {fill(t("dash.cost-unknown"), { n: data.profit.ordersCostUnknown })}</>}
+          {[
+            marginKnown && fill(t("dash.margin"), { p: margin }),
+            data.profit.ordersCostUnknown === 1 && t("dash.cost-unknown-1"),
+            data.profit.ordersCostUnknown > 1 && fill(t("dash.cost-unknown"), { n: data.profit.ordersCostUnknown }),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
       </Tile>
       <Tile label={t("dash.owed-to-us")} value={`EGP ${wholeMoney(data.owedToUs.total)}`} onClick={onNavigate && (() => onNavigate("accounts-receivable"))}>
@@ -423,7 +429,7 @@ function MoneyInOut({ data, t, lang, className }: { data: CeoDashboard; t: T; la
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Legend items={[{ color: COLOR.in, label: t("dash.money-in") }, { color: COLOR.out, label: t("dash.money-out") }]} />
         <p className="text-xs text-muted-foreground">
-          {t("dash.net")}: <b dir="ltr" className={net >= 0 ? "text-green-700 dark:text-green-300" : "text-red-700 dark:text-red-300"}>{`${net >= 0 ? "+" : "-"}EGP ${wholeMoney(Math.abs(net))}`}</b>
+          {t("dash.net")}: <b dir="ltr" className={net > 0 ? "text-green-700 dark:text-green-300" : net < 0 ? "text-red-700 dark:text-red-300" : undefined}>{`${net > 0 ? "+" : net < 0 ? "-" : ""}EGP ${wholeMoney(Math.abs(net))}`}</b>
         </p>
       </div>
       {m.inTotal + m.outTotal === 0 ? (
@@ -507,19 +513,25 @@ function Chain({ data, t, className }: { data: CeoDashboard; t: T; className?: s
         <Empty t={t} />
       ) : (
         <ol className="flex flex-col gap-3">
-          {steps.map((s, i) => (
-            <li key={s.key} className="flex flex-col gap-1">
-              <div className="flex items-baseline justify-between gap-2 text-sm">
-                <span>{t(`dash.chain.${s.key}`)}</span>
-                <b className="tabular-nums">{s.count}</b>
-              </div>
-              <div className="h-2.5 w-full rounded-full bg-muted" aria-hidden="true">
-                <div className="h-full rounded-full" style={{ width: `${Math.max(s.count > 0 ? 3 : 0, Math.min(100, s.ofFirst))}%`, background: shades[i] }} />
-              </div>
-              {i === 1 && <p className="text-xs text-muted-foreground">{fill(t("dash.of-quotations"), { p: s.ofFirst })}</p>}
-              {i > 1 && <p className="text-xs text-muted-foreground">{fill(t("dash.of-orders"), { n: s.count, m: data.chain.won })}</p>}
-            </li>
-          ))}
+          {steps.map((s, i) => {
+            // the first two bars compare with the quotations; the last three with the orders (an invoice can go out
+            // before delivery, so those three are not a funnel)
+            const width = i < 2 ? s.ofFirst : share(s.count, data.chain.won)
+            return (
+              <li key={s.key} className="flex flex-col gap-1">
+                {i === 2 && <p className="border-t pt-3 text-xs font-medium text-muted-foreground">{t("dash.of-these-orders")}</p>}
+                <div className="flex items-baseline justify-between gap-2 text-sm">
+                  <span>{t(`dash.chain.${s.key}`)}</span>
+                  <b className="tabular-nums">{s.count}</b>
+                </div>
+                <div className="h-2.5 w-full rounded-full bg-muted" aria-hidden="true">
+                  <div className="h-full rounded-full" style={{ width: `${Math.max(s.count > 0 ? 3 : 0, Math.min(100, width))}%`, background: shades[i] }} />
+                </div>
+                {i === 1 && <p className="text-xs text-muted-foreground">{fill(t("dash.of-quotations"), { p: s.ofFirst })}</p>}
+                {i > 1 && data.chain.won > 0 && <p className="text-xs text-muted-foreground">{fill(t("dash.of-orders"), { n: s.count, m: data.chain.won })}</p>}
+              </li>
+            )
+          })}
         </ol>
       )}
     </Panel>
@@ -635,7 +647,7 @@ function BestCustomers({ data, t, className }: { data: CeoDashboard; t: T; class
             sub: (
               <>
                 {c.orders === 1 ? t("dash.orders-1") : fill(t("dash.orders-n"), { n: c.orders })} ·{" "}
-                {c.profit == null ? t("dash.cost-pending") : fill(t("dash.margin"), { p: share(c.profit, c.sales) })}
+                {c.profit == null ? t("dash.cost-pending") : fill(t("dash.margin"), { p: share(c.profit, c.knownSales) })}
               </>
             ),
           }))}

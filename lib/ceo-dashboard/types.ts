@@ -1,8 +1,8 @@
 // The CEO's combined Dashboard + Analytics screen (owner, 2027-01-02): one payload, built on the server for CEO /
 // admin only (it carries cost and profit). All money is EGP before VAT unless a field says otherwise.
 
-export type DashPeriodKey = "this-month" | "last-month" | "3-months" | "this-year"
-export const DASH_PERIODS: DashPeriodKey[] = ["this-month", "last-month", "3-months", "this-year"]
+export type DashPeriodKey = "this-month" | "last-month" | "3-months" | "12-months"
+export const DASH_PERIODS: DashPeriodKey[] = ["this-month", "last-month", "3-months", "12-months"]
 
 /** one bar of a time chart: a week (Saturday start) or, for "this year", a month */
 export interface DashBucket {
@@ -36,7 +36,8 @@ export interface CeoDashboard {
   chain: { quotations: number; won: number; delivered: number; invoiced: number; paid: number }
   /** unpaid customer invoices by lateness, biggest debtors first (the rest folded into "others") */
   aging: { customer: string; others?: boolean; notDue: number; late30: number; late60: number; lateMore: number }[]
-  customers: { name: string; sales: number; profit: number | null; orders: number }[]
+  /** knownSales: the part of sales whose cost is known (the margin is worked out on that part only) */
+  customers: { name: string; sales: number; knownSales: number; profit: number | null; orders: number }[]
   suppliers: { name: string; purchases: number; openPos: number }[]
   /** right now, whatever the period */
   inProgress: {

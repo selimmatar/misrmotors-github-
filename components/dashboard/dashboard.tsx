@@ -214,7 +214,7 @@ export function Dashboard({ user: account, onLogout }: DashboardProps) {
         return roles.includes("accountant") ? <AccountantHome userName={account.name} onNavigate={(id) => setActiveModule(id as ModuleType)} onOpenMenu={() => setMobileSidebarOpen(true)} /> : <FinancialDashboard user={user} />
       case "analytics":
         // the CEO's Analytics is now part of the Dashboard (owner, 2027-01-02); an old "analytics" in the history opens it
-        if (user.role === "ceo") return <CeoDashboardScreen onNavigate={(id) => setActiveModule(id as ModuleType)} />
+        if (roles.includes("ceo")) return <CeoDashboardScreen onNavigate={(id) => setActiveModule(id as ModuleType)} />
         return <AnalyticsDashboard userRole={user.role} />
 case "po-requests":
   return <PORequestModule userRole={user.role} />
@@ -310,7 +310,7 @@ case "po-requests":
         // the maintenance role has one screen and no dashboard
         if (user.role === "maintenance") return <MaintenanceQuickInvoiceModule />
         // the CEO's Dashboard and Analytics in one screen (owner, 2027-01-02); other roles keep their own dashboard
-        if (user.role === "ceo") return <CeoDashboardScreen onNavigate={(id) => setActiveModule(id as ModuleType)} />
+        if (roles.includes("ceo")) return <CeoDashboardScreen onNavigate={(id) => setActiveModule(id as ModuleType)} />
         return <FinancialDashboard user={user} />
     }
   }

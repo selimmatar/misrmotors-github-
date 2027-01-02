@@ -35,6 +35,11 @@ export function change(now: number, before: number | null): number | null {
   return Math.round(((now - before) / before) * 1000) / 10
 }
 
+/** the margin on the sales whose cost is known (sales with an unknown cost are left out, never counted as profit) */
+export function knownMargin(profit: number, sales: number, unknownSales: number): number {
+  return share(profit, Math.max(0, sales - unknownSales))
+}
+
 /** part of a whole in %, one decimal; 0 when the whole is 0 */
 export function share(part: number, whole: number): number {
   return whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0
@@ -58,10 +63,11 @@ export function stackSegments(series: number[][], max: number, h: number, gap = 
 }
 
 /** bar x positions for n buckets across width w, each slot holding `per` bars side by side */
-export function barSlots(n: number, w: number, per = 1, fill = 0.62): { x: number; width: number; center: number }[][] {
+export function barSlots(n: number, w: number, per = 1, fill = 0.62, maxBar = 56): { x: number; width: number; center: number }[][] {
   if (n <= 0) return []
   const slot = w / n
-  const group = slot * fill
+  // a period with one or two weeks still draws normal bars, not one wide block
+  const group = Math.min(slot * fill, per * maxBar + (per - 1) * 2)
   const width = Math.max(2, (group - (per - 1) * 2) / per)
   return Array.from({ length: n }, (_, i) => {
     const start = i * slot + (slot - group) / 2

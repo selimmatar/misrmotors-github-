@@ -4,7 +4,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
-import { barSlots, bucketLabel, chainSteps, change, niceMax, share, shortMoney, sparkPath, stackSegments, ticks, wholeMoney } from "../../components/dashboard/ceo-dashboard-view"
+import { barSlots, bucketLabel, chainSteps, change, knownMargin, niceMax, share, shortMoney, sparkPath, stackSegments, ticks, wholeMoney } from "../../components/dashboard/ceo-dashboard-view"
 import { ROLE_MODULES } from "../../components/layout/nav-config"
 
 const REPO = process.env.REPO_ROOT || path.resolve(__dirname, "..", "..", "..", "..")
@@ -35,6 +35,21 @@ test("change and share: nothing to compare with gives no %, never a divide by ze
   assert.equal(change(100, null), null)
   assert.equal(share(258500, 1226000), 21.1)
   assert.equal(share(5, 0), 0)
+})
+
+test("the margin counts only sales whose cost is known", () => {
+  // 1,226,000 sold, 306,500 of it with no cost yet, 258,500 profit on the rest
+  assert.equal(knownMargin(258500, 1226000, 306500), 28.1)
+  assert.equal(knownMargin(0, 100, 100), 0)
+  assert.equal(knownMargin(0, 0, 0), 0)
+})
+
+test("one or two weeks still draw normal bars, not one wide block", () => {
+  const [[one]] = barSlots(1, 596)
+  assert.equal(one.width, 56)
+  assert.equal(one.x + one.width / 2, 298, "centred in its week")
+  const [pair] = barSlots(2, 596, 2, 0.7)
+  assert.ok(pair.every((b) => b.width <= 56))
 })
 
 test("stacked bars: cost, then profit on top, with a 2px gap; an empty week draws nothing", () => {
@@ -88,7 +103,7 @@ test("the CEO has one Dashboard (no separate Analytics); other roles keep theirs
   assert.ok(!ceo.includes("analytics"))
   assert.ok(ROLE_MODULES["sales-rep"].some((m) => m.id === "analytics"))
   const dash = read("components/dashboard/dashboard.tsx")
-  assert.match(dash, /if \(user\.role === "ceo"\) return <CeoDashboardScreen/)
+  assert.equal((dash.match(/if \(roles\.includes\("ceo"\)\) return <CeoDashboardScreen/g) || []).length, 2, "Dashboard and an old Analytics link, for anyone holding the CEO role")
   assert.match(dash, /return <FinancialDashboard user=\{user\} \/>/)
 })
 
@@ -99,7 +114,7 @@ test("every dash.* wording exists in English and Arabic", () => {
   const ar = i18n.slice(at)
   const src = read("components/dashboard/ceo-dashboard.tsx")
   const keys = new Set([...src.matchAll(/t\("(dash\.[a-z0-9.-]+)"\)/g)].map((m) => m[1]))
-  for (const p of ["this-month", "last-month", "3-months", "this-year"]) keys.add(`dash.period.${p}`)
+  for (const p of ["this-month", "last-month", "3-months", "12-months"]) keys.add(`dash.period.${p}`)
   for (const k of ["notDue", "late30", "late60", "lateMore"]) keys.add(`dash.aging.${k}`)
   for (const k of ["quotations", "won", "delivered", "invoiced", "paid"]) keys.add(`dash.chain.${k}`)
   for (const k of ["approvals", "waiting-supplier", "ready", "out", "not-invoiced"]) keys.add(`dash.progress.${k}`)
