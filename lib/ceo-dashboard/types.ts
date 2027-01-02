@@ -4,7 +4,7 @@
 export type DashPeriodKey = "this-month" | "last-month" | "3-months" | "12-months"
 export const DASH_PERIODS: DashPeriodKey[] = ["this-month", "last-month", "3-months", "12-months"]
 
-/** one bar of a time chart: a week (Saturday start) or, for "this year", a month */
+/** one step of a time chart: a week (Saturday start) or, for the last 12 months, a month */
 export interface DashBucket {
   from: string // YYYY-MM-DD
   to: string
@@ -15,7 +15,9 @@ export interface CeoDashboard {
   period: { key: DashPeriodKey; from: string; to: string; prevFrom: string; prevTo: string }
   buckets: DashBucket[]
   /** sales orders in the period (order date), rejected / cancelled left out; after discount, before VAT */
-  sales: { now: number; before: number; orders: number; series: number[] }
+  sales: { now: number; before: number; orders: number; series: number[]; prevSeries: number[] }
+  /** sales per day of the period (for the calendar), oldest first */
+  daily: { date: string; sales: number }[]
   /** cost of the same orders: the purchase order of each bought-in line, the landed cost for stock lines.
    *  Orders with a line whose cost is not known yet count under unknown, never as zero cost. */
   profit: {
@@ -50,4 +52,21 @@ export interface CeoDashboard {
   }
   /** unpaid invoices due in the next 30 days (and already late ones), soonest first */
   coming: { date: string; kind: "in" | "out"; name: string; number: string; amount: number }[]
+  /** the stock parts kept from the old Analytics (owner, 2027-01-02: "leave, I will feed this data soon") */
+  stock: {
+    value: number
+    items: number
+    /** items by state right now: enough, running low (at or under reorder level), none left, not sold for 90 days */
+    health: { healthy: number; low: number; out: number; slow: number }
+    /** items that run out soonest at the recent rate of sale */
+    runningOut: { name: string; qty: number; daysLeft: number | null }[]
+    /** items on the shelf that have not sold for the longest */
+    slow: { name: string; qty: number; value: number; daysSinceSale: number | null }[]
+  }
+  /** items often on the same sales order */
+  together: { a: string; b: string; times: number }[]
+  /** lost sales recorded in the period, by reason */
+  lost: { count: number; value: number; reasons: { reason: string; count: number; value: number }[] }
+  /** suppliers' delivery record: share of goods receipts on or before the promised date, average days to deliver */
+  supplierScores: { name: string; onTime: number | null; leadDays: number | null; orders: number }[]
 }

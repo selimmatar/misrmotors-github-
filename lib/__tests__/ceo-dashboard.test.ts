@@ -121,3 +121,67 @@ test("every dash.* wording exists in English and Arabic", () => {
   const missing = [...keys].filter((k) => !en.includes(`"${k}":`) || !ar.includes(`"${k}":`))
   assert.deepEqual(missing, [])
 })
+
+test("running totals and the smooth line: it never overshoots, so a running total never dips", async () => {
+  const { cumulative, monotonePath } = await import("../../components/dashboard/ceo-dashboard-view")
+  assert.deepEqual(cumulative([0, 5, 0, 3]), [0, 5, 5, 8])
+  const pts: [number, number][] = [[0, 100], [10, 100], [20, 40], [30, 40], [40, 0]] // screen y: down = more
+  const d = monotonePath(pts)
+  assert.match(d, /^M0 100 C/)
+  // every control point stays between its segment's two ends
+  const nums = d.replace(/[MC]/g, " ").trim().split(/\s+/).map(Number)
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [, y0] = pts[i]
+    const [, y1] = pts[i + 1]
+    const cps = nums.slice(2 + i * 6, 2 + i * 6 + 4)
+    for (const y of [cps[1], cps[3]]) assert.ok(y <= Math.max(y0, y1) + 0.01 && y >= Math.min(y0, y1) - 0.01, `segment ${i}: ${y}`)
+  }
+  assert.equal(monotonePath([]), "")
+})
+
+test("ring arcs: parts share the circle in order, with a gap, and empty parts draw nothing", async () => {
+  const { ringArcs } = await import("../../components/dashboard/ceo-dashboard-view")
+  const c = 2 * Math.PI * 50
+  const arcs = ringArcs([3, 1, 0], 50, 4)
+  assert.equal(arcs[0].share, 75)
+  assert.ok(Math.abs(Number(arcs[0].dash.split(" ")[0]) - (c * 0.75 - 4)) < 0.05)
+  assert.ok(Math.abs(arcs[1].offset + (c * 0.75 + 2)) < 0.05, "the second part starts after the first")
+  assert.equal(Number(arcs[2].dash.split(" ")[0]), 0)
+  const one = ringArcs([5], 50, 4)
+  assert.ok(Math.abs(Number(one[0].dash.split(" ")[0]) - c) < 0.05, "a single part is the full ring, no gap")
+  assert.ok(ringArcs([0, 0], 50).every((a) => Number(a.dash.split(" ")[0]) === 0))
+})
+
+test("calendar: weeks run Saturday to Friday, shades in quarters of the best day", async () => {
+  const { calendarCells, heatLevel, daysBetween } = await import("../../components/dashboard/ceo-dashboard-view")
+  // 2026-12-05 is a Saturday, 2026-12-11 a Friday
+  const cells = calendarCells([{ date: "2026-12-04", sales: 1 }, { date: "2026-12-05", sales: 0 }, { date: "2026-12-11", sales: 2 }, { date: "2026-12-12", sales: 0 }])
+  assert.deepEqual(cells.map((c) => [c.col, c.row]), [[0, 6], [1, 0], [1, 6], [2, 0]])
+  assert.equal(heatLevel(0, 100), 0)
+  assert.equal(heatLevel(1, 100), 1)
+  assert.equal(heatLevel(100, 100), 4)
+  assert.equal(heatLevel(51, 100), 3)
+  assert.equal(daysBetween("2026-12-30", "2027-01-02"), 3)
+  assert.equal(daysBetween("2027-01-02", "2026-12-20"), -13)
+})
+
+test("the look: new people start in Classic, and the last look chosen comes back after closing (owner, 2027-01-02)", async () => {
+  const { cleanLook, readLook, saveLook, lookKey } = await import("../look")
+  const store = new Map<string, string>()
+  const g = globalThis as unknown as { window?: unknown }
+  const before = g.window
+  g.window = { localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) } }
+  try {
+    assert.equal(readLook("user-1"), "classic", "nothing saved yet: Classic")
+    assert.equal(cleanLook(undefined), "classic")
+    assert.equal(cleanLook("something old"), "classic")
+    saveLook("user-1", "glass-light")
+    assert.equal(store.get(lookKey("user-1")), "glass-light")
+    assert.equal(readLook("user-1"), "glass-light", "reopened: the same look")
+    assert.equal(readLook("user-2"), "classic", "each person has their own")
+    saveLook("user-1", "glass")
+    assert.equal(readLook("user-1"), "glass")
+  } finally {
+    g.window = before
+  }
+})

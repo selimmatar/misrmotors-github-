@@ -105,3 +105,80 @@ export function bucketLabel(bucket: { from: string; kind: "week" | "month" }, la
   const month = d.toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { month: "short", timeZone: "UTC" })
   return bucket.kind === "month" ? month : `${d.getUTCDate()} ${month}`
 }
+
+/** running total: each value plus all before it */
+export function cumulative(values: number[]): number[] {
+  let sum = 0
+  return values.map((v) => (sum += v || 0))
+}
+
+/** a smooth line through the points that never overshoots them (monotone cubic, Fritsch–Carlson): a running total
+ *  never seems to dip, and a flat stretch stays flat */
+export function monotonePath(pts: [number, number][]): string {
+  const n = pts.length
+  if (n === 0) return ""
+  const r = (v: number) => Math.round(v * 10) / 10
+  if (n === 1) return `M${r(pts[0][0])} ${r(pts[0][1])}`
+  const d: number[] = []
+  for (let i = 0; i < n - 1; i++) d.push((pts[i + 1][1] - pts[i][1]) / (pts[i + 1][0] - pts[i][0] || 1))
+  const m: number[] = pts.map((_, i) => (i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2))
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) {
+      m[i] = 0
+      m[i + 1] = 0
+      continue
+    }
+    const a = m[i] / d[i]
+    const b = m[i + 1] / d[i]
+    const s = a * a + b * b
+    if (s > 9) {
+      const k = 3 / Math.sqrt(s)
+      m[i] = k * a * d[i]
+      m[i + 1] = k * b * d[i]
+    }
+  }
+  let out = `M${r(pts[0][0])} ${r(pts[0][1])}`
+  for (let i = 0; i < n - 1; i++) {
+    const h = (pts[i + 1][0] - pts[i][0]) / 3
+    out += ` C${r(pts[i][0] + h)} ${r(pts[i][1] + m[i] * h)} ${r(pts[i + 1][0] - h)} ${r(pts[i + 1][1] - m[i + 1] * h)} ${r(pts[i + 1][0])} ${r(pts[i + 1][1])}`
+  }
+  return out
+}
+
+/** a ring chart's arcs (SVG circle strokes): length and start of each part, a small gap between parts, starting at
+ *  the top when the circle is turned -90°. An empty part gets no arc. */
+export function ringArcs(parts: number[], r: number, gap = 3): { dash: string; offset: number; value: number; share: number }[] {
+  const total = parts.reduce((s, v) => s + Math.max(0, v || 0), 0)
+  const c = 2 * Math.PI * r
+  const shown = parts.filter((v) => v > 0).length
+  let start = 0
+  return parts.map((raw) => {
+    const value = Math.max(0, raw || 0)
+    const len = total > 0 ? (value / total) * c : 0
+    const visible = shown > 1 ? Math.max(0, len - gap) : len
+    const arc = { dash: `${Math.round(visible * 100) / 100} ${Math.round((c - visible) * 100) / 100}`, offset: -Math.round((start + (shown > 1 ? gap / 2 : 0)) * 100) / 100, value, share: share(value, total) }
+    start += len
+    return arc
+  })
+}
+
+/** the calendar of days: one column per week, rows Saturday (0) to Friday (6), like the Egyptian week */
+export function calendarCells(daily: { date: string; sales: number }[]): { date: string; sales: number; col: number; row: number }[] {
+  if (daily.length === 0) return []
+  const day = (s: string) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 86400000
+  const rowOf = (s: string) => (new Date(`${s}T00:00:00Z`).getUTCDay() + 1) % 7 // Saturday → 0
+  const first = day(daily[0].date) - rowOf(daily[0].date)
+  return daily.map((d) => ({ ...d, row: rowOf(d.date), col: Math.floor((day(d.date) - first) / 7) }))
+}
+
+/** a calendar square's shade: 0 = no sale, 1 to 4 = a quarter of the best day each */
+export function heatLevel(value: number, max: number): 0 | 1 | 2 | 3 | 4 {
+  if (!(value > 0) || !(max > 0)) return 0
+  return Math.min(4, Math.max(1, Math.ceil((value / max) * 4))) as 1 | 2 | 3 | 4
+}
+
+/** whole days from one date to another (YYYY-MM-DD) */
+export function daysBetween(from: string, to: string): number {
+  const d = (s: string) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10))
+  return Math.round((d(to) - d(from)) / 86400000)
+}

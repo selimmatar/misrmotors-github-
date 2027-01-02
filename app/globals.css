@@ -216,6 +216,8 @@
   --dash-f3: #257de0;
   --dash-f4: #519ced;
   --dash-f5: #84b9f3;
+  --dash-funnel-a: #0f4a96;
+  --dash-funnel-b: #1b64be;
 }
 .dark {
   --dash-1: #338ced;
@@ -229,6 +231,30 @@
   --dash-f3: #338ced;
   --dash-f4: #2370cd;
   --dash-f5: #1757ac;
+  --dash-funnel-a: #1757ac;
+  --dash-funnel-b: #2370cd;
+}
+/* the charts fade and grow in once when they load; nothing moves for people who turn motion off */
+@media (prefers-reduced-motion: no-preference) {
+  .dash-arc {
+    animation: dash-fade 0.9s ease-out both;
+  }
+  .dash-rise {
+    transform-box: fill-box;
+    transform-origin: bottom;
+    animation: dash-rise 0.7s ease-out both;
+  }
+}
+@keyframes dash-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes dash-rise {
+  from {
+    opacity: 0;
+    transform: scaleY(0.6);
+  }
 }
 
 /* ---------------------------------------------------------------------------------------------------------------
@@ -239,7 +265,7 @@
 [data-look="glass"] {
   --background: #f3f5ef;
   --foreground: #15171a;
-  --card: rgba(255, 255, 255, 0.62);
+  --card: rgba(255, 255, 255, 0.42);
   --card-foreground: #15171a;
   --popover: #ffffff;
   --popover-foreground: #15171a;
@@ -269,10 +295,11 @@
   --g-accent-hover: #2a2d30;
   --g-on-accent: #ffffff;
   --g-glow: rgba(255, 255, 255, 0.9);
-  /* the glass itself (values from the design, light) */
-  --g-a: rgba(255, 255, 255, 0.5);
-  --g-b: rgba(255, 255, 255, 0.16);
-  --g-sheen: rgba(255, 255, 255, 0.5);
+  /* the glass itself (the design's values, made more see-through at the owner's request, 2027-01-02) */
+  --g-a: rgba(255, 255, 255, 0.34);
+  --g-b: rgba(255, 255, 255, 0.08);
+  --g-sheen: rgba(255, 255, 255, 0.36);
+  --g-blur: blur(24px) saturate(200%);
   --g-edge: rgba(255, 255, 255, 0.85);
   --g-hi: #ffffff;
   --g-inner: rgba(20, 30, 20, 0.03);
@@ -284,13 +311,14 @@
     radial-gradient(40% 46% at 100% 28%, rgba(236, 138, 105, 0.62), transparent 72%),
     radial-gradient(52% 46% at 30% 100%, rgba(111, 152, 230, 0.62), transparent 72%),
     radial-gradient(34% 34% at 78% 88%, rgba(69, 191, 164, 0.42), transparent 72%),
+    radial-gradient(38% 30% at 56% 46%, rgba(178, 150, 236, 0.34), transparent 72%),
     linear-gradient(160deg, #eef0f1 0%, #e3e8f0 50%, #f3ece6 100%);
 }
 /* dark glass (the design's default). Needs both .dark and the look, so it outranks each of them alone. */
 .dark[data-look="glass"] {
   --background: #161712;
   --foreground: #f2f4ef;
-  --card: rgba(255, 255, 255, 0.07);
+  --card: rgba(255, 255, 255, 0.05);
   --card-foreground: #f2f4ef;
   --popover: #1f201b;
   --popover-foreground: #f2f4ef;
@@ -320,9 +348,9 @@
   --g-accent-hover: #ffffff;
   --g-on-accent: #141612;
   --g-glow: rgba(255, 255, 255, 0.12);
-  --g-a: rgba(255, 255, 255, 0.085);
-  --g-b: rgba(12, 12, 10, 0.32);
-  --g-sheen: rgba(255, 255, 255, 0.13);
+  --g-a: rgba(255, 255, 255, 0.06);
+  --g-b: rgba(12, 12, 10, 0.14);
+  --g-sheen: rgba(255, 255, 255, 0.1);
   --g-edge: rgba(255, 255, 255, 0.12);
   --g-hi: rgba(255, 255, 255, 0.4);
   --g-inner: rgba(255, 255, 255, 0.03);
@@ -333,6 +361,7 @@
     radial-gradient(42% 50% at 4% 0%, var(--g-glow), transparent 72%),
     radial-gradient(40% 46% at 100% 30%, rgba(239, 154, 125, 0.22), transparent 72%),
     radial-gradient(50% 46% at 32% 100%, rgba(143, 180, 240, 0.22), transparent 72%),
+    radial-gradient(36% 30% at 58% 48%, rgba(150, 120, 220, 0.16), transparent 72%),
     radial-gradient(120% 90% at 12% 0%, #34363b 0%, transparent 55%),
     radial-gradient(90% 80% at 100% 100%, #3d2b1d 0%, transparent 60%),
     linear-gradient(160deg, #1f2024 0%, #121314 50%, #1c1712 100%);
@@ -355,8 +384,8 @@
     inset 0 1px 0 var(--g-hi),
     inset 0 0 0 1px var(--g-inner),
     var(--g-shadow);
-  -webkit-backdrop-filter: blur(40px) saturate(210%);
-  backdrop-filter: blur(40px) saturate(210%);
+  -webkit-backdrop-filter: var(--g-blur);
+  backdrop-filter: var(--g-blur);
 }
 [data-look="glass"] [data-glass="bar"] {
   color: var(--foreground);
@@ -403,8 +432,8 @@
       linear-gradient(180deg, var(--g-sheen) 0%, transparent 42%),
       linear-gradient(155deg, var(--g-a) 0%, var(--g-b) 100%);
     box-shadow: inset 0 1px 0 var(--g-hi), var(--g-shadow);
-    -webkit-backdrop-filter: blur(40px) saturate(210%);
-    backdrop-filter: blur(40px) saturate(210%);
+    -webkit-backdrop-filter: var(--g-blur);
+    backdrop-filter: var(--g-blur);
   }
 }
 [data-look="glass"] [data-slot="card"] {
