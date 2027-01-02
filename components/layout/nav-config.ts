@@ -56,8 +56,8 @@ export const ROLE_MODULES: Record<UserRole, NavItem[]> = {
   ],
   // The CEO sees every screen and may edit and approve everything (owner, 2026-11-01).
   ceo: [
+    // Dashboard and Analytics are one screen for the CEO (owner, 2027-01-02)
     { id: "dashboard", label: "module.dashboard", icon: LayoutDashboard },
-    { id: "analytics", label: "module.analytics", icon: BarChart3 },
     { id: "ceo-chat", label: "module.ceo-chat", icon: Sparkles },
     { id: "hr-management", label: "module.hr-management", icon: UserCog },
     { id: "suppliers", label: "module.suppliers", icon: Building2 },

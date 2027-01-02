@@ -6,6 +6,7 @@ import { Sidebar } from "@/components/layout/sidebar"
 import { Header } from "@/components/layout/header"
 import { MobileTabs } from "@/components/layout/mobile-tabs"
 import { GlassScreens, GlassSections } from "@/components/layout/glass-nav"
+import { CeoDashboardScreen } from "@/components/dashboard/ceo-dashboard"
 import { cn } from "@/lib/utils"
 import { usePendingCounts } from "@/components/layout/use-pending-counts"
 import { isGlass, useLook } from "@/lib/look"
@@ -212,6 +213,8 @@ export function Dashboard({ user: account, onLogout }: DashboardProps) {
         // only the accountant's menu lists it; anyone else who reaches it falls back to their own first screen
         return roles.includes("accountant") ? <AccountantHome userName={account.name} onNavigate={(id) => setActiveModule(id as ModuleType)} onOpenMenu={() => setMobileSidebarOpen(true)} /> : <FinancialDashboard user={user} />
       case "analytics":
+        // the CEO's Analytics is now part of the Dashboard (owner, 2027-01-02); an old "analytics" in the history opens it
+        if (user.role === "ceo") return <CeoDashboardScreen onNavigate={(id) => setActiveModule(id as ModuleType)} />
         return <AnalyticsDashboard userRole={user.role} />
 case "po-requests":
   return <PORequestModule userRole={user.role} />
@@ -306,6 +309,8 @@ case "po-requests":
         }
         // the maintenance role has one screen and no dashboard
         if (user.role === "maintenance") return <MaintenanceQuickInvoiceModule />
+        // the CEO's Dashboard and Analytics in one screen (owner, 2027-01-02); other roles keep their own dashboard
+        if (user.role === "ceo") return <CeoDashboardScreen onNavigate={(id) => setActiveModule(id as ModuleType)} />
         return <FinancialDashboard user={user} />
     }
   }

@@ -196,6 +196,41 @@
   }
 }
 
+/* CEO Dashboard chart colours (components/dashboard/ceo-dashboard.tsx), by role. The four series colours are the
+   validated colour-blind-safe order (blue, orange, aqua, yellow), light steps on light cards and dark steps on the
+   dark look; lateness uses the fixed status colours, always with an icon and words. --dash-f* is the quotation →
+   cash ramp (one hue, strongest first). */
+:root {
+  --dash-1: #257de0;
+  --dash-2: #f47230;
+  --dash-3: #00b894;
+  --dash-4: #f2a600;
+  --dash-unknown: #b8bdc4;
+  --dash-good: #0aac23;
+  --dash-warn: #fbb315;
+  --dash-serious: #f18a59;
+  --dash-critical: #dc3c3d;
+  --dash-grid: rgba(20, 30, 40, 0.08);
+  --dash-f1: #0f4a96;
+  --dash-f2: #1b64be;
+  --dash-f3: #257de0;
+  --dash-f4: #519ced;
+  --dash-f5: #84b9f3;
+}
+.dark {
+  --dash-1: #338ced;
+  --dash-2: #e76624;
+  --dash-3: #00a888;
+  --dash-4: #d28e05;
+  --dash-unknown: #5b5f66;
+  --dash-grid: rgba(255, 255, 255, 0.08);
+  --dash-f1: #84b9f3;
+  --dash-f2: #6aabf1;
+  --dash-f3: #338ced;
+  --dash-f4: #2370cd;
+  --dash-f5: #1757ac;
+}
+
 /* ---------------------------------------------------------------------------------------------------------------
    Glass look (lib/look.ts): only under <html data-look="glass">, so the classic look is untouched. Light first.
    Colours remap the existing tokens; popovers and the page colour stay opaque (menus, sticky headers). The accent
