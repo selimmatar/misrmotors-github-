@@ -265,7 +265,7 @@
 [data-look="glass"] {
   --background: #f3f5ef;
   --foreground: #15171a;
-  --card: rgba(255, 255, 255, 0.42);
+  --card: rgba(255, 255, 255, 0.3);
   --card-foreground: #15171a;
   --popover: #ffffff;
   --popover-foreground: #15171a;
@@ -296,10 +296,10 @@
   --g-on-accent: #ffffff;
   --g-glow: rgba(255, 255, 255, 0.9);
   /* the glass itself (the design's values, made more see-through at the owner's request, 2027-01-02) */
-  --g-a: rgba(255, 255, 255, 0.34);
-  --g-b: rgba(255, 255, 255, 0.08);
-  --g-sheen: rgba(255, 255, 255, 0.36);
-  --g-blur: blur(24px) saturate(200%);
+  --g-a: rgba(255, 255, 255, 0.24);
+  --g-b: rgba(255, 255, 255, 0.04);
+  --g-sheen: rgba(255, 255, 255, 0.28);
+  --g-blur: blur(18px) saturate(190%);
   --g-edge: rgba(255, 255, 255, 0.85);
   --g-hi: #ffffff;
   --g-inner: rgba(20, 30, 20, 0.03);
@@ -308,7 +308,7 @@
   --g-tab-text: #3b413c;
   --g-page:
     radial-gradient(46% 52% at 4% 0%, var(--g-glow), transparent 72%),
-    radial-gradient(40% 46% at 100% 28%, rgba(236, 138, 105, 0.62), transparent 72%),
+    radial-gradient(40% 46% at 100% 28%, rgba(246, 196, 150, 0.5), transparent 72%),
     radial-gradient(52% 46% at 30% 100%, rgba(111, 152, 230, 0.62), transparent 72%),
     radial-gradient(34% 34% at 78% 88%, rgba(69, 191, 164, 0.42), transparent 72%),
     radial-gradient(38% 30% at 56% 46%, rgba(178, 150, 236, 0.34), transparent 72%),
@@ -318,7 +318,7 @@
 .dark[data-look="glass"] {
   --background: #161712;
   --foreground: #f2f4ef;
-  --card: rgba(255, 255, 255, 0.05);
+  --card: rgba(255, 255, 255, 0.04);
   --card-foreground: #f2f4ef;
   --popover: #1f201b;
   --popover-foreground: #f2f4ef;
@@ -348,9 +348,9 @@
   --g-accent-hover: #ffffff;
   --g-on-accent: #141612;
   --g-glow: rgba(255, 255, 255, 0.12);
-  --g-a: rgba(255, 255, 255, 0.06);
-  --g-b: rgba(12, 12, 10, 0.14);
-  --g-sheen: rgba(255, 255, 255, 0.1);
+  --g-a: rgba(255, 255, 255, 0.045);
+  --g-b: rgba(12, 12, 10, 0.08);
+  --g-sheen: rgba(255, 255, 255, 0.08);
   --g-edge: rgba(255, 255, 255, 0.12);
   --g-hi: rgba(255, 255, 255, 0.4);
   --g-inner: rgba(255, 255, 255, 0.03);
@@ -359,12 +359,12 @@
   --g-tab-text: #cdd1c8;
   --g-page:
     radial-gradient(42% 50% at 4% 0%, var(--g-glow), transparent 72%),
-    radial-gradient(40% 46% at 100% 30%, rgba(239, 154, 125, 0.22), transparent 72%),
+    radial-gradient(40% 46% at 100% 30%, rgba(232, 192, 150, 0.13), transparent 72%),
     radial-gradient(50% 46% at 32% 100%, rgba(143, 180, 240, 0.22), transparent 72%),
     radial-gradient(36% 30% at 58% 48%, rgba(150, 120, 220, 0.16), transparent 72%),
     radial-gradient(120% 90% at 12% 0%, #34363b 0%, transparent 55%),
-    radial-gradient(90% 80% at 100% 100%, #3d2b1d 0%, transparent 60%),
-    linear-gradient(160deg, #1f2024 0%, #121314 50%, #1c1712 100%);
+    radial-gradient(90% 80% at 100% 100%, #2e2a23 0%, transparent 60%),
+    linear-gradient(160deg, #1f2024 0%, #121314 50%, #191815 100%);
 }
 [data-look="glass"] body {
   /* colour behind the glass; the page itself does not scroll (the screen scrolls inside), so it stays put */
