@@ -143,6 +143,7 @@ function Chips({ label, items, value, onChange, grid, scroll }: { label: string;
           key={i.key}
           type="button"
           aria-pressed={i.key === value}
+          data-accent={i.key === value ? "" : undefined}
           onClick={() => onChange(i.key)}
           className={cn(
             "flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-xs leading-tight transition-colors max-md:min-h-11 sm:text-sm",

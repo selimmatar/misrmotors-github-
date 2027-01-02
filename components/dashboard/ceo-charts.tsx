@@ -67,18 +67,18 @@ export function MiniRing({ value, color, size = 56, label }: { value: number; co
 }
 
 /** a ring chart with the total in the middle */
-export function Donut({ parts, size = 168, center, label }: { parts: { value: number; color: string; label: string }[]; size?: number; center: ReactNode; label: string }) {
+export function Donut({ parts, size = 168, center, label, shares = true }: { parts: { value: number; color: string; label: string }[]; size?: number; center: ReactNode; label: string; shares?: boolean }) {
   const stroke = Math.round(size * 0.13)
   const r = size / 2 - stroke / 2 - 2
   const arcs = ringArcs(parts.map((p) => p.value), r, 4)
   return (
-    <div className="relative shrink-0" style={{ width: size, height: size }} role="img" aria-label={`${label}: ${parts.map((p, i) => `${p.label} ${wholeMoney(p.value)} (${arcs[i].share}%)`).join(", ")}`}>
+    <div className="relative shrink-0" style={{ width: size, height: size }} role="img" aria-label={`${label}: ${parts.map((p, i) => `${p.label} ${wholeMoney(p.value)}${shares ? ` (${arcs[i].share}%)` : ""}`).join(", ")}`}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--muted)" strokeWidth={stroke} />
         {arcs.map((a, i) =>
           a.value > 0 ? (
             <circle key={parts[i].label} className="dash-arc" cx={size / 2} cy={size / 2} r={r} fill="none" stroke={parts[i].color} strokeWidth={stroke} strokeDasharray={a.dash} strokeDashoffset={a.offset} transform={`rotate(-90 ${size / 2} ${size / 2})`}>
-              <title>{`${parts[i].label}: ${wholeMoney(a.value)} (${a.share}%)`}</title>
+              <title>{`${parts[i].label}: ${wholeMoney(a.value)}${shares ? ` (${a.share}%)` : ""}`}</title>
             </circle>
           ) : null,
         )}
@@ -89,7 +89,7 @@ export function Donut({ parts, size = 168, center, label }: { parts: { value: nu
 }
 
 /** a donut's legend as rows: colour, name, amount and share */
-export function PartRows({ parts }: { parts: { value: number; color: string; label: string; icon?: ReactNode }[] }) {
+export function PartRows({ parts, shares = true }: { parts: { value: number; color: string; label: string; icon?: ReactNode }[]; shares?: boolean }) {
   const total = parts.reduce((s, p) => s + p.value, 0)
   return (
     <ul className="flex min-w-0 flex-1 flex-col gap-2.5">
@@ -101,7 +101,7 @@ export function PartRows({ parts }: { parts: { value: number; color: string; lab
           <b className="tabular-nums" dir="ltr">
             {wholeMoney(p.value)}
           </b>
-          <span className="w-12 text-end text-xs tabular-nums text-muted-foreground" dir="ltr">{`${share(p.value, total)}%`}</span>
+          {shares && <span className="w-12 text-end text-xs tabular-nums text-muted-foreground" dir="ltr">{`${share(p.value, total)}%`}</span>}
         </li>
       ))}
     </ul>
@@ -227,6 +227,7 @@ export function MoneySplit({ data, t, className }: { data: CeoDashboard; t: T; c
     { label: t("dash.profit-part"), value: Math.max(0, sum(data.profit.profit)), color: COLOR.profit },
     { label: t("dash.cost-pending"), value: sum(data.profit.unknown), color: COLOR.unknown },
   ].filter((p, i) => i < 2 || p.value > 0)
+  const unknown = parts.length > 2
   return (
     <Panel title={t("dash.split")} note={t("dash.split-note")} className={className}>
       {data.sales.now === 0 ? (
@@ -235,6 +236,7 @@ export function MoneySplit({ data, t, className }: { data: CeoDashboard; t: T; c
         <div className="flex flex-col items-center gap-5 sm:flex-row lg:flex-col">
           <Donut
             parts={parts}
+            shares={!unknown}
             label={t("dash.split")}
             center={
               <>
@@ -245,7 +247,7 @@ export function MoneySplit({ data, t, className }: { data: CeoDashboard; t: T; c
               </>
             }
           />
-          <PartRows parts={parts} />
+          <PartRows parts={parts} shares={!unknown} />
         </div>
       )}
     </Panel>
@@ -312,7 +314,7 @@ export function CashFlow({ data, t, lang, className }: { data: CeoDashboard; t: 
               <g key={v}>
                 <line x1={LEFT} x2={W} y1={y(v)} y2={y(v)} stroke={v === 0 ? "var(--muted-foreground)" : "var(--dash-grid)"} strokeOpacity={v === 0 ? 0.6 : 1} />
                 <text x={LEFT - 6} y={y(v) + 4} textAnchor="end" fontSize={12} fill="var(--muted-foreground)">
-                  {shortMoney(Math.abs(v))}
+                  {`${v < 0 ? "-" : ""}${shortMoney(Math.abs(v))}`}
                 </text>
               </g>
             ))}
@@ -525,17 +527,42 @@ export function PaymentTimeline({ data, t, lang, className, today }: { data: Ceo
   const [box, g] = useGeo()
   const [table, setTable] = useState(false)
   const W = g.W
-  const H = 200
-  const lateW = 64
-  const plotW = W - lateW - 16
-  const mid = H / 2
+  const lateW = 72
+  const plotW = W - lateW - 24
   const items = data.coming.map((c) => ({ ...c, days: daysBetween(today, c.date) }))
-  const maxAmount = Math.max(...items.map((c) => c.amount), 1)
-  const x = (d: number) => (d < 0 ? lateW / 2 + Math.max(-lateW / 2 + 8, d * 0.6) : lateW + 8 + (Math.min(30, d) / 30) * plotW)
+  // everything late sits in one circle per side (to receive / to pay), with how many and how much
+  const late = (["in", "out"] as const)
+    .map((kind) => {
+      const list = items.filter((c) => c.kind === kind && c.days < 0)
+      return { kind, count: list.length, amount: list.reduce((s, c) => s + c.amount, 0) }
+    })
+    .filter((l) => l.count > 0)
+  const soon = items.filter((c) => c.days >= 0)
+  const maxAmount = Math.max(...soon.map((c) => c.amount), ...late.map((l) => l.amount), 1)
+  const x = (d: number) => lateW + 16 + (Math.min(30, d) / 30) * plotW
   const r = (a: number) => 6 + 14 * Math.sqrt(a / maxAmount)
+  // circles on the same day and side stack away from the line
+  const dots: { key: string; kind: "in" | "out"; cx: number; r: number; off: number; amount: number; title: string }[] = []
+  const reach = { in: 0, out: 0 }
+  const stack = new Map<string, number>()
+  for (const l of late) {
+    const rr = r(l.amount)
+    dots.push({ key: `late-${l.kind}`, kind: l.kind, cx: lateW / 2, r: rr, off: 14 + rr, amount: l.amount, title: `${t("dash.late")} · ${fill(t("dash.invoices"), { n: l.count })} · ${wholeMoney(l.amount)}` })
+    reach[l.kind] = Math.max(reach[l.kind], 14 + 2 * rr)
+  }
+  for (const c of [...soon].sort((p, q) => q.amount - p.amount)) {
+    const k = `${c.kind}${Math.min(30, c.days)}`
+    const at = stack.get(k) ?? 14
+    const rr = r(c.amount)
+    dots.push({ key: `${c.kind}-${c.number}`, kind: c.kind, cx: x(c.days), r: rr, off: at + rr, amount: c.amount, title: `${c.name} · ${c.number} · ${wholeMoney(c.amount)} · ${c.date}` })
+    stack.set(k, at + 2 * rr + 4)
+    reach[c.kind] = Math.max(reach[c.kind], at + 2 * rr)
+  }
+  const mid = 20 + Math.max(reach.in, 40)
+  const H = mid + Math.max(reach.out, 40) + 26
   const inTotal = items.filter((c) => c.kind === "in").reduce((s, c) => s + c.amount, 0)
   const outTotal = items.filter((c) => c.kind === "out").reduce((s, c) => s + c.amount, 0)
-  const top3 = new Set([...items].sort((a, b) => b.amount - a.amount).slice(0, 3).map((c) => `${c.kind}${c.number}`))
+  const top3 = new Set([...dots].sort((p, q) => q.amount - p.amount).slice(0, 4).map((d) => d.key))
   const when = (s: string) => new Date(`${s}T00:00:00Z`).toLocaleString(lang === "ar" ? "ar-EG-u-nu-latn" : "en-GB", { day: "numeric", month: "short", timeZone: "UTC" })
   return (
     <Panel title={t("dash.coming")} note={t("dash.coming-note")} className={className} action={<TableSwitch table={table} onChange={setTable} t={t} />}>
@@ -576,8 +603,8 @@ export function PaymentTimeline({ data, t, lang, className, today }: { data: Ceo
       ) : (
         <div ref={box} dir="ltr">
           <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block max-w-full" role="img" aria-label={`${t("dash.coming")}: ${t("dash.in")} EGP ${wholeMoney(inTotal)}, ${t("dash.out")} EGP ${wholeMoney(outTotal)}`}>
-            <rect x={0} y={16} width={lateW} height={H - 32} rx={12} fill="color-mix(in oklab, var(--dash-critical) 10%, transparent)" />
-            <text x={lateW / 2} y={30} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--dash-critical)">
+            <rect x={0} y={4} width={lateW} height={H - 30} rx={12} fill="color-mix(in oklab, var(--dash-critical) 10%, transparent)" />
+            <text x={lateW / 2} y={H - 8} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--dash-critical)">
               {t("dash.late")}
             </text>
             <line x1={lateW + 8} x2={W - 8} y1={mid} y2={mid} stroke="var(--muted-foreground)" strokeOpacity={0.5} />
@@ -586,26 +613,24 @@ export function PaymentTimeline({ data, t, lang, className, today }: { data: Ceo
               return (
                 <g key={d}>
                   <line x1={x(d)} x2={x(d)} y1={mid - 4} y2={mid + 4} stroke="var(--muted-foreground)" strokeOpacity={0.6} />
-                  <text x={x(d)} y={H - 4} textAnchor="middle" fontSize={11} fill="var(--muted-foreground)">
+                  <text x={x(d)} y={H - 8} textAnchor="middle" fontSize={11} fill="var(--muted-foreground)">
                     {d === 0 ? t("dash.today") : when(date)}
                   </text>
                 </g>
               )
             })}
-            {items.map((c) => {
-              const cx = x(c.days)
-              const rr = r(c.amount)
-              const cy = c.kind === "in" ? mid - 12 - rr : mid + 12 + rr
-              const label = top3.has(`${c.kind}${c.number}`)
+            {dots.map((d) => {
+              const cy = d.kind === "in" ? mid - d.off : mid + d.off
+              const color = d.kind === "in" ? COLOR.in : COLOR.out
               return (
-                <g key={`${c.kind}-${c.number}`}>
-                  <line x1={cx} x2={cx} y1={mid} y2={cy} stroke={c.kind === "in" ? COLOR.in : COLOR.out} strokeOpacity={0.6} />
-                  <circle cx={cx} cy={cy} r={rr} fill={c.kind === "in" ? COLOR.in : COLOR.out} fillOpacity={0.85} stroke="var(--background)" strokeWidth={2}>
-                    <title>{`${c.name} · ${c.number} · ${wholeMoney(c.amount)} · ${c.days < 0 ? t("dash.late") : when(c.date)}`}</title>
+                <g key={d.key}>
+                  <line x1={d.cx} x2={d.cx} y1={mid} y2={cy} stroke={color} strokeOpacity={0.6} />
+                  <circle cx={d.cx} cy={cy} r={d.r} fill={color} fillOpacity={0.85} stroke="var(--background)" strokeWidth={2}>
+                    <title>{d.title}</title>
                   </circle>
-                  {label && (
-                    <text x={cx} y={c.kind === "in" ? cy - rr - 4 : cy + rr + 12} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--foreground)">
-                      {shortMoney(c.amount)}
+                  {top3.has(d.key) && (
+                    <text x={d.cx} y={d.kind === "in" ? cy - d.r - 4 : cy + d.r + 12} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--foreground)">
+                      {shortMoney(d.amount)}
                     </text>
                   )}
                 </g>

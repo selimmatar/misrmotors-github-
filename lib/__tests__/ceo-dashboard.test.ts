@@ -107,13 +107,26 @@ test("the CEO has one Dashboard (no separate Analytics); other roles keep theirs
   assert.match(dash, /return <FinancialDashboard user=\{user\} \/>/)
 })
 
+const CEO_FILES = ["ceo-dashboard.tsx", "ceo-charts.tsx", "ceo-sections.tsx", "ceo-parts.tsx"].map((f) => `components/dashboard/${f}`)
+
+test("every screen the Dashboard opens is a real screen", () => {
+  const types = read("components/dashboard/dashboard.tsx")
+  const union = types.slice(types.indexOf("type ModuleType ="), types.indexOf("\n\n", types.indexOf("type ModuleType =")))
+  const ids = new Set(CEO_FILES.map(read).flatMap((src) => [...src.matchAll(/(?:go: |go=|onNavigate\()"([a-z-]+)"/g)].map((m) => m[1])))
+  assert.ok(ids.size >= 8, `found ${ids.size}`)
+  const unknown = [...ids].filter((id) => !union.includes(`"${id}"`))
+  assert.deepEqual(unknown, [])
+})
+
 test("every dash.* wording exists in English and Arabic", () => {
   const i18n = read("lib/i18n-context.tsx")
   const at = i18n.indexOf("\n  ar: {")
   const en = i18n.slice(0, at)
   const ar = i18n.slice(at)
-  const src = read("components/dashboard/ceo-dashboard.tsx")
+  const src = CEO_FILES.map(read).join("\n")
   const keys = new Set([...src.matchAll(/t\("(dash\.[a-z0-9.-]+)"\)/g)].map((m) => m[1]))
+  for (const k of ["overview", "sales", "stock", "suppliers", "smart"]) keys.add(`dash.section.${k}`)
+  for (const k of ["demand", "pricing", "churn"]) keys.add(`dash.ai.${k}`), keys.add(`dash.ai.${k}-note`)
   for (const p of ["this-month", "last-month", "3-months", "12-months"]) keys.add(`dash.period.${p}`)
   for (const k of ["notDue", "late30", "late60", "lateMore"]) keys.add(`dash.aging.${k}`)
   for (const k of ["quotations", "won", "delivered", "invoiced", "paid"]) keys.add(`dash.chain.${k}`)
