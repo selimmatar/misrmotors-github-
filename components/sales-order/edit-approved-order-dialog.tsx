@@ -39,7 +39,7 @@ import { fill } from "@/lib/i18n-format"
 import { ProductSearchCombobox } from "@/components/product-search-combobox"
 import { DiscountFields, calculateDiscount, type DiscountType } from "@/components/discount"
 import { DeliveryFields } from "@/components/delivery/delivery-fields"
-import { NO_DELIVERY, amountInPrices, deliveryFields, rescalePrices, type DeliveryChoice } from "@/lib/delivery-cost"
+import { NO_DELIVERY, basePrices, deliveryFields, pricesToSave, type DeliveryChoice } from "@/lib/delivery-cost"
 import { PaymentTypeSelector, InstallmentFields } from "@/components/payment"
 import { Checkbox } from "@/components/ui/checkbox"
 import { isSinglePayment } from "@/lib/payment-type"
@@ -93,8 +93,18 @@ export function EditApprovedOrderDialog({ order, onOpenChange, onSaved }: EditAp
   // the single payment's due date as the window opened: sent only when changed (or the payment type changed)
   const [startDueDate] = useState(String((order.paymentDetails as any)?.dueDate || ""))
 
+  // Delivery (lib/delivery-cost.ts): the window shows and edits prices without the delivery and spreads it in when saved
+  // (pricesToSave). Once the order has delivery permits the prices are left exactly as saved and the delivery is locked
+  // (the real cost goes on each permit).
+  const [start] = useState(() => {
+    const choice: DeliveryChoice = order.delivery ?? NO_DELIVERY
+    const locked = (((order as any).deliveryPermits?.length as number) || 0) > 0
+    const stored = (order.items || []).map((i: any) => ({ quantity: i.quantity || 0, unitPrice: i.unitPrice || 0 }))
+    const base = locked ? stored.map((l) => l.unitPrice) : basePrices(stored, choice)
+    return { choice, locked, stored: stored.map((l) => l.unitPrice), base: stored.map((l, k) => ({ quantity: l.quantity, unitPrice: base[k] })) }
+  })
   const [items, setItems] = useState<EditItem[]>(() =>
-    (order.items || []).map((item: any) => ({
+    (order.items || []).map((item: any, k: number) => ({
       key: nextRowKey(),
       id: item.id,
       itemType: item.itemType === "outsourced" || item.item_type === "outsourced" ? "outsourced" : "stock",
@@ -105,7 +115,7 @@ export function EditApprovedOrderDialog({ order, onOpenChange, onSaved }: EditAp
       supplierId: item.supplierId || "",
       supplierName: item.supplierName || "",
       quantity: item.quantity || 0,
-      unitPrice: item.unitPrice || 0,
+      unitPrice: start.base[k]?.unitPrice ?? (item.unitPrice || 0),
       onDeliveryPermit: !!item.onDeliveryPermit,
       deliveredQuantity: item.deliveredQuantity || 0,
       returnedQuantity: item.returnedQuantity || 0,
@@ -116,21 +126,17 @@ export function EditApprovedOrderDialog({ order, onOpenChange, onSaved }: EditAp
   // not erased) and the replacement is added as a new line.
   const hasDeliveryHistory = ((order as any).deliveryPermits?.length || 0) > 0
 
-  // Delivery (lib/delivery-cost.ts). The saved prices already carry the amount when it goes into them, so a change moves
-  // every price by the same factor. Locked once the order has delivery permits (the real cost goes on each permit).
-  const startDelivery: DeliveryChoice = order.delivery ?? NO_DELIVERY
+  const startDelivery = start.choice
   const [delivery, setDelivery] = useState<DeliveryChoice>(startDelivery)
   const changeDelivery = (next: DeliveryChoice) => {
-    if (hasDeliveryHistory) return
-    const from = amountInPrices(delivery)
-    const to = amountInPrices(next)
-    if (from !== to)
-      setItems((prev) => {
-        const prices = rescalePrices(prev.map((i) => ({ quantity: i.quantity, unitPrice: i.unitPrice })), from, to)
-        return prev.map((item, k) => ({ ...item, unitPrice: prices[k] }))
-      })
-    setDelivery(next)
+    if (!hasDeliveryHistory) setDelivery(next)
   }
+  // the price each line is saved (and printed) with
+  const savedPrices = useMemo(
+    () => (start.locked ? items.map((i) => i.unitPrice) : pricesToSave(items.map((i) => ({ quantity: i.quantity, unitPrice: i.unitPrice })), delivery, start)),
+    [items, delivery, start],
+  )
+  const linePrice = (k: number) => savedPrices[k] ?? items[k]?.unitPrice ?? 0
   const [discountType, setDiscountType] = useState<DiscountType>((order.discountType as DiscountType) || "none")
   const [discountValue, setDiscountValue] = useState<number>(order.discountValue || 0)
 
@@ -293,7 +299,8 @@ export function EditApprovedOrderDialog({ order, onOpenChange, onSaved }: EditAp
   // Matches the same 14% VAT applied when the order was first created (sales-order-module.tsx):
   // subtotal is post-discount/pre-VAT, and total/netTotal includes VAT on top of that.
   const VAT_RATE = 0.14
-  const subtotal = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0)
+  const baseSubtotal = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0)
+  const subtotal = items.reduce((sum, item, k) => sum + item.quantity * linePrice(k), 0)
   const { discountAmount, netTotal: subtotalAfterDiscount } = calculateDiscount(subtotal, discountType, discountValue)
   const vatAmount = subtotalAfterDiscount * VAT_RATE
   const netTotal = subtotalAfterDiscount + vatAmount
@@ -344,14 +351,14 @@ export function EditApprovedOrderDialog({ order, onOpenChange, onSaved }: EditAp
         : "prepaid"
 
     // each saved line goes back with its so_item_id, so the server changes it in place (purchase orders point at it)
-    const payloadItems = items.map((item) => ({
+    const payloadItems = items.map((item, k) => ({
       id: item.id,
       so_item_id: item.id || undefined,
       productId: item.itemType === "stock" ? item.productId : "",
       productName: item.itemType === "stock" ? item.productName : item.productName,
       quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      total: item.quantity * item.unitPrice,
+      unitPrice: linePrice(k),
+      total: item.quantity * linePrice(k),
       itemCategory: item.itemCategory,
       itemType: item.itemType,
       outsourced_unit: item.outsourcedUnit,
@@ -441,8 +448,8 @@ export function EditApprovedOrderDialog({ order, onOpenChange, onSaved }: EditAp
 
     const itemsHtml = items
       .map((item, idx) => {
-        const unitPrice = item.unitPrice || 0
-        const itemTotal = item.quantity * item.unitPrice
+        const unitPrice = linePrice(idx)
+        const itemTotal = item.quantity * unitPrice
         return `
         <tr>
           <td class="center">${idx + 1}</td>
@@ -928,7 +935,7 @@ ${renderTotalsBlock(printTotals)}
             <DeliveryFields
               value={delivery}
               onChange={changeDelivery}
-              itemsValue={Math.max(0, subtotal - amountInPrices(delivery))}
+              itemsValue={baseSubtotal}
               disabled={hasDeliveryHistory}
             />
             {hasDeliveryHistory && <p className="text-xs text-muted-foreground">{t("delivery.locked-after-permit")}</p>}

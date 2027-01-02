@@ -11,11 +11,13 @@ import { call, useDb } from "./route-harness"
 import {
   NO_DELIVERY,
   amountInPrices,
+  basePrices,
   choiceFromRow,
   cleanDelivery,
   cleanZones,
   deliveryCostForProfit,
   deliveryFields,
+  pricesToSave,
   rescalePrices,
   spreadPrices,
   spreadShare,
@@ -162,6 +164,16 @@ test("DC6. the sales order's Edit window changes the delivery (own keys); other 
   assert.equal(r.status, 200)
   assert.equal(db.tables.sales_orders[0].delivery_zone_id, null)
   assert.equal((await put({ delivery_zone_id: 1, delivery_cost: "lots" })).status, 400)
+  // once the order has a delivery permit the delivery is locked; sending it unchanged is fine
+  db.tables.sales_orders[0].delivery_zone_id = 1
+  db.tables.sales_orders[0].delivery_cost = 300
+  db.tables.delivery_permits.push({ permit_id: 1, permit_no: "DP-1", sales_order_id: 1, status: "PRINTED" })
+  r = await put({ delivery_zone_id: 2, delivery_cost: 450, delivery_in_prices: false })
+  assert.equal(r.status, 409)
+  assert.equal((await r.json()).code, "DELIVERY_LOCKED")
+  assert.equal(db.tables.sales_orders[0].delivery_zone_id, 1)
+  r = await put({ delivery_zone_id: 1, delivery_cost: 300, delivery_in_prices: false, notes: "ok" })
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()))
   // the Edit window sends its own key; the shared save function passes it on, and never from a plain copy of the order
   const ctx = src("lib/app-context.tsx")
   assert.match(ctx, /extended\.editDelivery !== undefined\) Object\.assign\(payload, extended\.editDelivery\)/)
@@ -273,10 +285,38 @@ test("DC9. screens: the approval window and the quotation screen save the delive
   const approve = src("components/sales-quotation/approve-convert-quotation-dialog.tsx")
   assert.match(approve, /<DeliveryFields/)
   assert.match(approve, /delivery_in_prices: delivery\.zoneId !== null && delivery\.inPrices/)
-  assert.match(approve, /rescalePrices\(/)
   assert.match(src("components/modules/approve-sales-quotations-module.tsx"), /canEditZones=\{userRole === "ceo" \|\| userRole === "admin"\}/)
   assert.match(src("components/modules/sales-quotation-module.tsx"), /unit_price: linePrice\(index\)/)
   for (const f of ["lib/so-print-html.ts", "app/api/quotations/generate/route.ts", "app/api/delivery-permits/pdf/route.ts", "app/api/invoices/ar/[id]/pdf/route.ts"]) {
     assert.doesNotMatch(src(f), /delivery_cost|actual_delivery_cost/, f)
+  }
+})
+
+test("DC10. the windows edit prices without the delivery; a removed line or a new quantity keeps the whole amount in the prices", () => {
+  const choice = { zoneId: 1, amount: 500, inPrices: true }
+  // saved: 2 × 1,100 and 1 × 3,300 carry 500 on 5,000 of goods
+  const stored = [
+    { quantity: 2, unitPrice: 1100 },
+    { quantity: 1, unitPrice: 3300 },
+  ]
+  const base = basePrices(stored, choice)
+  assert.deepEqual(base, [1000, 3000])
+  const start = { base: stored.map((l, k) => ({ quantity: l.quantity, unitPrice: base[k] })), stored: stored.map((l) => l.unitPrice), choice }
+  // nothing changed: the stored prices go back as they were
+  assert.deepEqual(pricesToSave(start.base, choice, start), [1100, 3300])
+  // the customer approved only the second line: it now carries the whole 500
+  const one = pricesToSave([{ quantity: 1, unitPrice: 3000 }], choice, start)
+  assert.deepEqual(one, [3500])
+  // a new quantity: 1 × 1,000 + 1 × 3,000 = 4,000, plus 500
+  const moved = pricesToSave([{ quantity: 1, unitPrice: 1000 }, { quantity: 1, unitPrice: 3000 }], choice, start)
+  assert.equal(Math.round(moved.reduce((s, p) => s + p, 0) * 100) / 100, 4500)
+  // the switch off: plain prices
+  assert.deepEqual(pricesToSave(start.base, { ...choice, inPrices: false }, start), [1000, 3000])
+  // not in the prices: base = stored
+  assert.deepEqual(basePrices(stored, { ...choice, inPrices: false }), [1100, 3300])
+  // both windows save through it
+  for (const f of ["components/sales-quotation/approve-convert-quotation-dialog.tsx", "components/sales-order/edit-approved-order-dialog.tsx"]) {
+    assert.match(src(f), /pricesToSave\(/, f)
+    assert.match(src(f), /basePrices\(/, f)
   }
 })

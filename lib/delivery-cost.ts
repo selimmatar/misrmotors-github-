@@ -75,6 +75,28 @@ export function rescalePrices(lines: { quantity: number; unitPrice: number }[], 
   return lines.map((l) => round2((Number(l.unitPrice) || 0) * factor))
 }
 
+type PriceLine = { quantity: number; unitPrice: number }
+
+/** Saved prices with the delivery taken out: what the approval / Edit windows show and edit (lib/delivery-cost.ts). */
+export const basePrices = (stored: PriceLine[], choice: DeliveryChoice) => rescalePrices(stored, amountInPrices(choice), 0)
+
+/**
+ * The prices a window saves: the stored ones while no line and no delivery amount changed (so a save of other fields
+ * never moves a price by rounding), else the base prices with the delivery spread in by value. A removed line or a new
+ * quantity therefore keeps the whole delivery amount in the prices.
+ */
+export function pricesToSave(
+  base: PriceLine[],
+  choice: DeliveryChoice,
+  start: { base: PriceLine[]; stored: number[]; choice: DeliveryChoice },
+): number[] {
+  const same =
+    amountInPrices(choice) === amountInPrices(start.choice) &&
+    base.length === start.base.length &&
+    base.every((l, k) => Number(l.quantity) === Number(start.base[k].quantity) && Number(l.unitPrice) === Number(start.base[k].unitPrice))
+  return same ? [...start.stored] : spreadPrices(base, amountInPrices(choice))
+}
+
 /** Prices with the delivery amount spread into them (from prices that carry none). */
 export const spreadPrices = (lines: { quantity: number; unitPrice: number }[], amount: number) => rescalePrices(lines, 0, amount)
 

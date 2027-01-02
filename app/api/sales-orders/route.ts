@@ -787,7 +787,22 @@ export async function PUT(request: Request) {
     // of them leaves the saved ones alone). The prices the window sends already carry the amount when it goes into them.
     const delivery = cleanDelivery(updates)
     if (!delivery.ok) return NextResponse.json({ error: delivery.error }, { status: 400 })
-    if (delivery.fields) Object.assign(dbUpdates, delivery.fields)
+    if (delivery.fields) {
+      // locked once the order has delivery permits (the real cost goes on each permit): an unchanged choice is fine
+      const deliverySoId = typeof finalId === "string" ? parseInt(finalId, 10) : finalId
+      const { data: permitRows } = await supabase.from("delivery_permits").select("permit_id").eq("sales_order_id", deliverySoId).limit(1)
+      if ((permitRows || []).length > 0) {
+        const { data: current } = await supabase.from("sales_orders").select("delivery_zone_id, delivery_cost, delivery_in_prices").eq("so_id", deliverySoId).maybeSingle()
+        const now = choiceFromRow(current)
+        const asked = choiceFromRow(delivery.fields)
+        if (now.zoneId !== asked.zoneId || (now.amount ?? 0) !== (asked.amount ?? 0) || now.inPrices !== asked.inPrices)
+          return NextResponse.json(
+            { error: "This order already has delivery permits, so its delivery can't change. Enter the real cost on each permit.", code: "DELIVERY_LOCKED" },
+            { status: 409 },
+          )
+      }
+      Object.assign(dbUpdates, delivery.fields)
+    }
 
     // The payment due date of a single-payment order (cash / bank transfer / cheque), from the edit window when it was
     // changed there (its own key, never read from a copy of the order): invoices made later fall due on it

@@ -25,7 +25,7 @@ import { useAppContext } from "@/lib/app-context"
 import { ProductSearchCombobox } from "@/components/product-search-combobox"
 import { DiscountFields, calculateDiscount, type DiscountType } from "@/components/discount"
 import { DeliveryFields } from "@/components/delivery/delivery-fields"
-import { amountInPrices, choiceFromRow, rescalePrices, type DeliveryChoice } from "@/lib/delivery-cost"
+import { basePrices, choiceFromRow, pricesToSave, type DeliveryChoice } from "@/lib/delivery-cost"
 import { PaymentTypeSelector, InstallmentFields } from "@/components/payment"
 import { Checkbox } from "@/components/ui/checkbox"
 import type { PaymentType, PaymentDetails, ItemCategory } from "@/lib/types"
@@ -138,8 +138,16 @@ export function ApproveConvertQuotationDialog({ quotation, canEditZones = false,
   const [notes, setNotes] = useState(quotation.notes || "")
   const [addressedTo, setAddressedTo] = useState(quotation.addressed_to || "")
 
+  // Delivery (lib/delivery-cost.ts): the window shows and edits prices without the delivery; the amount is spread into
+  // them when saved (pricesToSave), so removing a line or changing a quantity keeps the whole amount in the prices.
+  const [start] = useState(() => {
+    const choice = choiceFromRow(quotation)
+    const stored = (quotation.items || []).map((i) => ({ quantity: i.quantity || 0, unitPrice: i.unit_price || 0 }))
+    const base = basePrices(stored, choice)
+    return { choice, stored: stored.map((l) => l.unitPrice), base: stored.map((l, k) => ({ quantity: l.quantity, unitPrice: base[k] })) }
+  })
   const [items, setItems] = useState<EditItem[]>(() =>
-    (quotation.items || []).map((item) => ({
+    (quotation.items || []).map((item, k) => ({
       key: nextRowKey(),
       id: item.id,
       itemType: item.item_type === "outsourced" ? "outsourced" : "stock",
@@ -150,9 +158,9 @@ export function ApproveConvertQuotationDialog({ quotation, canEditZones = false,
       supplierId: suppliers.find((s) => s.name === item.supplier_name)?.id || "",
       supplierName: item.supplier_name || "",
       quantity: item.quantity || 0,
-      unitPrice: item.unit_price || 0,
+      unitPrice: start.base[k]?.unitPrice ?? (item.unit_price || 0),
       unitCost: item.unit_cost ?? null,
-      markup: markupFrom(item.unit_cost, item.unit_price),
+      markup: markupFrom(item.unit_cost, start.base[k]?.unitPrice ?? item.unit_price),
       fromInventoryId: item.from_inventory_id ?? null,
       imageUrl: item.image_url ?? null,
       withProductPicture: false,
@@ -161,23 +169,13 @@ export function ApproveConvertQuotationDialog({ quotation, canEditZones = false,
   // Each stock line's product picture, for the "With picture" tick box (lib/quotations/line-picture.ts)
   const productPictures = useProductPictures(items.map((item) => (item.itemType === "stock" ? item.productId : null)))
 
-  // Delivery (lib/delivery-cost.ts). The saved prices already carry the amount when it goes into them, so a change moves
-  // every price by the same factor from the old amount to the new one.
-  const [delivery, setDelivery] = useState<DeliveryChoice>(() => choiceFromRow(quotation))
-  const changeDelivery = (next: DeliveryChoice) => {
-    const from = amountInPrices(delivery)
-    const to = amountInPrices(next)
-    if (from !== to)
-      setItems((prev) => {
-        const prices = rescalePrices(prev.map((i) => ({ quantity: i.quantity, unitPrice: i.unitPrice })), from, to)
-        return prev.map((item, k) => ({
-          ...item,
-          unitPrice: prices[k],
-          markup: item.itemType === "outsourced" && item.unitCost ? markupFrom(item.unitCost, prices[k]) : item.markup,
-        }))
-      })
-    setDelivery(next)
-  }
+  const [delivery, setDelivery] = useState<DeliveryChoice>(start.choice)
+  // the price each line is saved (and printed) with
+  const savedPrices = useMemo(
+    () => pricesToSave(items.map((i) => ({ quantity: i.quantity, unitPrice: i.unitPrice })), delivery, start),
+    [items, delivery, start],
+  )
+  const linePrice = (k: number) => savedPrices[k] ?? items[k]?.unitPrice ?? 0
   const [discountType, setDiscountType] = useState<DiscountType>((quotation.discount_type as DiscountType) || "none")
   const [discountValue, setDiscountValue] = useState<number>(quotation.discount_value || 0)
 
@@ -406,7 +404,8 @@ export function ApproveConvertQuotationDialog({ quotation, canEditZones = false,
 
   // Matches the 14% VAT applied everywhere else in the app.
   const VAT_RATE = 0.14
-  const subtotal = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0)
+  const baseSubtotal = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0)
+  const subtotal = items.reduce((sum, item, k) => sum + item.quantity * linePrice(k), 0)
   const { discountAmount, netTotal: subtotalAfterDiscount } = calculateDiscount(subtotal, discountType, discountValue)
   const vatAmount = subtotalAfterDiscount * VAT_RATE
   const netTotal = subtotalAfterDiscount + vatAmount
@@ -465,11 +464,11 @@ export function ApproveConvertQuotationDialog({ quotation, canEditZones = false,
     const signatureAtSave = currentSignature
     setPrinting(true)
     try {
-      const payloadItems = items.map((item) => ({
+      const payloadItems = items.map((item, k) => ({
         product_id: item.itemType === "stock" ? item.productId || null : null,
         product_name: item.productName,
         quantity: item.quantity,
-        unit_price: item.unitPrice,
+        unit_price: linePrice(k),
         unit_cost: item.itemType === "outsourced" ? item.unitCost ?? null : null,
         item_type: item.itemType === "stock" ? "inventory" : "outsourced",
         supplier_name: item.itemType === "outsourced" ? item.supplierName : null,
@@ -540,8 +539,8 @@ export function ApproveConvertQuotationDialog({ quotation, canEditZones = false,
     const showPictures = hasPictureColumn(items.map((item) => ({ image_url: item.imageUrl })))
     const itemsHtml = items
       .map((item, idx) => {
-        const unitPrice = item.unitPrice || 0
-        const itemTotal = item.quantity * item.unitPrice
+        const unitPrice = linePrice(idx)
+        const itemTotal = item.quantity * unitPrice
         return `
         <tr>
           <td class="center">${idx + 1}</td>${pictureCellHtml(showPictures, item.imageUrl)}
@@ -1130,8 +1129,8 @@ ${renderTotalsBlock(printTotals, { total: "إجمالي العرض" })}
           {/* Delivery: zone, amount, «إضافة التوصيل إلى أسعار الأصناف» */}
           <DeliveryFields
             value={delivery}
-            onChange={changeDelivery}
-            itemsValue={Math.max(0, subtotal - amountInPrices(delivery))}
+            onChange={setDelivery}
+            itemsValue={baseSubtotal}
             canEditZones={canEditZones}
           />
 
